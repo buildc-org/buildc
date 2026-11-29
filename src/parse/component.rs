@@ -3050,7 +3050,16 @@ pub fn offered_base(
         &Source::new("base", String::new()),
         &mut Issues::default(),
     );
-    let listed = |want: &str| listed(nodes, want);
+    let nodes: Vec<&KdlNode> = nodes
+        .iter()
+        .flat_map(|node| match node.name().value() {
+            "on" if string_args(node).contains(&base.family.as_str()) => {
+                kids(node).iter().collect()
+            }
+            _ => vec![node],
+        })
+        .collect();
+    let listed = |want: &str| listed(nodes.iter().copied(), want);
     let version = nodes
         .iter()
         .find(|node| node.name().value() == "option" && string_arg(node) == Some("version"))
@@ -3062,7 +3071,7 @@ pub fn offered_base(
         _ => String::new(),
     });
     Some(crate::model::component::BaseComponent {
-        imports: tree_paths(nodes, &name),
+        imports: tree_paths(nodes.iter().copied(), &name),
         name,
         owner,
         image,
@@ -3541,6 +3550,20 @@ refuses "grub2_nousb_argument" because="two"
             found.iter().any(|m| m.contains("is not a dotted version")),
             "{found:?}"
         );
+    }
+
+    #[test]
+    fn an_offered_base_reads_the_tree_under_its_own_family_gate() {
+        let dir = std::env::temp_dir().join(format!("buildc-offered-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(layout::MANIFEST_FILE),
+            "on \"fedora\" \"rhel\" {\n    component \"/build-environment/dnf\"\n}\non \"debian\" {\n    component \"/build-environment/apt\"\n}\nbase \"quay.io/fedora/fedora-bootc:44\" {\n    family \"fedora\"\n}\n",
+        )
+        .unwrap();
+        let base = offered_base(&dir, "base-image/fedora-bootc".to_string(), None).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(base.imports, ["build-environment/dnf"]);
     }
 
     #[test]

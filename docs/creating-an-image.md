@@ -147,7 +147,7 @@ base-image {
 kde
 ```
 
-The image lists a component by its path under `components/`, one segment per node. `components/dev/git` and `components/dev/brew` are listed as a `dev` block holding `git` and `brew`. `dev` is then a directory that holds components.
+The image lists a component by its path under `components/`, one segment per node. `components/boot/uki` and `components/boot/plymouth` are listed as a `boot` block holding `uki` and `plymouth`. `boot` is then a directory that holds components.
 
 Run:
 

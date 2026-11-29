@@ -50,7 +50,7 @@ workstation-2
 
 | Direction | What | With |
 | --- | --- | --- |
-| requires | `graphical-session` | desktop-environment/kde-plasma |
+| requires | `graphical-session` | desktop/kde-plasma |
 
 ## What it declares to install
 
@@ -66,9 +66,54 @@ Nothing. It declares no `satisfies`.
 
 | Content | Hash |
 | --- | --- |
-| declared | `d402c6c8e5d8b2946930e88be8de074e183fd0dd7bee5022c03d87fd1c72cd5b` |
+| declared | `b4babb6ab50bfc5e2062ae296d5dc977b0c932431d7fcba974d41280d09d427f` |
 
 It was written in this repository, so no library holds a version to compare it against.
+
+## What it pulls in
+
+Nothing. It declares no `asset`.
+
+## Third-party repositories
+
+None. It declares no `copr` and ships no `repo.sh` file.
+==== buildc why desktop/kde-plasma
+# desktop/kde-plasma
+
+KDE Plasma desktop environment
+
+## Where it is built
+
+workstation-2
+
+## What it exchanges
+
+| Direction | What | With |
+| --- | --- | --- |
+| provides | `graphical-session` | browser, flatpak/app/bitwarden |
+| provides | `wayland` | nothing |
+| provides | `plasma-desktop` | nothing |
+| provides | `display-manager` | nothing |
+| requires | `build-environment` | build-environment/dnf |
+
+## What it declares to install
+
+| Family | Packages | Enabled repository |
+| --- | --- | --- |
+| `fedora` | `plasma-desktop`, `plasma-workspace`, `plasma-workspace-wallpapers`, `kscreen`, `breeze-icon-theme`, `xdg-desktop-portal-kde`, `plasma-nm`, `plasma-pa`, `plasma-systemmonitor`, `bluedevil`, `plasma-browser-integration`, `plasma-firewall`, `dolphin`, `konsole`, `ark`, `kate`, `ksystemlog`, `kamera`, `gvfs`, `gvfs-fuse`, `firewalld`, `accountsservice`, `tuned`, `tuned-ppd`, `thermald`, `switcheroo-control`, `udisks2`, `upower`, `xdg-user-dirs`, `pipewire`, `wireplumber`, `bluez`, `pinentry-qt` | default |
+| `fedora` | `plasma-login-manager`, `kcm-plasmalogin`, `plasma-setup`, `kwin`, `kscreenlocker`, `plasma-breeze`, `kde-gtk-config`, `kde-settings-plasmalogin`, `kde-settings-pulseaudio`, `polkit-kde`, `pam-kwallet`, `kwalletmanager5`, `plasma-print-manager`, `plasma-firewall-firewalld`, `spectacle`, `kate-plugins`, `kate-krunner-plugin`, `gvfs-client`, `input-remapper`, `systemd-oomd-defaults`, `pipewire-pulseaudio`, `NetworkManager-wifi`, `NetworkManager-bluetooth`, `wpa_supplicant` | default |
+
+## What it claims
+
+Nothing. It declares no `satisfies`.
+
+## Where it came from
+
+| Content | Hash |
+| --- | --- |
+| declared | `55be86627eb410b076b74f749e9c425eab1f666d1a1e9f99923c366cf11f7a8d` |
+
+It is read from library `buildc`. The repository that builds it holds no copy.
 
 ## What it pulls in
 

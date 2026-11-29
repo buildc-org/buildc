@@ -209,7 +209,7 @@ const MIN: Prop = Prop { name: "min", kind: Kind::Str,
 #[rustfmt::skip]
 const PREFER: Prop = Prop { name: "prefer", kind: Kind::Str,
     desc: "The component that should provide this capability.",
-    say: Say::new("`prefer` must be a component path, such as \"containers/podman\"", "not a component path", ""),
+    say: Say::new("`prefer` must be a component path, such as \"container-environment/runtime/podman\"", "not a component path", ""),
     missing: Say::NONE };
 
 #[rustfmt::skip]

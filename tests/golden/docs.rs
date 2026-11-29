@@ -123,6 +123,7 @@ fn creating_an_image_transcript_matches_the_page() {
             "buildc graph",
             "buildc summary",
             "buildc why browser",
+            "buildc why desktop/kde-plasma",
             "buildc build",
             "IMAGE_REGISTRY=ghcr.io/example buildc registry ref",
         ]

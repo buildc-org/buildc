@@ -147,7 +147,7 @@ base-image {
 kde
 ```
 
-The image lists a component by its path under `components/`, one segment per node. `components/dev/git` and `components/dev/brew` are listed as a `dev` block holding `git` and `brew`. `dev` is then a directory that holds components.
+The image lists a component by its path under `components/`, one segment per node. `components/boot/uki` and `components/boot/plymouth` are listed as a `boot` block holding `uki` and `plymouth`. `boot` is then a directory that holds components.
 
 Run:
 
@@ -505,13 +505,24 @@ A component can also gather one named file from every component in the image. Ru
 buildc add component flatpak --in workstation-2
 ```
 
-This is part of the Flatpak manifest:
+`flatpak` lists its child `flatpak/install`. This is part of the `flatpak` manifest:
 
 <!-- kdl-fragment -->
 ```kdl
+provides "flatpak" witness="/usr/bin/flatpak"
+
+component "/flatpak/install"
+```
+
+This is part of the `flatpak/install` manifest:
+
+<!-- kdl-fragment -->
+```kdl
+requires "flatpak"
+
 collects "flatpaks.list" into="/usr/share/flatpak-defaults/apps.list" priority=500
 
-provides "flatpak" witness="/usr/bin/flatpak"
+helpers "lib/write-list.sh"
 
 option "flatpaks" type="list" {
     description "Flatpak IDs that the first boot installs from Flathub"
@@ -519,12 +530,14 @@ option "flatpaks" type="list" {
 }
 ```
 
-`collects` gathers every `flatpaks.list` file in the image into one list. The `flatpaks` option lists the apps of this one image. Set it on the `flatpak` entry in `workstation-2.kdl`:
+`collects` gathers every `flatpaks.list` file in the image into one list. The `flatpaks` option lists the apps of this one image. Set it on the `install` entry inside `flatpak` in `workstation-2.kdl`:
 
 <!-- kdl-fragment -->
 ```kdl
 flatpak {
-    flatpaks "com.github.tchx84.Flatseal"
+    install {
+        flatpaks "com.github.tchx84.Flatseal"
+    }
 }
 ```
 
@@ -552,7 +565,9 @@ And the `flatpak` entry in `workstation-2.kdl` reads:
 <!-- kdl-fragment -->
 ```kdl
 flatpak {
-    flatpaks "com.github.tchx84.Flatseal"
+    install {
+        flatpaks "com.github.tchx84.Flatseal"
+    }
     app {
         bitwarden library="contrib"
     }
@@ -565,7 +580,7 @@ flatpak {
 com.bitwarden.desktop
 ```
 
-`flatpak` collects it, so the first boot also installs Bitwarden. The Bitwarden component requires `flatpak` and `graphical-session`, and the image already provides both.
+`flatpak/install` collects it, so the first boot also installs Bitwarden. The Bitwarden component requires `flatpak` and `graphical-session`, and the image already provides both.
 
 Components can also share files with each other. A component's `helpers` node shares files with every other component's layer. `build-environment/dnf` shares `lib/family.sh`, which installs packages with the right command for the family.
 

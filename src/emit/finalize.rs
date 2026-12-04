@@ -1,4 +1,5 @@
 use crate::layout;
+use crate::model::component::Phase;
 use crate::model::image::{Entry, Image};
 use crate::resolve::collect::Collection;
 use std::fmt::Write as _;
@@ -15,27 +16,26 @@ pub fn path(image: &Image) -> PathBuf {
 }
 
 pub fn hooks<'a>(image: &'a Image, root: &Path) -> Vec<(&'a Entry, Vec<String>)> {
-    let family = image.family();
     image
         .entries
         .iter()
         .filter(|entry| entry.component.is_some())
         .filter_map(|entry| {
-            let found = hook_scripts(root, entry, family);
+            let found = hook_scripts(root, entry);
             (!found.is_empty()).then_some((entry, found))
         })
         .collect()
 }
 
-fn hook_scripts(root: &Path, entry: &Entry, family: &str) -> Vec<String> {
-    super::component_build::script_paths(entry, root, family, layout::FINALIZE_SCRIPT)
+fn hook_scripts(root: &Path, entry: &Entry) -> Vec<String> {
+    super::component_build::shipped_paths(entry, root, Phase::Finalize)
 }
 
-pub fn runs_hook(root: &Path, entry: &Entry, family: &str) -> bool {
-    !hook_scripts(root, entry, family).is_empty()
+pub fn runs_hook(root: &Path, entry: &Entry) -> bool {
+    !hook_scripts(root, entry).is_empty()
 }
 
-// Every hook is sourced into one script. Each hook's options are unset before the next hook runs.
+/// Every finalize hook runs in one script. The unset keeps a component's options away from the hooks after it.
 fn scoped_options(entry: &Entry) -> (String, String) {
     let Some(component) = entry.component.as_ref() else {
         return (String::new(), String::new());

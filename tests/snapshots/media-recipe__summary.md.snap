@@ -1,9 +1,10 @@
 ---
 source: tests/golden/harness.rs
 ---
-2 components.
+3 components.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image/debian-forky` |  |  |  |  |
 | `core/luks` | The LUKS initramfs witness, carried by a component and not by the base |  |  |  |
 | `deb` |  |  |  |  |

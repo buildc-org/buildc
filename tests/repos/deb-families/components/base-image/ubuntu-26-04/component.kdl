@@ -1,5 +1,9 @@
 schema-version 1
 
+provides "deb" "ubuntu"
 base "docker.io/library/ubuntu:26.04" {
-    family "ubuntu"
+    filesystem "ext4"
+    composefs #true
+    generic-image #true
+    admin-group "sudo"
 }

@@ -40,7 +40,6 @@ pub const BOOTLOADER_SYSTEMD: &str = "systemd-boot";
 
 pub const COMPONENT_NAME: &str = "component name";
 pub const COMPONENT_DESCRIPTION: &str = "description (optional)";
-pub const COMPONENT_SUPPORTS: &str = "supported base families, separated by spaces (optional)";
 pub const PACKAGE_NAMES: &str = "packages";
 pub const PACKAGE_NAMES_HINT: &str = "separated by a space";
 pub const GROUP_NAME: &str = "group name";
@@ -75,8 +74,11 @@ pub const TARGET_IMAGE: &str = "image";
 pub const TARGET_BUILD: &str = "build";
 pub const TARGET_NONE: &str = "None, only add it to the repository";
 
-pub fn unsupported(targets: &[String], family: &str) -> String {
-    format!("targets {}; this image is {family}", targets.join(", "))
+pub fn unsupported(targets: &[String]) -> String {
+    format!(
+        "targets {} and this image provides none of them",
+        targets.join(", ")
+    )
 }
 
 pub fn present(name: &str) -> String {

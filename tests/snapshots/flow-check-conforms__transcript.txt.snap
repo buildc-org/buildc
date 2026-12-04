@@ -6,5 +6,5 @@ Buildc v{version}
 buildc: `example` reads `base-image/fedora` from `buildc` at 111111111111, which repo.lock.kdl does not record; `buildc generate` records it
 buildc: `example` reads `fedora-family` from `buildc` at 111111111111, which repo.lock.kdl does not record; `buildc generate` records it
 buildc: `example` conforms to `standard` and nothing it installs or builds on declares `satisfies`, so nothing here claims a rule of it. Nothing read a datastream, so that is a count of declarations: `buildc check --datastream <file>` says which of the profile's rules are unclaimed
-buildc: 1 images, 2 components
+buildc: 1 images, 3 components
 ==== exit 0

@@ -6,46 +6,9 @@ use crate::provenance::origins::Origin;
 
 #[derive(Debug)]
 pub struct PackageGroup {
-    pub family: String,
     pub packages: Vec<String>,
     pub enablerepo: Option<String>,
     pub span: Span,
-}
-
-pub struct Copr {
-    pub owner: String,
-    pub project: String,
-    pub family: Vec<String>,
-    pub span: Span,
-}
-
-impl Copr {
-    pub fn name(&self) -> String {
-        format!("{}/{}", self.owner, self.project)
-    }
-
-    pub fn url(&self) -> String {
-        format!(
-            "https://copr.fedorainfracloud.org/coprs/{}/{}/",
-            self.owner, self.project
-        )
-    }
-
-    pub fn env_name(&self) -> String {
-        format!(
-            "COPR_{}",
-            self.name()
-                .to_uppercase()
-                .replace(['/', '-', '.', '+'], "_")
-        )
-    }
-
-    pub fn selector(&self) -> String {
-        format!(
-            "copr:copr.fedorainfracloud.org:{}:{}",
-            self.owner, self.project
-        )
-    }
 }
 
 pub struct Coverage {
@@ -125,14 +88,44 @@ impl TrustRoot {
     }
 }
 
-/// A keyless verifier uses this issuer when the base names none.
 pub const GITHUB_OIDC_ISSUER: &str = "https://token.actions.githubusercontent.com";
+
+#[derive(Clone)]
+pub struct Gate {
+    pub names: Vec<String>,
+    pub absent: bool,
+    pub included: bool,
+}
+
+impl Gate {
+    pub fn applies(&self, present: &[String]) -> bool {
+        let has = |name: &String| present.iter().any(|held| crate::resolve::meets(held, name));
+        match self.absent {
+            false => self.names.iter().any(has),
+            true => !self.names.iter().any(has),
+        }
+    }
+
+    pub fn written(&self) -> String {
+        match self.absent {
+            true => format!("on absent=\"{}\"", self.names.join(" ")),
+            false => format!(
+                "on {}",
+                self.names
+                    .iter()
+                    .map(|name| format!("\"{name}\""))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+        }
+    }
+}
 
 pub struct BaseFacts {
     pub image: String,
     pub template: String,
-    pub family: String,
     pub bootloaders: Vec<String>,
+    pub install: Option<crate::model::image::Layout>,
     pub scap_content: String,
     pub scap_pin: Option<crate::provenance::Evidence>,
     pub digest: Option<String>,
@@ -144,7 +137,6 @@ pub struct BaseComponent {
     pub name: String,
     pub owner: Option<String>,
     pub image: String,
-    pub family: String,
     pub provides: Vec<String>,
     pub requires: Vec<String>,
     pub imports: Vec<String>,
@@ -152,6 +144,51 @@ pub struct BaseComponent {
     pub version: Option<String>,
     pub scap_content: String,
     pub bootloaders: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phase {
+    Repo,
+    Packages,
+    Script,
+    Files,
+    Finalize,
+}
+
+impl Phase {
+    pub const ALL: [Self; 5] = [
+        Self::Repo,
+        Self::Packages,
+        Self::Script,
+        Self::Files,
+        Self::Finalize,
+    ];
+
+    pub fn convention(self) -> &'static str {
+        match self {
+            Self::Repo => crate::layout::REPO_SCRIPT,
+            Self::Packages => crate::layout::PACKAGES_SCRIPT,
+            Self::Script => crate::layout::SCRIPT,
+            Self::Files => crate::layout::OVERLAY,
+            Self::Finalize => crate::layout::FINALIZE_SCRIPT,
+        }
+    }
+
+    pub fn node(self) -> &'static str {
+        match self {
+            Self::Repo => "repo-script",
+            Self::Packages => "packages-script",
+            Self::Script => "script",
+            Self::Files => "files",
+            Self::Finalize => "finalize-script",
+        }
+    }
+}
+
+pub struct Declared {
+    pub phase: Phase,
+    pub path: String,
+    pub span: Span,
 }
 
 pub struct Located {
@@ -222,6 +259,9 @@ pub struct Component {
     pub hidden: bool,
     pub provides: Vec<Capability>,
     pub exclusive: Vec<String>,
+    /// The capabilities that the manifest marks `replace=#false`.
+    pub yields: Vec<String>,
+    pub declared: Vec<Declared>,
     pub requires: Vec<Requirement>,
     pub base: Option<BaseFacts>,
     pub imports: Vec<Import>,
@@ -247,9 +287,9 @@ pub struct Component {
     pub assets: Vec<Asset>,
     pub packages: Vec<PackageGroup>,
     pub groups: Vec<PackageGroup>,
-    pub coprs: Vec<Copr>,
     pub helpers: Vec<Decl>,
     pub satisfies: Vec<Coverage>,
+    pub gates: Vec<Gate>,
     pub resolved: Vec<(String, String)>,
     pub changes: Vec<crate::model::options::Change>,
     pub fragment: Option<String>,
@@ -271,6 +311,23 @@ pub struct Component {
 }
 
 impl Component {
+    /// The root path of the phase comes first whether or not the component ships it.
+    pub fn paths(&self, phase: Phase) -> impl Iterator<Item = &str> {
+        let declared = self
+            .declared
+            .iter()
+            .filter(move |declared| declared.phase == phase)
+            .map(|declared| declared.path.as_str());
+        let mut seen: Vec<&str> = Vec::new();
+        std::iter::once(phase.convention())
+            .chain(declared)
+            .filter(move |path| {
+                let first = !seen.contains(path);
+                seen.push(path);
+                first
+            })
+    }
+
     pub fn withdraws(&self, name: &str) -> bool {
         self.removes
             .iter()

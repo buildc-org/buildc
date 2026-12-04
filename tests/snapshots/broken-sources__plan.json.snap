@@ -34,19 +34,25 @@ source: tests/golden/harness.rs
         "path": "base-image/fedora-bootc-44",
         "defined": null,
         "image": "quay.io/fedora/fedora-bootc:44",
-        "family": "fedora",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
         "provides": [
+          "rpm",
+          "fedora",
           "rechunking",
           "bootc"
         ],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": []
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "bootc",
+        "fedora",
+        "rechunking",
+        "rpm"
+      ],
       "targets": [
         {
           "name": "broken-sources",
@@ -58,6 +64,41 @@ source: tests/golden/harness.rs
           "default": true,
           "pr": true,
           "components": [
+            {
+              "path": "base-image/fedora-bootc-44",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "rpm",
+                "fedora",
+                "rechunking",
+                "bootc",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "42519d466c7ed5134d171ea5c5858d8592767b8befd7e1e60afd190d8de98076",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "broken-sources",
               "variant": null,
@@ -73,7 +114,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -88,7 +129,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -102,11 +143,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/broken-sources/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "fedora",
             "base": "quay.io/fedora/fedora-bootc:44",
             "args": [
               "TARGET=broken-sources",
-              "COMPONENT_HASHES=",
+              "COMPONENT_HASHES=base-image/fedora-bootc-44|42519d466c7ed5134d171ea5c5858d8592767b8befd7e1e60afd190d8de98076",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=quay.io/fedora/fedora-bootc:44"
             ],

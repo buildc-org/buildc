@@ -1,8 +1,8 @@
 #!/bin/bash
-# shellcheck disable=SC2034  # the dep arrays are consumed by the sourcing scripts
+# shellcheck disable=SC2034 # A script that sources this helper reads DKMS_BUILD_DEPS and DKMS_BUILD_DEPS_REMOVE.
 
-source "$(dirname "${BASH_SOURCE[0]}")/kernel-helpers.sh"
-source "$(dirname "${BASH_SOURCE[0]}")/sign-helpers.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/kernel.helper.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/sign.helper.sh"
 
 source /usr/libexec/kernel-devel-helpers.sh
 
@@ -35,7 +35,7 @@ dkms_build_module() {
     dkms build -m "$name" -v "$version" -k "$kver"
     dkms install -m "$name" -v "$version" -k "$kver" --force
 
-    # DKMS copies the signing key into /var/lib/dkms, so it is removed before the layer commits.
+    # DKMS copies the signing key into /var/lib/dkms. That copy of the key is removed before the layer commits.
     rm -f /var/lib/dkms/mok.key /var/lib/dkms/mok.pub
     rm -rf "/var/lib/dkms/${name}" "/usr/src/${name}-${version}"
 }

@@ -1,10 +1,11 @@
 ---
 source: tests/golden/harness.rs
 ---
-5 components.
+6 components.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image/fedora-bootc-44` |  |  |  |  |
 | `hello` |  |  |  |  |
 | `menu` |  |  |  |  |
 | `apps` |  |  |  |  |

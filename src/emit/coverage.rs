@@ -37,26 +37,12 @@ pub fn of<'a>(image: &'a Image, content: &'a Content, index: &Index) -> Option<C
                 .insert(component.path.clone());
         }
     }
-    if let Some(base) = &image.base {
-        let numbers = base
-            .satisfies
-            .iter()
-            .flat_map(|coverage| coverage.rules.iter());
-        for rule in reached(content, numbers) {
-            claimed.entry(rule).or_default().insert(base.image.clone());
-        }
-    }
     let open: BTreeSet<String> = selected
         .iter()
         .filter(|rule| !claimed.contains_key(*rule))
         .cloned()
         .collect();
-    let listed: BTreeSet<String> = image
-        .entries
-        .iter()
-        .chain(&image.suppressed)
-        .map(|entry| entry.path.clone())
-        .collect();
+    let listed: BTreeSet<String> = image.listed().map(|entry| entry.path.clone()).collect();
     let mut would: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for provider in index.claiming(&content.numbering(&open)) {
         if listed.contains(&provider.name) {
@@ -226,7 +212,7 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("| `1.1.1.1` | Install AIDE | `quay.io/fedora/fedora-bootc:44` |  |"),
+            out.contains("| `1.1.1.1` | Install AIDE | `base-image/fedora-bootc-44` |  |"),
             "{out}"
         );
     }

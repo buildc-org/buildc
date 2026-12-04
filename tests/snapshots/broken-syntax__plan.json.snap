@@ -31,6 +31,7 @@ source: tests/golden/harness.rs
       "allows": [],
       "layout": null,
       "base": null,
+      "capabilities": [],
       "targets": [
         {
           "name": "second",
@@ -57,7 +58,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -86,7 +87,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -101,7 +102,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -115,7 +116,6 @@ source: tests/golden/harness.rs
             "containerfile": "generated/second/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "",
             "base": null,
             "args": [
               "TARGET=second",

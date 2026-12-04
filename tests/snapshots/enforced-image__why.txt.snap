@@ -37,7 +37,7 @@ Nothing. It declares no `asset`.
 
 ## Third-party repositories
 
-None. It declares no `copr` and ships no `repo.sh` file.
+None. It ships no repository script.
 
 ==== json
 {
@@ -46,14 +46,15 @@ None. It declares no `copr` and ships no `repo.sh` file.
   "images": [
     "enforced"
   ],
-  "suppressed": [],
+  "skipped": [],
+  "base_of": [],
   "imported_by": [],
   "provides": [],
   "requires": [],
   "prefers": [],
+  "gates": [],
   "packages": [],
   "groups": [],
-  "coprs": [],
   "satisfies": [],
   "content": null,
   "built": null,
@@ -94,7 +95,7 @@ None. It declares no `copr` and ships no `repo.sh` file.
 }
 ==== unknown
   x `nosuch` is not a component this repository lists
-  help: components: consumer, enforced, hello
+  help: components: fedora-bootc-44, consumer, enforced, hello
 
 ==== from the baked manifest, with no repository
 # enforced
@@ -132,10 +133,10 @@ Nothing. It declares no `asset`.
 
 ## Third-party repositories
 
-None. It declares no `copr` and ships no `repo.sh` file.
+None. It ships no repository script.
 
 ==== the names it knows
-consumer, enforced, hello
+fedora-bootc-44, consumer, enforced, hello
 ==== against a build record that disagrees
 
 

@@ -37,16 +37,21 @@ source: tests/golden/harness.rs
         "path": "base-image/debian-forky",
         "defined": null,
         "image": "docker.io/library/debian:forky",
-        "family": "debian",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
-        "provides": [],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": []
+        "provides": [
+          "deb",
+          "debian"
+        ],
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "deb",
+        "debian"
+      ],
       "targets": [
         {
           "name": "sealed",
@@ -58,6 +63,39 @@ source: tests/golden/harness.rs
           "default": true,
           "pr": true,
           "components": [
+            {
+              "path": "base-image/debian-forky",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "deb",
+                "debian",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "e9ea2a3877bab4db63d7d3f7b761a9f3b2862b15ed7fb7aef801ce7a3e4fa715",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "sealed",
               "variant": null,
@@ -73,7 +111,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -88,7 +126,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -102,11 +140,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/sealed/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "debian",
             "base": "docker.io/library/debian:forky",
             "args": [
               "TARGET=sealed",
-              "COMPONENT_HASHES=",
+              "COMPONENT_HASHES=base-image/debian-forky|e9ea2a3877bab4db63d7d3f7b761a9f3b2862b15ed7fb7aef801ce7a3e4fa715",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=docker.io/library/debian:forky"
             ],
@@ -137,16 +174,19 @@ source: tests/golden/harness.rs
         "path": "base-image/arch-bootc-latest",
         "defined": null,
         "image": "ghcr.io/someone/arch-bootc:latest",
-        "family": "arch",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
-        "provides": [],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": []
+        "provides": [
+          "arch"
+        ],
+        "witnesses": {}
       },
+      "capabilities": [
+        "arch",
+        "base-image"
+      ],
       "targets": [
         {
           "name": "halfway",
@@ -158,6 +198,38 @@ source: tests/golden/harness.rs
           "default": false,
           "pr": false,
           "components": [
+            {
+              "path": "base-image/arch-bootc-latest",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "arch",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "fbccea28355e8df3dda383b74bc99445139a1192c1499974ee60e99d5f48c5d1",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "halfway",
               "variant": null,
@@ -173,7 +245,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -188,7 +260,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -202,11 +274,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/halfway/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "arch",
             "base": "ghcr.io/someone/arch-bootc:latest",
             "args": [
               "TARGET=halfway",
-              "COMPONENT_HASHES=",
+              "COMPONENT_HASHES=base-image/arch-bootc-latest|fbccea28355e8df3dda383b74bc99445139a1192c1499974ee60e99d5f48c5d1",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=ghcr.io/someone/arch-bootc:latest"
             ],

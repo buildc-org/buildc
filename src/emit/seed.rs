@@ -13,8 +13,7 @@ pub fn file(list: &List) -> Option<(PathBuf, String)> {
     let components: Vec<(String, &Entry)> = image
         .entries
         .iter()
-        // The build's own component is the image. The seed lists only the components it holds.
-        .filter(|entry| entry.path != image.component)
+        .filter(|entry| entry.path != image.component && !image.is_base(&entry.path))
         .map(|entry| (entry.qualified(&seed.collection), entry))
         .collect();
 

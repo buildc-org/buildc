@@ -62,8 +62,8 @@ source: tests/golden/harness.rs
    :            `-- no bootloader
  6 |             filesystem "xfs" subvolumes=#true pool="rpool"
    `----
-  help: no family answers the bootloader: `bootloader "grub2"` here, from
-        those the base component lists
+  help: the build picks its bootloader: `bootloader "grub2"` here, from those
+        the base component lists
 
   x `sealed` installs a sealed deployment onto xfs
    ,-[tests/repos/broken-layout/repo.kdl:5:9]
@@ -73,9 +73,9 @@ source: tests/golden/harness.rs
    :            `-- xfs has no fs-verity
  6 |             filesystem "xfs" subvolumes=#true pool="rpool"
    `----
-  help: the `debian` family installs with the composefs backend, which needs
-        fs-verity: declare `ext4` or `btrfs`, or drop `filesystem` and take
-        the family's own
+  help: the composefs backend needs fs-verity. Declare `filesystem "ext4"` or
+        `filesystem "btrfs"` in the build's `install` block, or declare
+        `composefs #false`
 
   x `halfway` declares an install block, and nothing in the image provides
   | `bootc`
@@ -97,7 +97,8 @@ source: tests/golden/harness.rs
     :            `-- no generic-image, admin-group, bootloader
  12 |             filesystem "zfs"
     `----
-  help: nothing here has measured how `arch` installs, so this build answers
-        for itself: an `install` block naming all of `filesystem`,
+  help: the base `base-image/arch-bootc-latest` leaves these open. Declare
+        them here. The base component's `base` block can answer each one
+        except the bootloader. A build that answers all of `filesystem`,
         `composefs`, `generic-image`, `admin-group` and `bootloader` builds
-        install media, and no `install` block builds none
+        install media

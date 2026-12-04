@@ -281,9 +281,10 @@ fn load_with(root: &Path, follow: bool) -> Loaded {
             );
         }
 
-        resolve::graph::suppress(image);
         let order = resolve::order::sort(image, &mut issues);
         resolve::order::apply(image, &order);
+        // Skipping reads presence in build order and needs the entries already sorted.
+        resolve::graph::skip(image);
         resolve::graph::check_graph(image, &index, &mut issues);
         image.check_bootc(&mut issues);
         image.check_layout(&mut issues);

@@ -1,5 +1,5 @@
 use crate::layout;
-use crate::model::component::Component;
+use crate::model::component::{Component, Phase};
 use crate::model::image::Image;
 use crate::resolve::collect::Collection;
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,7 +25,6 @@ pub fn dir(image: &Image, path: &str) -> PathBuf {
 }
 
 pub fn of(image: &Image, collection: &Collection) -> Content {
-    let family = image.family();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut content = Content {
         copies: Vec::new(),
@@ -40,7 +39,7 @@ pub fn of(image: &Image, collection: &Collection) -> Content {
             continue;
         }
         let mut files = Vec::new();
-        resolve_one(&mut files, image, component, collection, family);
+        resolve_one(&mut files, image, component, collection);
         if !files.is_empty() {
             if let Some(hash) = hash(&files) {
                 content.hashes.insert(entry.path.clone(), hash);
@@ -57,22 +56,16 @@ fn resolve_one(
     image: &Image,
     component: &Component,
     collection: &Collection,
-    family: &str,
 ) {
     let on_disk = component.home.as_path();
     let at = dir(image, &component.path);
 
-    for file in [
-        layout::SCRIPT,
-        layout::PACKAGES_SCRIPT,
-        layout::FINALIZE_SCRIPT,
-    ] {
-        for script in layout::layered(on_disk, family, file) {
-            copy(&at, &script, &on_disk.join(&script), copies);
+    for phase in [Phase::Repo, Phase::Packages, Phase::Script, Phase::Finalize] {
+        for script in component.paths(phase) {
+            if on_disk.join(script).is_file() {
+                copy(&at, script, &on_disk.join(script), copies);
+            }
         }
-    }
-    if let Some(script) = layout::shipped(on_disk, family, layout::REPO_SCRIPT) {
-        copy(&at, &script, &on_disk.join(&script), copies);
     }
 
     if image.answers(layout::SELINUX.capability) {
@@ -88,20 +81,15 @@ fn resolve_one(
         }
     }
 
-    let roots = std::iter::once((String::new(), on_disk.to_path_buf())).chain(
-        layout::family_dirs(on_disk, family)
-            .into_iter()
-            .map(|gated| (gated.to_string(), on_disk.join(gated))),
-    );
-    for (gated, one) in roots {
-        let from = one.join(layout::OVERLAY);
+    for tree in component.paths(Phase::Files) {
+        let from = on_disk.join(tree);
         let Ok(entries) = std::fs::read_dir(&from) else {
             continue;
         };
         let mut overlay = BTreeMap::new();
         walk(&from, entries, &mut overlay);
         for (rel, (bytes, mode, link)) in overlay {
-            let path = at.join(&gated).join(layout::OVERLAY).join(rel);
+            let path = at.join(tree).join(rel);
             copies.push(CopyFile {
                 path,
                 bytes,
@@ -122,14 +110,13 @@ fn resolve_one(
     }
 
     if component.fragment.is_some() || !component.standard_layer {
-        copy_whole(&at, on_disk, family, copies);
+        copy_whole(&at, on_disk, copies);
     }
 
     if let Some(variant) = &component.variant {
         let from = layout::variant_dir(on_disk, variant);
         if from.is_dir() {
-            // The variant is a full overlay of the component so a file of the same name replaces the component's file.
-            copy_whole(&at, &from, family, copies);
+            copy_whole(&at, &from, copies);
         }
     }
 
@@ -147,20 +134,12 @@ fn resolve_one(
     *copies = kept;
 }
 
-fn copy_whole(at: &Path, on_disk: &Path, family: &str, copies: &mut Vec<CopyFile>) {
+fn copy_whole(at: &Path, on_disk: &Path, copies: &mut Vec<CopyFile>) {
     let held = layout::held_components(on_disk);
-    let gated = layout::family_dirs(on_disk, family);
-    walk_whole(at, on_disk, on_disk, &gated, &held, copies);
+    walk_whole(at, on_disk, on_disk, &held, copies);
 }
 
-fn walk_whole(
-    at: &Path,
-    root: &Path,
-    here: &Path,
-    gated: &[&str],
-    held: &[PathBuf],
-    copies: &mut Vec<CopyFile>,
-) {
+fn walk_whole(at: &Path, root: &Path, here: &Path, held: &[PathBuf], copies: &mut Vec<CopyFile>) {
     let Ok(entries) = std::fs::read_dir(here) else {
         return;
     };
@@ -178,13 +157,7 @@ fn walk_whole(
         }
         let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
         if is_dir {
-            let first = rel.components().next().map(|part| part.as_os_str());
-            let other_family = layout::FAMILY_DIRS
-                .iter()
-                .any(|(name, _)| first.is_some_and(|part| part == *name) && !gated.contains(name));
-            if !other_family {
-                walk_whole(at, root, &path, gated, held, copies);
-            }
+            walk_whole(at, root, &path, held, copies);
         } else if rel == Path::new(layout::MANIFEST_FILE) || rel == Path::new(layout::FRAGMENT) {
         } else if let Ok(meta) = std::fs::symlink_metadata(&path) {
             let mode = meta.permissions().mode();

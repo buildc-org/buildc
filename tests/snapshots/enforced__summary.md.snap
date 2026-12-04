@@ -1,12 +1,13 @@
 ---
 source: tests/golden/harness.rs
 ---
-3 components.
+4 components.
 
 It declares `conforms "standard"`.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image/fedora-bootc-44` |  |  |  |  |
 | `one/hello` | An imported component edited since it was imported |  | `cis-fedora: 1.1.1.1, 5.2.20, 9.9.9.9` `stig: RHEL-09-232010` |  |
 | `core/consumer` | Requires what the imported component provides |  |  |  |
 | `enforced` |  |  |  |  |

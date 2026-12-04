@@ -34,19 +34,28 @@ source: tests/golden/harness.rs
         "path": "base-image/fedora-bootc-44",
         "defined": null,
         "image": "quay.io/fedora/fedora-bootc:44",
-        "family": "fedora",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
         "provides": [
+          "rpm",
+          "fedora",
           "rechunking",
           "bootc"
         ],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": []
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "bootc",
+        "build-environment",
+        "build-environment/enablerepo",
+        "build-environment/package-groups",
+        "fedora",
+        "rechunking",
+        "rpm"
+      ],
       "targets": [
         {
           "name": "same",
@@ -59,13 +68,17 @@ source: tests/golden/harness.rs
           "pr": true,
           "components": [
             {
-              "path": "fedora-family",
+              "path": "base-image/fedora-bootc-44",
               "variant": null,
               "variant-default": false,
-              "description": "dnf5 and its plugins, which every fedora build layer reaches for",
+              "description": "",
               "options": {},
               "provides": [
-                "build-environment"
+                "rpm",
+                "fedora",
+                "rechunking",
+                "bootc",
+                "base-image"
               ],
               "requires": [],
               "prefers": {},
@@ -75,11 +88,44 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
-                "content": "16bb2a2c4e5e88c3ba3f17c0c6bf24dcb1e17a97a2a136881465489f13bd1e61",
-                "resolved": "7f29c604f709bc5b8e15710d1df2a3733a22007ae56f6f1710d11fce5312d009",
+                "content": "42519d466c7ed5134d171ea5c5858d8592767b8befd7e1e60afd190d8de98076",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
+            {
+              "path": "fedora-family",
+              "variant": null,
+              "variant-default": false,
+              "description": "dnf5 and its plugins, which every fedora build layer reaches for",
+              "options": {},
+              "provides": [
+                "build-environment",
+                "build-environment/package-groups",
+                "build-environment/enablerepo"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "a0fad2978ef9bcba9bd0d249402a8046e3a62d2b57ced18bb88811570b6cb69b",
+                "resolved": "1bfce3ef587ab21cb35307d165cf12a6108aa8b37885e4cbc8c61d6f827844a6",
                 "repo": false,
                 "imported": null
               },
@@ -104,7 +150,6 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [
                 {
-                  "family": "fedora",
                   "names": [
                     "fastfetch"
                   ],
@@ -112,7 +157,7 @@ source: tests/golden/harness.rs
                 }
               ],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "03669b02f96aa49479641f8a2f3c764bd1eafbec891715d5178cc165658b986a",
@@ -141,7 +186,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -156,7 +201,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -170,11 +215,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/same/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "fedora",
             "base": "quay.io/fedora/fedora-bootc:44",
             "args": [
               "TARGET=same",
-              "COMPONENT_HASHES=fedora-family|16bb2a2c4e5e88c3ba3f17c0c6bf24dcb1e17a97a2a136881465489f13bd1e61 core/hello|03669b02f96aa49479641f8a2f3c764bd1eafbec891715d5178cc165658b986a",
+              "COMPONENT_HASHES=base-image/fedora-bootc-44|42519d466c7ed5134d171ea5c5858d8592767b8befd7e1e60afd190d8de98076 fedora-family|a0fad2978ef9bcba9bd0d249402a8046e3a62d2b57ced18bb88811570b6cb69b core/hello|03669b02f96aa49479641f8a2f3c764bd1eafbec891715d5178cc165658b986a",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=quay.io/fedora/fedora-bootc:44"
             ],

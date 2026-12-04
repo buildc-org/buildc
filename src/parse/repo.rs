@@ -34,7 +34,7 @@ const NETWORK: Node = Node::new("network", "The rule that decides whether each s
             .values(&[
                 ("`allow`", "Every package step reaches the network."),
                 ("`strict`", "Every package step reaches the network, because a package step \
-                  runs only where the component declares packages, a COPR or a repo file."),
+                  runs only where the component declares packages or a repo file."),
                 ("`deny`", "Every package step runs under `--network=none`."),
             ]),
         Node::new("scripts", "The rule that every script step runs under.").example("\"strict\"")
@@ -58,7 +58,7 @@ const NETWORK: Node = Node::new("network", "The rule that decides whether each s
         "a network block holds `packages` and `scripts`"))
     .lists(&[
         ("A component layer runs two kinds of step:", &[
-            "A package step installs the repo files, the COPRs and the packages of the component.",
+            "A package step installs the repo files and the packages of the component.",
             "A script step runs the `component.sh` of the component and its finalize hook.",
         ]),
     ])
@@ -965,6 +965,7 @@ impl List {
                 }
             }
             if let Some(held) = &image.base_entry {
+                // The base component also loads as an entry of the image. That load reports its issues.
                 let component = crate::model::component::Component::load(
                     &held.entry,
                     image,
@@ -972,15 +973,10 @@ impl List {
                     &disk,
                     version,
                     repo_src,
-                    issues,
+                    &mut Issues::default(),
                 );
-                let base = component.and_then(|component| {
-                    if component.path != image.component {
-                        component.refuse_image_facts(image, issues);
-                    }
-                    based(held, component, &image.src, issues)
-                });
-                image.base = base;
+                image.base =
+                    component.and_then(|component| based(held, component, &image.src, issues));
             }
         }
     }
@@ -1377,7 +1373,6 @@ impl List {
         let own = image
             .entries
             .iter()
-            .chain(image.base_entry.iter().map(|held| &held.entry))
             .find(|entry| entry.path == image.component);
         if own.is_some_and(|entry| declares_own(image, entry, root)) {
             issues.push(
@@ -1394,12 +1389,7 @@ impl List {
                 ),
             );
         }
-        for entry in image
-            .entries
-            .iter()
-            .chain(image.base_entry.iter().map(|held| &held.entry))
-            .filter(|entry| entry.inline.is_some())
-        {
+        for entry in image.entries.iter().filter(|entry| entry.inline.is_some()) {
             issues.push(
                 Issue::new(
                     format!(
@@ -1957,7 +1947,7 @@ fn take_base(
         None => Vec::new(),
     };
     let mut bases: Vec<crate::model::image::Entry> = own_base
-        .then(|| image.entries.remove(0))
+        .then(|| image.entries[0].without_component())
         .into_iter()
         .collect();
     bases.extend(nested);
@@ -1983,8 +1973,11 @@ fn take_base(
         return None;
     }
     let entry = bases.pop().expect("one base");
-    image.entries.retain(|other| other.path != entry.path);
-    for other in &image.entries {
+    for other in image
+        .entries
+        .iter()
+        .filter(|other| other.path != entry.path)
+    {
         crate::parse::tree::refuse_base_facts(
             &other.path,
             &[
@@ -2066,40 +2059,10 @@ fn based(
         issues.push(
             Issue::new(format!("`{}` is not a base", held.entry.path), src)
                 .at(held.entry.span, "names no base image")
-                .help("a base component declares `base \"<image reference>\"` and its `family`"),
+                .help("a base component declares `base \"<image reference>\"`"),
         );
         return None;
     };
-    let dir = &component.home;
-    let ships = [
-        layout::SCRIPT,
-        layout::REPO_SCRIPT,
-        layout::PACKAGES_SCRIPT,
-        layout::FINALIZE_SCRIPT,
-        layout::FRAGMENT,
-    ]
-    .iter()
-    .any(|file| dir.join(file).is_file())
-        || dir.join(layout::OVERLAY).is_dir()
-        || !component.packages.is_empty()
-        || !component.groups.is_empty()
-        || !component.coprs.is_empty();
-    if ships {
-        issues.push(
-            Issue::new(
-                format!(
-                    "`{}` is a base, and a base builds no layer",
-                    held.entry.path
-                ),
-                src,
-            )
-            .at(
-                held.entry.span,
-                "its packages, scripts or files/ would not build",
-            )
-            .help("move that work into a component that the base imports"),
-        );
-    }
     let tracker = component
         .options
         .into_iter()
@@ -2129,18 +2092,13 @@ fn based(
         path: held.entry.path.clone(),
         library: component.library.clone(),
         image,
-        family: facts.family,
         provides: component.provides,
-        requires: component.requires,
-        imports: component.imports,
-        src: component.src,
-        satisfies: component.satisfies,
         signed,
         verify,
         scap_content: facts.scap_content,
         scap_pin: facts.scap_pin,
         bootloaders: facts.bootloaders,
-        files: component.files,
+        install: facts.install,
         tracker,
         span: held.entry.span,
     })
@@ -2922,7 +2880,7 @@ library { path "src" }
         std::fs::create_dir_all(dir.join("components/image-base")).unwrap();
         std::fs::write(
             dir.join("components/image-base/component.kdl"),
-            "schema-version 1\n\nbase \"quay.io/fedora/fedora-bootc:44\" {\n    family \"fedora\"\n}\n",
+            "schema-version 1\n\nbase \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n",
         )
         .unwrap();
         dir

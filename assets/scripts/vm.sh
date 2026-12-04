@@ -6,7 +6,7 @@ RENDERER=/usr/libexec/grub-menu-from-bls
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "vm: $*" >&2
@@ -33,8 +33,8 @@ usage: scripts/vm.sh <command> <qcow2|raw> [options]
   --ram <size>        memory for the virtual machine (default: 8G)
   --installer <which> what converts the image into a disk: `bib` for
                       bootc-image-builder, `bootc` for `bootc install to-disk`.
-                      `buildc vm` passes this off the target's base family; the
-                      default here is bib, which is fedora-only.
+                      `buildc vm` passes `bootc` for an image that does not
+                      provide `rpm`. The default here is `bib`.
 
 Environment:
   BIB_IMAGE           bootc-image-builder image

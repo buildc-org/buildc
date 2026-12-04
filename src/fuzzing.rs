@@ -32,7 +32,7 @@ const IMAGE: &str =
     "schema-version 1\ncomponent \"/\" {\n    base-image {\n        fuzz\n    }\n    fuzz\n}\n";
 const BASE: &str = "components/base-image/fuzz/component.kdl";
 const BASE_MANIFEST: &str =
-    "schema-version 1\nbase \"example.invalid/fuzz:1\" { family \"fedora\"; }\n";
+    "schema-version 1\nbase \"example.invalid/fuzz:1\"\nprovides \"rpm\" \"fedora\"\n";
 
 pub fn repository_kdl(kind: u8, text: &str) {
     let root = root(&kind.to_string());

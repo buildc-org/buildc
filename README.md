@@ -28,7 +28,7 @@ what each build resolved.
 - **Use only the abstraction you need.** A local component can use plain shell
   scripts, file-tree overlays, or verbatim Containerfile fragments. A component
   manifest adds quality-of-life declarations for packages, options,
-  capabilities, family differences, assets, and other common needs. A component
+  capabilities, differences between bases, assets, and other common needs. A component
   can mix these forms.
 - **Capability-based composition.** Components declare what they provide and
   require. `buildc` resolves those declarations into a capability graph and

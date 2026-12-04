@@ -1,18 +1,18 @@
 ---
 source: tests/golden/harness.rs
 ---
-==== generated/lib/apparmor-helpers.sh
-==== generated/lib/dkms-helpers.sh
-==== generated/lib/fetch-helpers.sh
-==== generated/lib/kernel-helpers.sh
+==== generated/lib/apparmor.helper.sh
+==== generated/lib/dkms.helper.sh
+==== generated/lib/fetch.helper.sh
+==== generated/lib/kernel.helper.sh
 ==== generated/lib/media/90buildc-live/module-setup.sh
 ==== generated/lib/media/90buildc-live/parse-live.sh
 ==== generated/lib/media/90buildc-live/live-generator.sh
 ==== generated/lib/media/90buildc-live/live-root.sh
-==== generated/lib/selinux-helpers.sh
-==== generated/lib/sign-helpers.sh
-==== generated/lib/vm-helpers.sh
-==== generated/lib/wrap-helpers.sh
+==== generated/lib/selinux.helper.sh
+==== generated/lib/sign.helper.sh
+==== generated/lib/vm.helper.sh
+==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
 #!/usr/bin/env bash
@@ -309,7 +309,7 @@ RENDERER=/usr/libexec/grub-menu-from-bls
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "vm: $*" >&2
@@ -336,8 +336,8 @@ usage: generated/scripts/vm.sh <command> <qcow2|raw> [options]
   --ram <size>        memory for the virtual machine (default: 8G)
   --installer <which> what converts the image into a disk: `bib` for
                       bootc-image-builder, `bootc` for `bootc install to-disk`.
-                      `buildc vm` passes this off the target's base family; the
-                      default here is bib, which is fedora-only.
+                      `buildc vm` passes `bootc` for an image that does not
+                      provide `rpm`. The default here is `bib`.
 
 Environment:
   BIB_IMAGE           bootc-image-builder image
@@ -582,7 +582,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "media: $*" >&2
@@ -940,9 +940,6 @@ RUN --mount=type=bind,from=ctx,source=/generated/bare-component/components/apps/
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 
-# ---- base family ----
-ARG FAMILY=fedora
-
 # ---- image identity ----
 ARG IMAGE_ID="bare-component"
 ARG IMAGE_REGISTRY=""
@@ -953,7 +950,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/bare-component/finalize.sh,targ
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/bare-component/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/bare-component/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -1201,6 +1198,7 @@ graph LR
     m2["apps"]
     m3["apps/editor"]
     m4["bare-component"]
+    m4 ==>|"lists"| base
     m4 ==>|"lists"| m0
     m4 ==>|"lists"| m1
     m4 ==>|"lists"| m2
@@ -1211,13 +1209,17 @@ graph LR
 
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 | `bootc` | capability | `base` |  |  |
+| `fedora` | capability | `base` |  |  |
 | `rechunking` | capability | `base` |  |  |
+| `rpm` | capability | `base` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image/fedora-bootc-44` | `bare-component` | lists |
 | `hello` | `bare-component` | lists |
 | `menu` | `bare-component` | lists |
 | `apps` | `bare-component` | lists |
@@ -1227,7 +1229,23 @@ graph LR
   "image": "bare-component",
   "capabilities": [
     {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "bootc",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "fedora",
       "kind": "capability",
       "build_only": false,
       "provider": "base",
@@ -1241,10 +1259,23 @@ graph LR
       "provider": "base",
       "required_by": [],
       "after": []
+    },
+    {
+      "name": "rpm",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
     }
   ],
   "overrides": [],
   "imports": [
+    {
+      "component": "base-image/fedora-bootc-44",
+      "by": "bare-component",
+      "how": "lists"
+    },
     {
       "component": "hello",
       "by": "bare-component",
@@ -1266,12 +1297,12 @@ graph LR
       "how": "lists"
     }
   ],
-  "suppressed": []
+  "skipped": []
 }
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "62023ae9ce59748dc09f06a31d122dd29ec9846eb68265b9aa8a0fde03fa4a5e",
+  "root": "2d7c4e049007ebcc57bf3165eb2e62e44f7815412afe73226305a70d1cc7abe9",
   "files": 31
 }
 ==== generated/bare-component/components/hello/component.sh

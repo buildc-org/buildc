@@ -1,10 +1,10 @@
 schema-version 1
 
-description "What the base already provides, so the resolve suppresses it"
+description "A component that the base already provides. The image skips it."
 
 targets "fedora"
 
-provides "rechunking"
+provides "rechunking" replace=#false
 
 satisfies {
     cis-fedora "1.1.1.1"

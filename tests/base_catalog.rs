@@ -46,9 +46,8 @@ impl Drop for Library {
 const FEDORA: &str = r#"schema-version 1
 
 description "Fedora bootc"
-provides "rechunking" "bootc"
+provides "rechunking" "bootc" "rpm" "fedora"
 base "quay.io/fedora/fedora-bootc:{version}" {
-    family "fedora"
     bootloader "grub2" "systemd"
 }
 
@@ -76,9 +75,36 @@ fn a_base_component_is_offered_with_its_default_version() {
     assert_eq!(base.owner.as_deref(), Some("core"));
     assert_eq!(base.image, "quay.io/fedora/fedora-bootc:44");
     assert_eq!(base.version.as_deref(), Some("44"));
-    assert_eq!(base.family, "fedora");
-    assert_eq!(base.provides, ["rechunking", "bootc"]);
+    assert_eq!(base.provides, ["rechunking", "bootc", "rpm", "fedora"]);
     assert_eq!(base.bootloaders, ["grub2", "systemd"]);
+}
+
+#[test]
+fn a_base_offers_what_its_imports_provide() {
+    let library = Library::new("catalog-imports");
+    library.component(
+        true,
+        "base-image/rocky",
+        "schema-version 1\nbase \"quay.io/rockylinux/rockylinux:10\"\nprovides \"rpm\"\ncomponent \"/bootc-base/rhel\"\n",
+    );
+    // `bootc-base/rhel` provides `rpm` a second time. The catalogue lists the name once.
+    library.component(
+        true,
+        "bootc-base/rhel",
+        "schema-version 1\nprovides \"selinux-policy\" \"rpm\"\ncomponent \"/bootc-base/shared\"\n",
+    );
+    library.component(
+        true,
+        "bootc-base/shared",
+        "schema-version 1\nprovides \"bootc\"\n",
+    );
+
+    let bases = buildc::bases::catalog(&library.root, &[library.source()]);
+
+    let [base] = bases.as_slice() else {
+        panic!("one base is offered");
+    };
+    assert_eq!(base.provides, ["rpm", "selinux-policy", "bootc"]);
 }
 
 #[test]

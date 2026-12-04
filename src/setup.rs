@@ -816,7 +816,7 @@ mod tests {
         let mut said = String::new();
         let again = held
             .again(
-                &Basis::scaffolding(""),
+                &Basis::scaffolding(&[]),
                 Field::Workflows,
                 &prompt,
                 &mut |text| said.push_str(text),
@@ -871,7 +871,7 @@ mod tests {
     fn workflow_screens_snapshot_production_rows() {
         use crate::screen_tests::{assert_screen, assert_style_at, screen};
 
-        let basis = Basis::scaffolding("");
+        let basis = Basis::scaffolding(&[]);
         let options = workflow_options(&basis);
         let selected = [0, 2, 3, 5];
         let rendered = assert_screen(

@@ -34,20 +34,25 @@ source: tests/golden/harness.rs
         "path": "base-image/pinned-base",
         "defined": null,
         "image": "example.invalid/versioned:1@sha256:0000000000000000000000000000000000000000000000000000000000000000",
-        "family": "fedora",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
         "provides": [
-          "libostree"
+          "libostree",
+          "rpm",
+          "fedora"
         ],
-        "witnesses": {},
-        "requires": [
-          "package-manager/dnf5"
-        ],
-        "satisfies": []
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "build-tool",
+        "fedora",
+        "libostree",
+        "package-manager/dnf5",
+        "rpm"
+      ],
       "targets": [
         {
           "name": "versioned",
@@ -59,6 +64,47 @@ source: tests/golden/harness.rs
           "default": true,
           "pr": true,
           "components": [
+            {
+              "path": "base-image/pinned-base",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "libostree",
+                "rpm",
+                "fedora",
+                "base-image"
+              ],
+              "requires": [
+                "package-manager/dnf5"
+              ],
+              "prefers": {},
+              "met_by": {
+                "package-manager/dnf5": {
+                  "how": "listed",
+                  "provider": "core/tools"
+                }
+              },
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "7352a095cab3053131cca6725142375542afcfe45bbf5209e55ccbec65346a09",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "core/needs",
               "variant": null,
@@ -80,7 +126,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "7caa4b04098df27cc658982a08b49e9a7c8d5ffa85cf4b10411907213bdaeac9",
@@ -117,7 +163,7 @@ source: tests/golden/harness.rs
               },
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "6862c7da8c21478b620f64d4fa0e5f19d7f4a27a282bad3f8582b7bbda5d2bf3",
@@ -153,7 +199,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "2150cb78cacc6efebdfcf83a2774b72bf940ac8f7b7c23462aafe494865ebb76",
@@ -189,7 +235,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "84e8f1c91118436b8f30be5cddf05b41be6d02c12effaef388f92d45c927b148",
@@ -218,7 +264,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -233,7 +279,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [
             "/usr/bin/dnf5"
@@ -249,11 +295,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/versioned/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "fedora",
             "base": "example.invalid/versioned:1@sha256:0000000000000000000000000000000000000000000000000000000000000000",
             "args": [
               "TARGET=versioned",
-              "COMPONENT_HASHES=core/needs|7caa4b04098df27cc658982a08b49e9a7c8d5ffa85cf4b10411907213bdaeac9 core/tools|6862c7da8c21478b620f64d4fa0e5f19d7f4a27a282bad3f8582b7bbda5d2bf3 core/needs-build-tool|2150cb78cacc6efebdfcf83a2774b72bf940ac8f7b7c23462aafe494865ebb76 core/needs-dnf5|84e8f1c91118436b8f30be5cddf05b41be6d02c12effaef388f92d45c927b148",
+              "COMPONENT_HASHES=base-image/pinned-base|7352a095cab3053131cca6725142375542afcfe45bbf5209e55ccbec65346a09 core/needs|7caa4b04098df27cc658982a08b49e9a7c8d5ffa85cf4b10411907213bdaeac9 core/tools|6862c7da8c21478b620f64d4fa0e5f19d7f4a27a282bad3f8582b7bbda5d2bf3 core/needs-build-tool|2150cb78cacc6efebdfcf83a2774b72bf940ac8f7b7c23462aafe494865ebb76 core/needs-dnf5|84e8f1c91118436b8f30be5cddf05b41be6d02c12effaef388f92d45c927b148",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=example.invalid/versioned:1@sha256:0000000000000000000000000000000000000000000000000000000000000000"
             ],
@@ -262,7 +307,7 @@ source: tests/golden/harness.rs
               "CONTRACT_FILES=/usr/bin/dnf5",
               "BOOTC=false",
               "VERSIONED=core/tools|package-manager/dnf5|dnf5",
-              "FLOORS=package-manager/dnf5|5.0|core/needs-dnf5 package-manager/dnf5|5.0|example.invalid/versioned:1@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              "FLOORS=package-manager/dnf5|5.0|base-image/pinned-base package-manager/dnf5|5.0|core/needs-dnf5"
             ]
           }
         }
@@ -284,20 +329,25 @@ source: tests/golden/harness.rs
         "path": "base-image/pinned-base",
         "defined": null,
         "image": "example.invalid/versioned:1@sha256:0000000000000000000000000000000000000000000000000000000000000000",
-        "family": "fedora",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
         "provides": [
-          "libostree"
+          "libostree",
+          "rpm",
+          "fedora"
         ],
-        "witnesses": {},
-        "requires": [
-          "package-manager/dnf5"
-        ],
-        "satisfies": []
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "build-tool",
+        "fedora",
+        "libostree",
+        "package-manager/dnf5",
+        "rpm"
+      ],
       "targets": [
         {
           "name": "measured",
@@ -309,6 +359,47 @@ source: tests/golden/harness.rs
           "default": false,
           "pr": false,
           "components": [
+            {
+              "path": "base-image/pinned-base",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "libostree",
+                "rpm",
+                "fedora",
+                "base-image"
+              ],
+              "requires": [
+                "package-manager/dnf5"
+              ],
+              "prefers": {},
+              "met_by": {
+                "package-manager/dnf5": {
+                  "how": "listed",
+                  "provider": "core/tools"
+                }
+              },
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "7352a095cab3053131cca6725142375542afcfe45bbf5209e55ccbec65346a09",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "core/tools",
               "variant": null,
@@ -332,7 +423,7 @@ source: tests/golden/harness.rs
               },
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "6862c7da8c21478b620f64d4fa0e5f19d7f4a27a282bad3f8582b7bbda5d2bf3",
@@ -361,7 +452,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -376,7 +467,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [
             "/usr/bin/dnf5"
@@ -392,11 +483,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/measured/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "fedora",
             "base": "example.invalid/versioned:1@sha256:0000000000000000000000000000000000000000000000000000000000000000",
             "args": [
               "TARGET=measured",
-              "COMPONENT_HASHES=core/tools|6862c7da8c21478b620f64d4fa0e5f19d7f4a27a282bad3f8582b7bbda5d2bf3",
+              "COMPONENT_HASHES=base-image/pinned-base|7352a095cab3053131cca6725142375542afcfe45bbf5209e55ccbec65346a09 core/tools|6862c7da8c21478b620f64d4fa0e5f19d7f4a27a282bad3f8582b7bbda5d2bf3",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=example.invalid/versioned:1@sha256:0000000000000000000000000000000000000000000000000000000000000000"
             ],
@@ -405,7 +495,7 @@ source: tests/golden/harness.rs
               "CONTRACT_FILES=/usr/bin/dnf5",
               "BOOTC=false",
               "VERSIONED=core/tools|package-manager/dnf5|dnf5",
-              "FLOORS=package-manager/dnf5|5.0|example.invalid/versioned:1@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              "FLOORS=package-manager/dnf5|5.0|base-image/pinned-base"
             ]
           }
         }
@@ -427,18 +517,23 @@ source: tests/golden/harness.rs
         "path": "base-image/plain-base",
         "defined": null,
         "image": "example.invalid/plain:1",
-        "family": "fedora",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
-        "provides": [],
-        "witnesses": {},
-        "requires": [
-          "package-manager/dnf5"
+        "provides": [
+          "rpm",
+          "fedora"
         ],
-        "satisfies": []
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "build-tool",
+        "fedora",
+        "package-manager/dnf5",
+        "rpm"
+      ],
       "targets": [
         {
           "name": "recordonly",
@@ -450,6 +545,46 @@ source: tests/golden/harness.rs
           "default": false,
           "pr": false,
           "components": [
+            {
+              "path": "base-image/plain-base",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "rpm",
+                "fedora",
+                "base-image"
+              ],
+              "requires": [
+                "package-manager/dnf5"
+              ],
+              "prefers": {},
+              "met_by": {
+                "package-manager/dnf5": {
+                  "how": "listed",
+                  "provider": "core/tools"
+                }
+              },
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "b4d012ff5666ab221b4937389ac174a1177c4777180941947bb61dc0d730f7ba",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "core/tools",
               "variant": null,
@@ -473,7 +608,7 @@ source: tests/golden/harness.rs
               },
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "6862c7da8c21478b620f64d4fa0e5f19d7f4a27a282bad3f8582b7bbda5d2bf3",
@@ -502,7 +637,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -517,7 +652,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [
             "/usr/bin/dnf5"
@@ -533,11 +668,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/recordonly/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "fedora",
             "base": "example.invalid/plain:1",
             "args": [
               "TARGET=recordonly",
-              "COMPONENT_HASHES=core/tools|6862c7da8c21478b620f64d4fa0e5f19d7f4a27a282bad3f8582b7bbda5d2bf3",
+              "COMPONENT_HASHES=base-image/plain-base|b4d012ff5666ab221b4937389ac174a1177c4777180941947bb61dc0d730f7ba core/tools|6862c7da8c21478b620f64d4fa0e5f19d7f4a27a282bad3f8582b7bbda5d2bf3",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=example.invalid/plain:1"
             ],
@@ -546,7 +680,7 @@ source: tests/golden/harness.rs
               "CONTRACT_FILES=/usr/bin/dnf5",
               "BOOTC=false",
               "VERSIONED=core/tools|package-manager/dnf5|dnf5",
-              "FLOORS=package-manager/dnf5|5.0|example.invalid/plain:1"
+              "FLOORS=package-manager/dnf5|5.0|base-image/plain-base"
             ]
           }
         }

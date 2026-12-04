@@ -27,7 +27,7 @@ fn packaged<'a>(
 }
 
 fn component_provides(image: &Image) -> BTreeSet<String> {
-    packaged(image.components())
+    packaged(image.layered())
         .map(|(component, name, package)| format!("{}|{name}|{package}", component.path))
         .collect()
 }
@@ -46,10 +46,9 @@ fn floors(image: &Image) -> BTreeSet<String> {
         }
         out.insert(format!("{}|{min}|{owner}", requirement.name));
     };
-    for (component, requirement) in base.image_requirements(image.components()) {
-        match component {
-            None => add(requirement, &base.image),
-            Some(component) => add(requirement, &component.path),
+    for component in image.components() {
+        for requirement in &component.requires {
+            add(requirement, &component.path);
         }
     }
     out
@@ -64,9 +63,8 @@ pub fn early(image: &Image) -> String {
     format!(
         "# ---- capability versions ----\n\
          RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \\\n    \
-         FAMILY={family} PROVIDES=\"{provides}\" FLOORS=\"{floors}\" \\\n    \
-         bash /ctx/lib/measure-base.sh\n\n",
-        family = image.family(),
+         PROVIDES=\"{provides}\" FLOORS=\"{floors}\" \\\n    \
+         bash /ctx/lib/measure-base.sh\n\n"
     )
 }
 
@@ -82,9 +80,8 @@ pub fn record(image: &Image, reset: bool) -> String {
     format!(
         "# ---- capability versions ----\n\
          RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \\\n    \
-         FAMILY={family} MEASURED=\"{measured}\" {reset}\\\n    \
-         bash /ctx/lib/measure-image.sh\n\n",
-        family = image.family(),
+         MEASURED=\"{measured}\" {reset}\\\n    \
+         bash /ctx/lib/measure-image.sh\n\n"
     )
 }
 
@@ -109,11 +106,7 @@ pub fn provided<'a>(components: &'a [&'a Component]) -> BTreeSet<&'a str> {
         .collect()
 }
 
-pub fn required(
-    image: &Image,
-    components: &[&Component],
-    provided: &BTreeSet<&str>,
-) -> Vec<String> {
+pub fn required(components: &[&Component], provided: &BTreeSet<&str>) -> Vec<String> {
     let mut out = BTreeSet::new();
     let mut add = |requirement: &Requirement, owner: &str| {
         let Some(min) = &requirement.min else {
@@ -127,12 +120,9 @@ pub fn required(
         }
         out.insert(format!("{}|{}|{}", requirement.name, min, owner));
     };
-    if let Some(base) = &image.base {
-        for (component, requirement) in base.image_requirements(components.iter().copied()) {
-            add(
-                requirement,
-                component.map_or(&base.image, |component| &component.path),
-            );
+    for component in components {
+        for requirement in &component.requires {
+            add(requirement, &component.path);
         }
     }
     out.into_iter().collect()
@@ -147,8 +137,8 @@ pub fn libraries(Measured { early, record }: Measured) -> Vec<(&'static str, &'s
     let mut out = Vec::new();
     if early || record {
         out.push((
-            "version-helpers.sh",
-            include_str!("../../assets/lib/version-helpers.sh"),
+            "version.helper.sh",
+            include_str!("../../assets/lib/version.helper.sh"),
         ));
     }
     if early {
@@ -177,7 +167,7 @@ mod tests {
                 .into_iter()
                 .map(|(name, _)| name)
                 .collect();
-            assert!(names.contains(&"version-helpers.sh"), "{early} {record}");
+            assert!(names.contains(&"version.helper.sh"), "{early} {record}");
         }
         assert!(libraries(Measured {
             early: false,
@@ -189,7 +179,7 @@ mod tests {
     #[test]
     fn a_measured_child_capability_meets_a_parent_floor() {
         let helper =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/lib/version-helpers.sh");
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/lib/version.helper.sh");
         let dir = std::env::temp_dir().join(format!("buildc-versions-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a scratch directory");
         let file = dir.join("versions");

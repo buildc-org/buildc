@@ -303,12 +303,11 @@ impl Repo {
             Some(_) => match prev {
                 Some(prev) if from > Field::Workflows => prev.workflows.clone(),
                 Some(prev) => {
-                    let family = prev
+                    let provides = prev
                         .image
                         .as_ref()
-                        .and_then(|image| image.family.as_ref())
-                        .map_or("", NonEmpty::as_str);
-                    let basis = crate::resolve::workflow::Basis::scaffolding(family);
+                        .map_or(&[][..], |image| image.provides.as_slice());
+                    let basis = crate::resolve::workflow::Basis::scaffolding(provides);
                     let mut say = |text: &str| print!("{text}");
                     match prev.workflows.as_ref() {
                         Some(held) => held.again(&basis, from, prompt, &mut say)?,
@@ -627,7 +626,7 @@ pub struct Image {
     text: String,
     name: NonEmpty,
     base: NonEmpty,
-    family: Option<NonEmpty>,
+    provides: Vec<String>,
     takes_components: bool,
     bootloader: Option<String>,
     names_default: Option<String>,
@@ -731,19 +730,14 @@ impl Image {
             )));
         }
         let known = crate::bases::find(&bases, &base);
-        let family = known
-            .filter(|known| !known.family.trim().is_empty())
-            .and_then(|known| NonEmpty::parse(known.family.clone(), "the base family").ok());
+        let provides = known.map_or_else(Vec::new, |known| known.provides.clone());
         let disk = crate::parse::disk::Disk::scan(root);
         let index = crate::provider::Index::scan(root, sources, &disk, false);
-        let roles = match family {
+        let roles = match known {
             Some(_) => roles(known, &index),
             None => Vec::new(),
         };
-        let mut wanted = match &family {
-            Some(family) => wanted(&index, family.as_str(), &roles),
-            None => Vec::new(),
-        };
+        let mut wanted = wanted(&index, &provides, &roles);
         let fetched;
         if !roles.is_empty()
             && wanted.len() < roles.len()
@@ -756,9 +750,7 @@ impl Image {
                     "buildc: {why}; what is offered below is only what is already on this machine"
                 );
             }
-            if let Some(family) = &family {
-                wanted = self::wanted(&fetched, family.as_str(), &roles);
-            }
+            wanted = self::wanted(&fetched, &provides, &roles);
         }
         let take_wanted = match wanted.is_empty() {
             true => true,
@@ -834,7 +826,7 @@ impl Image {
             file,
             name,
             base: NonEmpty::parse(base, "the base")?,
-            family,
+            provides,
             takes_components: wanted.is_empty() || !seed.is_empty(),
             bootloader,
             names_default,
@@ -985,53 +977,36 @@ fn choose_base(
     current: Option<&str>,
     prompt: &Prompt,
 ) -> Result<String, Error> {
-    let order = base_order(bases);
     let mut options = base_options(bases);
-    let at = current.and_then(|held| order.iter().position(|&at| bases[at].name == held));
+    let at = current.and_then(|held| bases.iter().position(|base| base.name == held));
     if prompt.draws() && !options.is_empty() {
         options.push(Choice::new(copy::OTHER_BASE, copy::OTHER_BASE_ABOUT));
         return match ask_one(prompt, copy::IMAGE_BASE, &options, at)? {
-            Some(chosen) if chosen < order.len() => Ok(bases[order[chosen]].name.clone()),
+            Some(chosen) if chosen < bases.len() => Ok(bases[chosen].name.clone()),
             Some(_) => Ok(prompt.text(
                 None,
                 copy::BASE_IMAGE,
                 "`--base`",
-                order
-                    .first()
-                    .and_then(|at| bases.get(*at))
-                    .map(|base| base.image.as_str()),
+                bases.first().map(|base| base.image.as_str()),
             )?),
             None => unreachable!("a drawn picker either chooses or cancels"),
         };
     }
     match ask_one(prompt, copy::IMAGE_BASE, &options, at)? {
-        Some(chosen) => Ok(bases[order[chosen]].name.clone()),
+        Some(chosen) => Ok(bases[chosen].name.clone()),
         None => Ok(prompt.text(
             None,
             copy::BASE_IMAGE,
             "`--base`",
-            order
-                .first()
-                .and_then(|at| bases.get(*at))
-                .map(|base| base.image.as_str()),
+            bases.first().map(|base| base.image.as_str()),
         )?),
     }
 }
 
-fn base_order(bases: &[crate::model::component::BaseComponent]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..bases.len()).collect();
-    order.sort_by_key(|&at| {
-        let base = &bases[at];
-        let fedora = base.name.contains("fedora") || base.image.contains("fedora");
-        (u8::from(!fedora), u8::from(base.family != "fedora"))
-    });
-    order
-}
-
 fn base_options(bases: &[crate::model::component::BaseComponent]) -> Vec<Choice> {
-    base_order(bases)
-        .into_iter()
-        .map(|at| Choice::new(base_label(&bases[at]), &bases[at].about))
+    bases
+        .iter()
+        .map(|base| Choice::new(base_label(base), &base.about))
         .collect()
 }
 
@@ -1291,25 +1266,11 @@ impl Component {
                 Some(""),
             )?,
         };
-        let targets: Vec<String> = match with.iter().any(|(verb, _)| verb == "targets") {
-            true => Vec::new(),
-            false => prompt
-                .text(
-                    None,
-                    copy::COMPONENT_SUPPORTS,
-                    "`--with targets=...`",
-                    Some(""),
-                )?
-                .split_whitespace()
-                .map(str::to_string)
-                .collect(),
-        };
-
-        let sections = manifest_sections(&description, &targets, &with)?;
+        let sections = manifest_sections(&description, &with)?;
         if inline && sections.is_empty() {
             return Err(Error::Operation(
-                "an inline component needs a manifest line; give it a description, \
-                 supported base families or a `--with` line"
+                "an inline component needs a manifest line; give it a description \
+                 or a `--with` line"
                     .to_string(),
             ));
         }
@@ -1418,11 +1379,7 @@ impl Component {
     }
 }
 
-fn manifest_sections(
-    description: &str,
-    targets: &[String],
-    with: &[(String, String)],
-) -> Result<Vec<String>, String> {
+fn manifest_sections(description: &str, with: &[(String, String)]) -> Result<Vec<String>, String> {
     let mut sections: Vec<String> = Vec::new();
     if !description.is_empty() {
         sections.push(format!(
@@ -1431,19 +1388,6 @@ fn manifest_sections(
         ));
     }
     let mut declarations: Vec<String> = Vec::new();
-    if !targets.is_empty() {
-        let families = targets
-            .iter()
-            .map(|family| {
-                Ok(format!(
-                    "\"{}\"",
-                    crate::parse::declaration::quotable(family)?
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?
-            .join(" ");
-        declarations.push(format!("targets {families}"));
-    }
     for (verb, value) in with {
         declarations.push(format!(
             "{} \"{}\"",
@@ -1464,12 +1408,12 @@ pub fn fuzz_rewrite(file: &Path) {
 
 fn wanted<'a>(
     index: &'a crate::provider::Index,
-    family: &str,
+    present: &[String],
     roles: &[&str],
 ) -> Vec<&'a crate::provider::Provider> {
     let mut out: Vec<&crate::provider::Provider> = Vec::new();
     for capability in roles {
-        let Some(provider) = index.adapter(capability, family) else {
+        let Some(provider) = index.first_fitting(capability, present) else {
             continue;
         };
         if !out
@@ -1489,7 +1433,7 @@ fn roles<'a>(
     let lacks = |role: &str| {
         base.is_none_or(|base| {
             !index
-                .fitting(role, &base.family)
+                .fitting(role, &base.provides)
                 .iter()
                 .any(|provider| base.imports.contains(&provider.name))
         })
@@ -1772,7 +1716,7 @@ mod tests {
         let root = crate::provider::tests::two_providers("wanted");
         let index =
             crate::provider::Index::local(&root, &[], &crate::parse::disk::Disk::scan(&root));
-        let offered: Vec<String> = wanted(&index, "fedora", &["x", "y"])
+        let offered: Vec<String> = wanted(&index, &["fedora".to_string()], &["x", "y"])
             .iter()
             .map(|provider| provider.name.clone())
             .collect();
@@ -1813,7 +1757,7 @@ mod tests {
             &root,
             &[(
                 "example",
-                "example { base \"example\" { family \"fedora\"; }; }\n",
+                "example { base \"example\"\nprovides \"rpm\" \"fedora\"; }\n",
             )],
         );
         let listing = Listing::collect(
@@ -1854,8 +1798,12 @@ mod tests {
             name: name.to_string(),
             owner: Some("ublue".to_string()),
             image: image.to_string(),
-            family: "fedora".to_string(),
-            provides: vec!["rechunking".to_string(), "bootc".to_string()],
+            provides: vec![
+                "rechunking".to_string(),
+                "bootc".to_string(),
+                "rpm".to_string(),
+                "fedora".to_string(),
+            ],
             requires: Vec::new(),
             imports: Vec::new(),
             about: format!("what {name} ships"),
@@ -2043,7 +1991,7 @@ mod tests {
         .unwrap();
         crate::init::put(
             &root.join("components/base-image/own/component.kdl"),
-            "schema-version 1\n\ndescription \"A base\"\n\nbase \"example.invalid/base:1\" {\n    family \"fedora\"\n}\n",
+            "schema-version 1\n\ndescription \"A base\"\n\nbase \"example.invalid/base:1\"\nprovides \"rpm\" \"fedora\"\n",
         )
         .unwrap();
         crate::init::put(
@@ -2128,7 +2076,7 @@ mod tests {
         assert!(!shared.contains("bug-report-url"), "{shared}");
         assert!(!shared.contains("    version"), "{shared}");
 
-        assert!(manifest_sections("", &[], &[]).unwrap().is_empty());
+        assert!(manifest_sections("", &[]).unwrap().is_empty());
 
         let one = base("base-image/one", "example.invalid/one:1", None, &["grub2"]);
         let described = base(
@@ -2290,9 +2238,12 @@ mod tests {
         let bases = crate::bases::catalog(Path::new("/nonexistent"), &sources);
         assert_eq!(bases.len(), 3);
         for base in bases {
-            assert!(is_name(&base.family), "{}", base.image);
             for name in &base.provides {
-                assert!(is_name(name), "{} provides {name}", base.image);
+                assert!(
+                    name.split('/').all(is_name),
+                    "{} provides {name}",
+                    base.image
+                );
             }
         }
     }
@@ -2490,8 +2441,7 @@ mod tests {
     #[test]
     fn the_inline_flag_lands_bare_in_the_chosen_build() {
         let root = inline_repo("asked");
-        // The script answers the components picker with row one, then the description question and the families question. Row zero declines the picker.
-        let prompt = Prompt::scripted(["1", "Apps", ""].map(str::to_string).to_vec());
+        let prompt = Prompt::scripted(["1", "Apps"].map(str::to_string).to_vec());
         let wrote = Component::collect(
             &root,
             Some("apps".into()),
@@ -3001,8 +2951,7 @@ mod tests {
             "schema-version 1\n",
         )
         .unwrap();
-        // The script answers the description, the families and the builds in that order.
-        let prompt = Prompt::scripted(["", "", "1"].map(str::to_string).to_vec());
+        let prompt = Prompt::scripted(["", "1"].map(str::to_string).to_vec());
         Component::collect(
             &root,
             Some("tools".into()),

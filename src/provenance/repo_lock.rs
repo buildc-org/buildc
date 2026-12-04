@@ -190,15 +190,10 @@ fn remote(
         &crate::model::image::Revision,
     ),
 > {
-    image
-        .base_entry
-        .iter()
-        .map(|base| &base.entry)
-        .chain(&image.entries)
-        .filter_map(|entry| {
-            let held = entry.held.as_ref()?;
-            Some((entry, held, held.remote.as_ref()?))
-        })
+    image.entries.iter().filter_map(|entry| {
+        let held = entry.held.as_ref()?;
+        Some((entry, held, held.remote.as_ref()?))
+    })
 }
 
 pub fn of(images: &[crate::model::image::Image]) -> Lock {

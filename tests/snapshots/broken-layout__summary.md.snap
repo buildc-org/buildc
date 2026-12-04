@@ -1,8 +1,9 @@
 ---
 source: tests/golden/harness.rs
 ---
-1 component.
+2 components.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image/debian-forky` |  |  |  |  |
 | `sealed` |  |  |  |  |

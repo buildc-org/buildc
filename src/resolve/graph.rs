@@ -1,36 +1,83 @@
 use crate::diag::{Issue, Issues};
-use crate::model::component::{Capability, Component};
-use crate::model::image::{Entry, Image};
+use crate::model::component::Component;
+use crate::model::image::{Entry, Image, Provided, Skipped};
 use crate::model::version::Version;
 use crate::provider::Index;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
-pub fn suppress(image: &mut Image) {
-    let Some(base) = &image.base else {
-        return;
-    };
-    let required: BTreeSet<String> = image
-        .components()
-        .flat_map(|component| component.requires.iter())
-        .map(|decl| decl.name.clone())
-        .collect();
-    let (suppressed, kept): (Vec<Entry>, Vec<Entry>) = image.entries.drain(..).partition(|entry| {
-        !required.contains(&entry.path)
-            && entry.component.as_ref().is_some_and(|component| {
-                base.covers(component.provides.iter().map(|decl| decl.name.as_str()))
-            })
-    });
+pub fn skip(image: &mut Image) {
+    let (_, yielded) = walk(image, &(0..image.entries.len()).collect::<Vec<_>>());
+    let mut kept: Vec<Entry> = Vec::new();
+    for (at, entry) in std::mem::take(&mut image.entries).into_iter().enumerate() {
+        match yielded.iter().find(|(skipped, _)| *skipped == at) {
+            Some((_, by)) => image.skipped.push(Skipped {
+                entry,
+                by: by.clone(),
+            }),
+            None => kept.push(entry),
+        }
+    }
     image.entries = kept;
-    image.suppressed = suppressed;
 }
 
-fn names<'a>(decls: impl IntoIterator<Item = &'a str>) -> String {
-    decls
-        .into_iter()
-        .map(|name| format!("`{name}`"))
-        .collect::<Vec<String>>()
-        .join(", ")
+pub type Yielded = Vec<(usize, Vec<Provided>)>;
+
+pub fn walk(image: &Image, order: &[usize]) -> (BTreeMap<String, Vec<Provided>>, Yielded) {
+    let mut held = image.base_held();
+    let mut presence = BTreeMap::new();
+    let mut yielded = Vec::new();
+    for &at in order {
+        let entry = &image.entries[at];
+        // The base and the components it imports are present for every component, including the component that lists the base.
+        let in_base = |provider: &str| {
+            image.base.as_ref().is_some_and(|base| {
+                base.path == provider
+                    || crate::resolve::imports::adds(&image.entries, &base.path, provider)
+            })
+        };
+        let added = |provider: &str| {
+            !in_base(provider)
+                && crate::resolve::imports::adds(&image.entries, &entry.path, provider)
+        };
+        // A gate never reads a provider that the gated component brings in through its own imports.
+        presence.insert(
+            entry.path.clone(),
+            held.iter()
+                .filter(|held| !added(&held.provider))
+                .cloned()
+                .collect(),
+        );
+        let Some(component) = &entry.component else {
+            continue;
+        };
+        let providers: Option<Vec<Provided>> = match component.yields.is_empty() {
+            true => None,
+            false => component
+                .yields
+                .iter()
+                .map(|name| {
+                    held.iter()
+                        .find(|held| crate::resolve::meets(&held.capability, name))
+                        .map(|held| Provided {
+                            capability: name.clone(),
+                            provider: held.provider.clone(),
+                        })
+                })
+                .collect(),
+        };
+        match providers {
+            Some(by) => yielded.push((at, by)),
+            None => {
+                held.retain(|held| !component.withdraws(&held.capability));
+                held.extend(component.provides.iter().map(|decl| Provided {
+                    capability: decl.name.clone(),
+                    provider: component.path.clone(),
+                }));
+            }
+        }
+    }
+    (presence, yielded)
 }
 
 fn same_key(capability: &str, providers: &[&Component]) -> bool {
@@ -71,8 +118,8 @@ fn nowhere(index: &Index, capability: &str, image: &Image) -> String {
 }
 
 fn satisfied_by(index: &Index, image: &Image, name: &str) -> String {
-    let family = image.family();
-    let fits = index.fitting(name, family);
+    let present: Vec<&str> = image.capabilities().collect();
+    let fits = index.fitting(name, &present);
     let named = |candidates: &[&crate::provider::Provider]| -> Vec<String> {
         candidates
             .iter()
@@ -95,7 +142,7 @@ fn satisfied_by(index: &Index, image: &Image, name: &str) -> String {
     match unfit.is_empty() {
         true => nowhere(index, name, image),
         false => format!(
-            "{} would satisfy it on a family other than `{family}`",
+            "{} would satisfy it but this image provides none of their targets",
             crate::said(&named(&unfit))
         ),
     }
@@ -151,19 +198,17 @@ fn clashing<'m>(
     }
 }
 
-/// The user reads the issues in the order that these checks run.
 pub fn check_graph(image: &Image, index: &Index, issues: &mut Issues) {
     check_helpers(image, issues);
-    check_base_overlap(image, issues);
-    check_family(image, issues);
+    check_installs(image, issues);
     check_exclusive(image, issues);
-    check_base_requires(image, index, issues);
     check_removes(image, issues);
     check_requires(image, index, issues);
     check_versions(image, issues);
 }
 
 fn check_helpers(image: &Image, issues: &mut Issues) {
+    let shipped = crate::emit::library_names();
     let mut helpers: BTreeMap<&str, &Component> = BTreeMap::new();
     for component in image.components() {
         for helper in &component.helpers {
@@ -171,6 +216,20 @@ fn check_helpers(image: &Image, issues: &mut Issues) {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or_default();
+            if shipped.contains(&name) {
+                issues.push(
+                    Issue::new(
+                        format!("helper `{name}` has the name of a file that buildc ships"),
+                        &component.src,
+                    )
+                    .at(helper.span, "hides buildc's file in every layer")
+                    .help(
+                        "rename the helper; every component layer mounts it by basename over \
+                         `/ctx/lib`, where buildc's file of that name sits",
+                    ),
+                );
+                continue;
+            }
             if let Some(first) = helpers.insert(name, component) {
                 issues.push(
                     Issue::new(
@@ -188,91 +247,77 @@ fn check_helpers(image: &Image, issues: &mut Issues) {
     }
 }
 
-fn check_base_overlap(image: &Image, issues: &mut Issues) {
-    let base_caps: BTreeMap<&str, &Capability> = image
-        .base
-        .iter()
-        .flat_map(|b| b.provides.iter())
-        .map(|decl| (decl.name.as_str(), decl))
-        .collect();
+fn check_installs(image: &Image, issues: &mut Issues) {
+    let mut installs = false;
     for component in image.components() {
-        let (covered, rest): (Vec<&Capability>, Vec<&Capability>) = component
-            .provides
-            .iter()
-            .partition(|decl| base_caps.contains_key(decl.name.as_str()));
-        let (Some(first), Some(_)) = (covered.first(), rest.first()) else {
+        let batches = || component.packages.iter().chain(&component.groups);
+        if batches().next().is_none() {
             continue;
-        };
-        issues.push(
-            Issue::new(
-                format!(
-                    "`{}` provides {}, which the base image already provides",
-                    component.path,
-                    names(covered.iter().map(|decl| decl.name.as_str()))
-                ),
-                &component.src,
-            )
-            .at(first.span, "already provided by the base")
-            .help(format!(
-                "a component the base covers entirely is suppressed instead. This one also provides {}, so its layer still builds and would provision {} a second time: split it, or drop the declaration",
-                names(rest.iter().map(|decl| decl.name.as_str())),
-                names(covered.iter().map(|decl| decl.name.as_str()))
-            )),
-        );
+        }
+        installs = true;
+        let features = [
+            (!component.groups.is_empty(), "package-groups"),
+            (
+                batches().any(|batch| batch.enablerepo.is_some()),
+                "enablerepo",
+            ),
+        ];
+        for (_, node) in features.iter().filter(|(declared, _)| *declared) {
+            let capability = format!("build-environment/{node}");
+            if answering(image, &capability).is_empty() {
+                issues.push(
+                    Issue::new(
+                        format!(
+                            "`{}` declares `{node}` and no enabled component provides `{capability}`",
+                            component.path
+                        ),
+                        &component.src,
+                    )
+                    .help(format!(
+                        "the build environment provides `{capability}` where it supports `{node}`"
+                    )),
+                );
+            }
+        }
     }
-}
-
-fn check_family(image: &Image, issues: &mut Issues) {
-    let Some(base_family) = image
-        .base
-        .as_ref()
-        .map(|b| b.family.as_str())
-        .filter(|f| !f.is_empty())
-    else {
-        return;
-    };
-    let needs_adapter = image.components().any(|component| {
-        (base_family == "fedora" && !component.coprs.is_empty())
-            || component
-                .packages
-                .iter()
-                .chain(&component.groups)
-                .any(|group| group.family == base_family)
-    });
-    let has_adapter = answering(image, "build-environment")
-        .iter()
-        .any(|component| super::targets(&component.targets, base_family));
-    if needs_adapter && !has_adapter {
+    if installs && answering(image, "build-environment").is_empty() {
         issues.push(
             Issue::new(
                 format!(
-                    "image `{}` installs packages for `{base_family}`, but no enabled component provides `build-environment` for that family",
+                    "image `{}` installs packages, but no enabled component provides `build-environment`",
                     image.id
                 ),
                 &image.src,
             )
-            .at(image.span, "missing family adapter"),
+            .at(image.span, "no build environment"),
         );
     }
     for component in image.components() {
-        if !super::targets(&component.targets, base_family) {
-            issues.push(
-                Issue::new(
-                    format!(
-                        "`{}` does not support the `{base_family}` base family",
-                        component.path
-                    ),
-                    &component.src,
-                )
-                .help(format!(
-                    "it declares support for: {}{}",
-                    component.targets.join(", "),
-                    importer(image, &component.path)
-                        .map(|by| format!("; `{by}` imports it"))
-                        .unwrap_or_default()
-                )),
-            );
+        let present = image.present_before(&component.path);
+        if super::targets(&component.targets, &present) {
+            continue;
         }
+        let imported = importer(image, &component.path)
+            .map(|by| format!("; `{by}` imports it"))
+            .unwrap_or_default();
+        let title = match component
+            .targets
+            .iter()
+            .find(|target| image.provides(target))
+        {
+            Some(target) => format!(
+                "`{}` builds before the component that provides `{target}`",
+                component.path
+            ),
+            None => format!(
+                "`{}` targets nothing that is present before it",
+                component.path
+            ),
+        };
+        issues.push(Issue::new(title, &component.src).help(format!(
+            "it targets {}{imported}",
+            component.targets.join(", ")
+        )));
     }
 }
 
@@ -335,28 +380,6 @@ fn check_exclusive(image: &Image, issues: &mut Issues) {
                 .help(format!("provided by: {}. {why}", names.join(", "))),
             );
         }
-    }
-}
-
-fn check_base_requires(image: &Image, index: &Index, issues: &mut Issues) {
-    let Some(base) = &image.base else {
-        return;
-    };
-    for decl in &base.requires {
-        if !answering(image, &decl.name).is_empty() {
-            continue;
-        }
-        issues.push(
-            Issue::new(
-                format!(
-                    "`{}` requires `{}`, which nothing enabled provides",
-                    base.image, decl.name
-                ),
-                &image.src,
-            )
-            .at(decl.span, "the base is not usable without it")
-            .help(satisfied_by(index, image, &decl.name)),
-        );
     }
 }
 
@@ -484,19 +507,21 @@ fn check_versions(image: &Image, issues: &mut Issues) {
     let Some(base) = &image.base else {
         return;
     };
-    // A base pinned by digest is checked against the versions that its probe recorded.
-    // An unpinned base is measured during the image build instead.
     let pinned = base.image.contains('@');
-    for (component, requirement) in base.image_requirements(image.components()) {
-        let (owner, src) = component.map_or((&base.image, &base.src), |component| {
-            (&component.path, &component.src)
-        });
+    let requirements = image.components().flat_map(|component| {
+        component
+            .requires
+            .iter()
+            .map(move |requirement| (component, requirement))
+    });
+    for (component, requirement) in requirements {
+        let (owner, src) = (&component.path, &component.src);
         let Some(min) = &requirement.min else {
             continue;
         };
         let base_offers = base.answers(&requirement.name);
         let providers: Vec<&Component> = image
-            .components()
+            .layered()
             .filter(|component| component.answers(&requirement.name))
             .collect();
         let mut known: Vec<(&str, &Version)> = Vec::new();

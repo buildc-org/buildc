@@ -352,10 +352,32 @@ pub fn expand(
                     && entry.options == merged.options
             })
         });
-        if settled {
+        let placed = reorder(image);
+        let order = crate::resolve::order::sort(image, &mut Issues::default());
+        let (presence, _) = crate::resolve::graph::walk(image, &order);
+        restore(image, &placed);
+        // A gate can change the listed components and the listed components change presence. The pass repeats until presence stops changing.
+        let present = presence == image.presence;
+        image.presence = presence;
+        if settled && present {
             for issue in conflicts {
                 issues.push(issue);
             }
+            break issues;
+        }
+        if pass == PASSES && settled {
+            issues.push(
+                Issue::new(
+                    format!("the gates of `{}` do not settle", image.id),
+                    &image.src,
+                )
+                .at(image.span, "presence keeps changing")
+                .help(
+                    "a gate reads a capability that a component it lists in turn provides or \
+                         removes; move the gate so that it reads a capability from an earlier \
+                         component",
+                ),
+            );
             break issues;
         }
         if pass == PASSES {
@@ -403,22 +425,6 @@ fn pass_once(
     image.entries = entries;
     let mut found: Vec<Issue> = Vec::new();
     let mut queue: VecDeque<usize> = (0..image.entries.len()).collect();
-    if let Some(base) = &image.base {
-        let importer = Importer {
-            by: base.path.clone(),
-            library: base.library.clone(),
-            held: image
-                .base_entry
-                .as_ref()
-                .and_then(|based| based.entry.held.clone()),
-            src: base.src.clone(),
-            span: base.span,
-            wanted: wanted(&base.imports),
-        };
-        bring(
-            image, libraries, load, importer, seeded, &mut queue, &mut found, issues,
-        );
-    }
     while let Some(at) = queue.pop_front() {
         let entry = &image.entries[at];
         let Some(component) = &entry.component else {
@@ -542,14 +548,12 @@ fn bring(
         .as_ref()
         .is_some_and(|held| held.entry.imported_by.as_deref() == Some(by.as_str()));
     for want in wanted {
-        if base.as_deref() == Some(want.path.as_str()) {
-            if !by_build && !holds_base {
-                found.push(
-                    Issue::new(format!("`{by}` lists the base `{}`", want.path), &src)
-                        .at(want.span, "only the build's component lists the base")
-                        .help("drop the path; the component that the build names lists the one base it builds on"),
-                );
-            }
+        if base.as_deref() == Some(want.path.as_str()) && !by_build && !holds_base {
+            found.push(
+                Issue::new(format!("`{by}` lists the base `{}`", want.path), &src)
+                    .at(want.span, "only the build's component lists the base")
+                    .help("drop the path; the component that the build names lists the one base it builds on"),
+            );
             continue;
         }
         if want.path.is_empty() {
@@ -599,13 +603,6 @@ fn bring(
                 continue;
             }
         };
-        if image
-            .base_entry
-            .as_ref()
-            .is_some_and(|held| held.entry.path == entry.path)
-        {
-            continue;
-        }
         let from = entry.library();
         match image
             .entries
@@ -964,6 +961,10 @@ fn walk(
     state[from] = Walk::Done;
 }
 
+pub(crate) fn adds(entries: &[Entry], gated: &str, provider: &str) -> bool {
+    gated != provider && at(entries, gated).is_some_and(|from| reaches(entries, from, provider))
+}
+
 fn reaches(entries: &[Entry], from: usize, path: &str) -> bool {
     let mut seen = vec![false; entries.len()];
     let mut todo = vec![from];
@@ -986,11 +987,21 @@ fn reaches(entries: &[Entry], from: usize, path: &str) -> bool {
     false
 }
 
-fn reorder(image: &mut Image) {
+fn reorder(image: &mut Image) -> Vec<usize> {
     let mut placed: Vec<usize> = Vec::new();
     let mut seen = vec![false; image.entries.len()];
-    if let Some(base) = &image.base {
-        for import in &base.imports {
+    if let Some(at_base) = image
+        .base
+        .as_ref()
+        .and_then(|base| at(&image.entries, &base.path))
+    {
+        seen[at_base] = true;
+        placed.push(at_base);
+        for import in image.entries[at_base]
+            .component
+            .iter()
+            .flat_map(|c| &c.imports)
+        {
             if let Some(to) = at(&image.entries, &import.path) {
                 visit(&image.entries, to, &mut seen, &mut placed);
             }
@@ -1004,9 +1015,18 @@ fn reorder(image: &mut Image) {
         .map(Some)
         .collect();
     image.entries = placed
-        .into_iter()
-        .filter_map(|from| taken[from].take())
+        .iter()
+        .filter_map(|&from| taken[from].take())
         .collect();
+    placed
+}
+
+fn restore(image: &mut Image, placed: &[usize]) {
+    let mut listed: Vec<Option<Entry>> = (0..placed.len()).map(|_| None).collect();
+    for (entry, &from) in std::mem::take(&mut image.entries).into_iter().zip(placed) {
+        listed[from] = Some(entry);
+    }
+    image.entries = listed.into_iter().flatten().collect();
 }
 
 fn visit(entries: &[Entry], from: usize, seen: &mut [bool], placed: &mut Vec<usize>) {

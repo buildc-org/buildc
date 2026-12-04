@@ -1,5 +1,5 @@
 use crate::layout;
-use crate::model::component::{Component, Copr, PackageGroup, Position};
+use crate::model::component::{Component, PackageGroup, Phase, Position};
 use crate::model::image::{Entry, Image};
 use crate::model::options::{env_name, OptType};
 use crate::resolve::collect::Collection;
@@ -45,26 +45,32 @@ fn content_dirs(entry: &Entry, root: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn shipped_path(entry: &Entry, root: &Path, family: &str, file: &str) -> Option<(PathBuf, String)> {
-    layout::shipped_across(&content_dirs(entry, root), family, file)
+fn shipped_in(entry: &Entry, root: &Path, phase: Phase) -> Vec<(PathBuf, String)> {
+    let Some(component) = &entry.component else {
+        return Vec::new();
+    };
+    let dirs = content_dirs(entry, root);
+    component
+        .paths(phase)
+        .filter_map(|at| {
+            let ships = |dir: &&PathBuf| match phase {
+                Phase::Files => dir.join(at).is_dir(),
+                Phase::Repo | Phase::Packages | Phase::Script | Phase::Finalize => {
+                    dir.join(at).is_file()
+                }
+            };
+            dirs.iter()
+                .find(ships)
+                .map(|dir| (dir.clone(), at.to_string()))
+        })
+        .collect()
 }
 
-pub(crate) fn script_paths(entry: &Entry, root: &Path, family: &str, file: &str) -> Vec<String> {
-    let dirs = content_dirs(entry, root);
-    let mut out = Vec::new();
-    if dirs.iter().any(|dir| dir.join(file).is_file()) {
-        out.push(file.to_string());
-    }
-    for (name, taken_on) in layout::FAMILY_DIRS.iter() {
-        if !taken_on.contains(&family) {
-            continue;
-        }
-        let script = format!("{name}/{file}");
-        if dirs.iter().any(|dir| dir.join(&script).is_file()) {
-            out.push(script);
-        }
-    }
-    out
+pub(crate) fn shipped_paths(entry: &Entry, root: &Path, phase: Phase) -> Vec<String> {
+    shipped_in(entry, root, phase)
+        .into_iter()
+        .map(|(_, at)| at)
+        .collect()
 }
 
 fn files_of(entry: &Entry, root: &Path, files: impl Fn(&Path) -> Vec<String>) -> Vec<String> {
@@ -80,39 +86,20 @@ fn files_of(entry: &Entry, root: &Path, files: impl Fn(&Path) -> Vec<String>) ->
 }
 
 pub fn installs_packages(image: &Image, entry: &Entry, component: &Component, root: &Path) -> bool {
-    let base_family = image.family();
-    !split_packages(entry, component, base_family, image, root).is_empty()
+    !split_packages(entry, component, image, root).is_empty()
 }
 
-fn split_packages(
-    entry: &Entry,
-    component: &Component,
-    base_family: &str,
-    image: &Image,
-    root: &Path,
-) -> String {
-    let mut out = package_step(entry, component, base_family, root);
+fn split_packages(entry: &Entry, component: &Component, image: &Image, root: &Path) -> String {
+    let mut out = package_step(entry, component, root);
     let policies = files_of(entry, root, |dir| layout::SELINUX.files(dir));
     if image.answers(layout::SELINUX.capability) && !policies.is_empty() {
-        out.push_str("\nsource /ctx/lib/selinux-helpers.sh\nensure_checkpolicy\n");
+        out.push_str("\nsource /ctx/lib/selinux.helper.sh\nensure_checkpolicy\n");
     }
     out
 }
 
-// A RUN layer starts a new shell. The script layer sources the family helper and repeats the COPR exports its own scripts read.
-fn carried(component: &Component, base_family: &str) -> String {
-    let mut out =
-        String::from("\nif [ -f /ctx/lib/family.sh ]; then\n    source /ctx/lib/family.sh\nfi\n");
-    for copr in coprs(component, base_family) {
-        let _ = writeln!(
-            out,
-            "export {}={}",
-            copr.env_name(),
-            shell(&copr.selector())
-        );
-    }
-    out
-}
+const PACKAGE_HELPER_IF_SHIPPED: &str =
+    "\nif [ -f /ctx/lib/packages.helper.sh ]; then\n    source /ctx/lib/packages.helper.sh\nfi\n";
 
 pub fn splits(image: &Image, entry: &Entry, component: &Component, root: &Path) -> bool {
     component.access.packages != component.access.scripts
@@ -120,36 +107,37 @@ pub fn splits(image: &Image, entry: &Entry, component: &Component, root: &Path) 
 }
 
 pub fn scripts(image: &Image, collection: &Collection, root: &Path) -> Vec<(PathBuf, String)> {
-    let base_family = image.family();
     let mut out = Vec::new();
     for entry in &image.entries {
         let Some(component) = entry.component.as_ref() else {
             continue;
         };
         let prelude = prelude(entry, component);
-        if witness_step(root, entry, base_family, component) {
+        if witness_step(root, entry, component) {
             let body = witnesses(component);
             out.push((witness_path(image, entry), format!("{prelude}{body}")));
         }
         if !component.standard_layer {
             continue;
         }
-        let rest = rest(entry, component, collection, base_family, image, root);
+        let rest = rest(entry, component, collection, image, root);
         match splits(image, entry, component, root) {
             true => {
-                let packages = split_packages(entry, component, base_family, image, root);
-                let carried = carried(component, base_family);
+                let packages = split_packages(entry, component, image, root);
                 out.push((packages_path(image, entry), format!("{prelude}{packages}")));
-                out.push((path(image, entry), format!("{prelude}{carried}{rest}")));
+                out.push((
+                    path(image, entry),
+                    format!("{prelude}{PACKAGE_HELPER_IF_SHIPPED}{rest}"),
+                ));
             }
             false => {
-                let packages = package_step(entry, component, base_family, root);
+                let packages = package_step(entry, component, root);
                 if !packages.is_empty() || !rest.is_empty() {
                     out.push((path(image, entry), format!("{prelude}{packages}{rest}")));
                 }
             }
         }
-        if let Some(tail) = tail(entry, component, collection, base_family, root) {
+        if let Some(tail) = tail(entry, component, collection, root) {
             out.push((tail_path(image, entry), format!("{prelude}{tail}")));
         }
     }
@@ -164,13 +152,12 @@ pub fn tail(
     entry: &Entry,
     component: &Component,
     collection: &Collection,
-    base_family: &str,
     root: &Path,
 ) -> Option<String> {
-    if overlay_prefixes(root, entry, base_family).is_empty() {
+    if overlay_trees(root, entry).is_empty() {
         return None;
     }
-    let body = after_overlays(entry, component, collection, base_family, root);
+    let body = after_overlays(entry, component, collection, root);
     (!body.is_empty()).then_some(body)
 }
 
@@ -195,48 +182,30 @@ pub(super) fn witnesses(component: &Component) -> String {
     out
 }
 
-pub fn witness_step(root: &Path, entry: &Entry, family: &str, component: &Component) -> bool {
+pub fn witness_step(root: &Path, entry: &Entry, component: &Component) -> bool {
     let after_fragment = match component.fragment_position {
         Position::After => true,
         Position::Before | Position::Tail => false,
     };
     !witnesses(component).is_empty()
-        && !super::finalize::runs_hook(root, entry, family)
+        && !super::finalize::runs_hook(root, entry)
         && (!component.standard_layer || after_fragment)
 }
 
-fn witnesses_in_layer(root: &Path, entry: &Entry, family: &str, component: &Component) -> String {
-    match witness_step(root, entry, family, component)
-        || super::finalize::runs_hook(root, entry, family)
-    {
+fn witnesses_in_layer(root: &Path, entry: &Entry, component: &Component) -> String {
+    match witness_step(root, entry, component) || super::finalize::runs_hook(root, entry) {
         true => String::new(),
         false => witnesses(component),
     }
 }
 
-pub fn overlay_prefixes(root: &Path, entry: &Entry, family: &str) -> Vec<String> {
-    let dirs = content_dirs(entry, root);
-    let mut out = Vec::new();
-    if dirs.iter().any(|dir| dir.join(layout::OVERLAY).is_dir()) {
-        out.push(String::new());
-    }
-    for (name, taken_on) in layout::FAMILY_DIRS.iter() {
-        if !taken_on.contains(&family) {
-            continue;
-        }
-        if dirs
-            .iter()
-            .any(|dir| dir.join(name).join(layout::OVERLAY).is_dir())
-        {
-            out.push((*name).to_string());
-        }
-    }
-    out
+pub fn overlay_trees(root: &Path, entry: &Entry) -> Vec<String> {
+    shipped_paths(entry, root, Phase::Files)
 }
 
-pub fn package_reads_dir(root: &Path, entry: &Entry, family: &str) -> bool {
-    shipped_path(entry, root, family, layout::REPO_SCRIPT).is_some()
-        || !script_paths(entry, root, family, layout::PACKAGES_SCRIPT).is_empty()
+pub fn package_reads_dir(root: &Path, entry: &Entry) -> bool {
+    !shipped_in(entry, root, Phase::Repo).is_empty()
+        || !shipped_paths(entry, root, Phase::Packages).is_empty()
 }
 
 pub fn script_reads_dir(
@@ -244,14 +213,12 @@ pub fn script_reads_dir(
     entry: &Entry,
     component: &Component,
     image: &Image,
-    family: &str,
     collection: &Collection,
 ) -> bool {
-    let packages_here =
-        !splits(image, entry, component, root) && package_reads_dir(root, entry, family);
-    let has_overlay = !overlay_prefixes(root, entry, family).is_empty();
+    let packages_here = !splits(image, entry, component, root) && package_reads_dir(root, entry);
+    let has_overlay = !overlay_trees(root, entry).is_empty();
     let collected_here = collection.by_component.contains_key(&entry.path) && !has_overlay;
-    !script_paths(entry, root, family, layout::SCRIPT).is_empty()
+    !shipped_paths(entry, root, Phase::Script).is_empty()
         || (image.answers(layout::SELINUX.capability)
             && !files_of(entry, root, |dir| layout::SELINUX.files(dir)).is_empty())
         || (image.answers(layout::APPARMOR.capability)
@@ -260,9 +227,8 @@ pub fn script_reads_dir(
         || packages_here
 }
 
-pub fn tail_reads_dir(root: &Path, entry: &Entry, family: &str, collection: &Collection) -> bool {
-    !overlay_prefixes(root, entry, family).is_empty()
-        && collection.by_component.contains_key(&entry.path)
+pub fn tail_reads_dir(root: &Path, entry: &Entry, collection: &Collection) -> bool {
+    !overlay_trees(root, entry).is_empty() && collection.by_component.contains_key(&entry.path)
 }
 
 fn prelude(entry: &Entry, component: &Component) -> String {
@@ -300,46 +266,34 @@ pub(super) fn options(component: &Component) -> String {
     out
 }
 
-fn family_helpers(component: &Component, base_family: &str, scripts: bool) -> &'static str {
-    match scripts || !coprs(component, base_family).is_empty() || installs(component, base_family) {
-        true => "\nsource /ctx/lib/family.sh\n",
+fn package_helper(component: &Component, scripts: bool) -> &'static str {
+    match scripts || installs(component) {
+        true => "\nsource /ctx/lib/packages.helper.sh\n",
         false => "",
     }
 }
 
-fn coprs<'a>(component: &'a Component, base_family: &str) -> Vec<&'a Copr> {
-    match base_family {
-        "fedora" => component.coprs.iter().collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn installs(component: &Component, base_family: &str) -> bool {
-    component
-        .packages
-        .iter()
-        .chain(&component.groups)
-        .any(|group| group.family == base_family)
+fn installs(component: &Component) -> bool {
+    !component.packages.is_empty() || !component.groups.is_empty()
 }
 
 pub fn runs(
     entry: &Entry,
     component: &Component,
     collection: &Collection,
-    base_family: &str,
     image: &Image,
     root: &Path,
 ) -> bool {
-    !package_step(entry, component, base_family, root).is_empty()
-        || !rest(entry, component, collection, base_family, image, root).is_empty()
+    !package_step(entry, component, root).is_empty()
+        || !rest(entry, component, collection, image, root).is_empty()
 }
 
-fn package_step(entry: &Entry, component: &Component, base_family: &str, root: &Path) -> String {
+fn package_step(entry: &Entry, component: &Component, root: &Path) -> String {
     let dir = format!("/ctx/components/{}", entry.path);
     let mut out = String::new();
 
-    if let Some((home, at)) = shipped_path(entry, root, base_family, layout::REPO_SCRIPT) {
-        match repo_id(&home.join(&at)).filter(|_| crate::parse::component::rpm(base_family)) {
+    for (home, at) in shipped_in(entry, root, Phase::Repo) {
+        match repo_id(&home.join(&at)) {
             Some(id) => {
                 let _ = write!(
                     out,
@@ -356,23 +310,14 @@ fn package_step(entry: &Entry, component: &Component, base_family: &str, root: &
         }
     }
 
-    let scripts = script_paths(entry, root, base_family, layout::PACKAGES_SCRIPT);
-    out.push_str(family_helpers(component, base_family, !scripts.is_empty()));
-    for copr in coprs(component, base_family) {
-        let _ = write!(
-            out,
-            "\nexport {}={}\nenable_copr {}\n",
-            copr.env_name(),
-            shell(&copr.selector()),
-            shell(&copr.name())
-        );
-    }
+    let scripts = shipped_paths(entry, root, Phase::Packages);
+    out.push_str(package_helper(component, !scripts.is_empty()));
     for (kind, declared) in [
         (Kind::Packages, &component.packages),
         (Kind::Groups, &component.groups),
     ] {
-        for batch in declared.iter().filter(|g| g.family == base_family) {
-            let _ = write!(out, "\n{}", install(batch, kind, base_family));
+        for batch in declared {
+            let _ = write!(out, "\n{}", install(batch, kind));
         }
     }
     for script in scripts {
@@ -381,35 +326,20 @@ fn package_step(entry: &Entry, component: &Component, base_family: &str, root: &
     out
 }
 
-fn install(batch: &PackageGroup, kind: Kind, family: &str) -> String {
+fn install(batch: &PackageGroup, kind: Kind) -> String {
     let names = batch
         .packages
         .iter()
-        .map(|name| shell(&spelled(name, family)))
+        .map(|name| shell(name))
         .collect::<Vec<_>>()
         .join(" ");
-    match crate::parse::component::rpm(family) {
-        true => {
-            let verb = match kind {
-                Kind::Packages => "install",
-                Kind::Groups => "group install",
-            };
-            let repo = batch
-                .enablerepo
-                .as_ref()
-                .map(|repo| format!("--enablerepo={} ", shell(repo)))
-                .unwrap_or_default();
-            format!("dnf {verb} -y {repo}{names}\nstash_systemctl\n")
-        }
-        false => {
-            format!(
-                "mkdir -p /var/lib/apt/lists/partial /var/cache/apt/archives/partial /var/log/apt\n\
-                 mkdir -p /var/lib/dpkg/updates /var/lib/dpkg/info /var/lib/dpkg/triggers\n\
-                 [ -f /var/lib/dpkg/status ] || : > /var/lib/dpkg/status\n\
-                 DEBIAN_FRONTEND=noninteractive apt-get update\n\
-                 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends {names}\n"
-            )
-        }
+    let helper = match kind {
+        Kind::Packages => "install_packages",
+        Kind::Groups => "install_groups",
+    };
+    match &batch.enablerepo {
+        Some(repo) => format!("BUILDC_ENABLE_REPO={} {helper} {names}\n", shell(repo)),
+        None => format!("{helper} {names}\n"),
     }
 }
 
@@ -423,7 +353,6 @@ fn rest(
     entry: &Entry,
     component: &Component,
     collection: &Collection,
-    base_family: &str,
     image: &Image,
     root: &Path,
 ) -> String {
@@ -436,7 +365,7 @@ fn rest(
         let _ = writeln!(out, "\ninstall -D -m 0644 -- {from} {to}",);
     }
 
-    for script in script_paths(entry, root, base_family, layout::SCRIPT) {
+    for script in shipped_paths(entry, root, Phase::Script) {
         let _ = write!(out, "\nsource {dir}/{script}\n");
     }
 
@@ -445,7 +374,7 @@ fn rest(
         false => Vec::new(),
     };
     if !policy.is_empty() {
-        let _ = write!(out, "\nsource /ctx/lib/selinux-helpers.sh\n");
+        let _ = write!(out, "\nsource /ctx/lib/selinux.helper.sh\n");
         for file in policy {
             let _ = write!(
                 out,
@@ -460,15 +389,15 @@ fn rest(
         false => Vec::new(),
     };
     if !profiles.is_empty() {
-        let _ = write!(out, "\nsource /ctx/lib/apparmor-helpers.sh\n");
+        let _ = write!(out, "\nsource /ctx/lib/apparmor.helper.sh\n");
         for file in profiles {
             let _ = writeln!(out, "install_apparmor_profile {dir}/apparmor/{file}");
         }
     }
 
-    if overlay_prefixes(root, entry, base_family).is_empty() {
+    if overlay_trees(root, entry).is_empty() {
         out.push_str(&collected(entry, collection, &dir));
-        out.push_str(&witnesses_in_layer(root, entry, base_family, component));
+        out.push_str(&witnesses_in_layer(root, entry, component));
     }
 
     out
@@ -478,14 +407,24 @@ fn after_overlays(
     entry: &Entry,
     component: &Component,
     collection: &Collection,
-    base_family: &str,
     root: &Path,
 ) -> String {
     let dir = format!("/ctx/components/{}", entry.path);
     let mut out = String::new();
 
-    if !overlay_prefixes(root, entry, base_family).is_empty() {
-        for declared in &component.modes {
+    let trees = shipped_in(entry, root, Phase::Files);
+    let shipped = |path: &str| {
+        trees
+            .iter()
+            .any(|(dir, at)| crate::parse::component::regular_overlay_file(&dir.join(at), path))
+    };
+    if !trees.is_empty() {
+        // A mode can name a file that only a gated tree ships. If that gate does not apply here, then the image holds no such file to chmod.
+        for declared in component
+            .modes
+            .iter()
+            .filter(|declared| shipped(&declared.path))
+        {
             let _ = writeln!(
                 out,
                 "chmod '{}' -- {}",
@@ -496,7 +435,7 @@ fn after_overlays(
     }
 
     out.push_str(&collected(entry, collection, &dir));
-    out.push_str(&witnesses_in_layer(root, entry, base_family, component));
+    out.push_str(&witnesses_in_layer(root, entry, component));
     out
 }
 
@@ -515,13 +454,6 @@ fn collected(entry: &Entry, collection: &Collection, dir: &str) -> String {
         }
     }
     out
-}
-
-fn spelled(name: &str, family: &str) -> String {
-    match crate::parse::component::rpm(family) {
-        true => name.replacen('=', "-", 1),
-        false => name.to_string(),
-    }
 }
 
 fn shell(value: &str) -> String {
@@ -547,12 +479,6 @@ pub fn fuzz_repo_id(text: &str) {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_version_is_spelled_per_family() {
-        assert_eq!(super::spelled("firefox=130.0", "fedora"), "firefox-130.0");
-        assert_eq!(super::spelled("firefox=130.0", "debian"), "firefox=130.0");
-    }
-
     #[test]
     fn shell_paths_survive_a_single_quote() {
         assert_eq!(super::shell("a'b"), "'a'\"'\"'b'");

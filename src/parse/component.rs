@@ -1,8 +1,9 @@
 use crate::diag::{Issue, Issues, Source, Span};
 use crate::layout;
 use crate::model::component::{
-    Access, BaseFacts, Capability, Collect, Component, Contribution, Copr, Coverage, Decl,
-    FileMode, Import, Key, Located, PackageGroup, Position, Refusal, Requirement, VerifyException,
+    Access, BaseFacts, Capability, Collect, Component, Contribution, Coverage, Decl, Declared,
+    FileMode, Gate, Import, Key, Located, PackageGroup, Phase, Position, Refusal, Requirement,
+    VerifyException,
 };
 use crate::model::image::{Entry, Image, List};
 use crate::model::options::{Opt, OptType};
@@ -18,13 +19,7 @@ use crate::resolve::options as resolve_options;
 use crate::runtime::{class_names, VERIFY_CLASSES};
 use kdl::{KdlDocument, KdlNode};
 use std::collections::BTreeSet;
-use std::path::Path;
-
-pub const FAMILIES: [&str; 4] = ["fedora", "rhel", "debian", "ubuntu"];
-
-pub fn rpm(family: &str) -> bool {
-    matches!(family, "fedora" | "rhel")
-}
+use std::path::{Path, PathBuf};
 
 const TOKEN_HELP: &str = "package names and repo IDs are emitted straight into the RUN line, so they are limited to letters, digits and . _ + : -, and a package name takes one = before its version; anything else belongs in component.sh, where it can be quoted deliberately";
 
@@ -153,13 +148,44 @@ const KEY: Node = Node::new("key",
     ], Say::new("unknown node `{}` in a key", "not part of the schema",
         "a key holds `generator`, `public` and `private`"));
 
+#[rustfmt::skip]
+const REPO_SCRIPT: Node = Node::new("repo-script",
+    "A repository script beyond the root `repo.sh`. It runs before the packages install.").about(DECLARED_ABOUT).example("\"deb/repo.sh\"")
+    .arg(Arg::Str, Say::new("`repo-script` needs a path", "no path given", ""));
+
+#[rustfmt::skip]
+const PACKAGES_SCRIPT: Node = Node::new("packages-script",
+    "A script beyond the root `packages.sh`. It runs after the declared packages install.").about(DECLARED_ABOUT).example("\"extra/packages.sh\"")
+    .arg(Arg::Str, Say::new("`packages-script` needs a path", "no path given", ""));
+
+#[rustfmt::skip]
+const SCRIPT: Node = Node::new("script",
+    "A script beyond the root `component.sh`. It runs in the component's layer.").about(DECLARED_ABOUT).example("\"rpm/component.sh\"")
+    .arg(Arg::Str, Say::new("`script` needs a path", "no path given", ""));
+
+#[rustfmt::skip]
+const FILES: Node = Node::new("files",
+    "A file tree beyond the root `files/`. The layer copies it onto the image after the root tree.").about(DECLARED_ABOUT).example("\"rpm/files\"")
+    .arg(Arg::Str, Say::new("`files` needs a path", "no path given", ""));
+
+#[rustfmt::skip]
+const FINALIZE_SCRIPT: Node = Node::new("finalize-script",
+    "A finalize hook beyond the root `finalize.sh`.").about(DECLARED_ABOUT).example("\"fedora/finalize.sh\"")
+    .arg(Arg::Str, Say::new("`finalize-script` needs a path", "no path given", ""));
+
+const DECLARED_ABOUT: &str = "The path is relative to the component directory and the component or one of its variants ships it. Declarations of one phase apply in the order that the manifest writes them. A gate can hold this node.";
+
 const GATED: &[Node] = &[
     PACKAGES,
     PACKAGE_GROUPS,
-    COPR,
     REQUIRES,
     AFTER,
     SATISFIES,
+    REPO_SCRIPT,
+    PACKAGES_SCRIPT,
+    SCRIPT,
+    FILES,
+    FINALIZE_SCRIPT,
     crate::parse::tree::CONTEXT,
     crate::parse::tree::SEGMENT,
 ];
@@ -169,8 +195,8 @@ const PROVIDES_PROPS: &[Prop] = &[
     Prop { name: "witness", kind: Kind::Str,
         desc: "The absolute path in the finished image that witnesses the capability. \
             Without it, nothing witnesses the capability. The build checks the path at the end \
-            of the component's layer. If the component ships a finalize hook for the base \
-            family, then the build checks the path after the finalize hooks.",
+            of the component's layer. If the component ships a finalize hook, then the build \
+            checks the path after the finalize hooks.",
         say: Say::new("`witness` must be a string", "not a path", ""),
         missing: Say::NONE },
     Prop { name: "build-only", kind: Kind::Bool,
@@ -180,6 +206,12 @@ const PROVIDES_PROPS: &[Prop] = &[
     Prop { name: "exclusive", kind: Kind::Bool,
         desc: "Whether a second enabled provider of the capability conflicts with this one.",
         say: Say::new("`exclusive` takes #true or #false", "not a boolean", ""),
+        missing: Say::NONE },
+    Prop { name: "replace", kind: Kind::Bool,
+        desc: "Whether the component builds when an earlier component already provides the \
+            capability. With `#false`, the component is skipped when every capability that it \
+            marks this way is present from the base or an earlier component in build order.",
+        say: Say::new("`replace` takes #true or #false", "not a boolean", ""),
         missing: Say::NONE },
     Prop { name: "version", kind: Kind::Str,
         desc: "The version that the base probe or the build measured for this capability.",
@@ -197,7 +229,7 @@ const PROVIDED: Node = Node::new("",
     .arg(Arg::None, Say::new("`{}` is a second name on one line of the block", "one name per line",
         "give each name its own line"))
     .props(PROVIDES_PROPS, Say::new("unknown `provides` property `{}`", "not part of the schema",
-        "a provided name accepts `witness`, `build-only`, `exclusive`, `version` and `package`"))
+        "a provided name accepts `witness`, `build-only`, `exclusive`, `replace`, `version` and `package`"))
     .children(&[], Say::new("a provided name holds no `{}`", "not part of the schema", ""));
 
 #[rustfmt::skip]
@@ -232,7 +264,7 @@ const REQUIRED: Node = Node::new("",
 
 #[rustfmt::skip]
 const REQUIRES: Node = Node::new("requires",
-    "The node names a capability that a component of the image must provide. It also orders the build.").about("A name is one or more lower-case segments joined by `/`. Each segment starts with a lowercase letter. `buildc check` fails when nothing in the image provides the name.").example("\"libostree\" min=\"2025.3\"")
+    "The node names a capability that a component of the image must provide. It also orders the build.").about("A name is one or more lowercase segments joined by `/`. Each segment starts with a lowercase letter. `buildc check` fails when nothing in the image provides the name.").example("\"libostree\" min=\"2025.3\"")
     .arg(Arg::Names, Say::new("`{}` needs a capability name", "nothing named", ""))
     .props(&[MIN, PREFER], Say::new("`{}` is not a `requires` property", "not part of the schema",
         "`requires` accepts `min` and `prefer`; a component that chooses its provider \
@@ -259,14 +291,14 @@ const AFTER: Node = Node::new("after",
     .children(&[CAPABILITY], Say::NONE);
 
 #[rustfmt::skip]
-const PACKAGES: Node = Node::new("packages", "The packages that this component installs.").about("A package name is a literal, or a string option reference that resolves to one. The resolved name takes letters, digits and `. _ + : -`, with at most one `=` before a version.").example("\"htop\" \"tmux\"")
+const PACKAGES: Node = Node::new("packages", "The packages that this component installs.").about("A package name is a literal, or a string option reference that resolves to one. The resolved name takes letters, digits and `. _ + : -`, with at most one `=` before a version. The layer sources `/ctx/lib/packages.helper.sh` and calls its `install_packages` once for each batch. The build environment ships that file through `helpers`.").example("\"htop\" \"tmux\"")
     .arg(Arg::Names, Say::new("`packages` needs at least one name", "nothing to install",
-        "`packages \"htop\" \"tmux\"`, or `on \"fedora\" { packages \"vim-enhanced\" }` where \
-         the names differ by family"))
+        "`packages \"htop\" \"tmux\"`, or `on \"distro/fedora\" { packages \"vim-enhanced\" }` \
+         where the names differ between distributions"))
     .props(&[
         Prop { name: "enablerepo", kind: Kind::Str,
-            desc: "A repository that is enabled for this install only. It works with dnf only, \
-                so the batch must resolve to `fedora` or `rhel` alone.",
+            desc: "A repository that is enabled for this install only. The image needs an \
+                enabled component that provides `build-environment/enablerepo`.",
             say: Say::NONE,
             missing: Say::NONE },
     ], Say::new("unknown `packages` property `{}`", "not part of the schema",
@@ -284,8 +316,7 @@ const PACKAGE: Node = Node::new("",
 
 #[rustfmt::skip]
 const PACKAGE_GROUPS: Node = Node::new("package-groups",
-    "The package groups that this component installs. Package groups work with dnf only, so an \
-     ungated `package-groups` needs a component that targets only `fedora` or `rhel`.").example("\"kde-desktop\"")
+    "The package groups that this component installs.").about("The image needs an enabled component that provides `build-environment/package-groups`. The layer calls `install_groups` from `/ctx/lib/packages.helper.sh` once for each batch.").example("\"kde-desktop\"")
     .arg(Arg::Names, Say::new("`package-groups` needs at least one name", "nothing to install",
         "`package-groups \"kde-desktop\"`"))
     .props(&[
@@ -296,16 +327,6 @@ const PACKAGE_GROUPS: Node = Node::new("package-groups",
     ], Say::new("unknown `package-groups` property `{}`", "not part of the schema",
         "`package-groups` accepts `enablerepo`"))
     .children(&[PACKAGE], Say::NONE);
-
-#[rustfmt::skip]
-const COPR: Node = Node::new("copr",
-    "The `owner/project` name of a COPR repository that this component enables for its own installs. \
-     `copr` works on Fedora only.").example("\"owner/project\"")
-    .arg(Arg::Str, Say::new("`copr` needs one owner/project string", "nothing named",
-        "`copr \"owner/project\"`"))
-    .unique(Say::new("copr `{}` is declared twice", "already declared above", ""))
-    .props(&[], Say::new("`{}` is not a `copr` property", "not part of the schema",
-        "`copr \"owner/project\"`"));
 
 #[rustfmt::skip]
 const SATISFIES: Node = Node::new("satisfies",
@@ -324,8 +345,8 @@ const SATISFIES: Node = Node::new("satisfies",
              owns the final copy of a file that this component ships. `plan.json` carries \
              `overlay_overridden` for that case;",
             "skips a target whose components declare nothing, and says so;",
-            "reads `.components[]` only and never `.suppressed[]`, because a suppressed component adds \
-             no layer.",
+            "reads `.components[]` only and never `.skipped[]`, because a skipped component adds no \
+             layer.",
         ]),
     ]);
 
@@ -337,41 +358,35 @@ pub(crate) const BENCHMARKS: &[Node] = &[
 ];
 
 #[rustfmt::skip]
-const ON: Node = Node::new("on",
-    "The declarations that the build takes only on the named base families.").about("A gate names one or more of `fedora`, `rhel`, `debian` and `ubuntu`, and every named family must appear in `targets` when the component names any. Every gate is read, so a bad declaration is reported even where the image does not build that family.").example("\"debian\" \"ubuntu\"")
-    .arg(Arg::Strs, Say::new("`on` needs at least one family name", "nothing named",
-        "`on \"debian\" \"ubuntu\" { packages \"vim\" }`; one gate takes as many families as \
-         share the declaration"))
-    .props(&[], Say::new("`{}` is not an `on` property", "not part of the schema",
-        "`on` takes family names alone"))
-    .children(GATED, Say::new("`{}` is not gated by family", "not allowed in an `on` block",
-        "an `on` block holds `packages`, `package-groups`, `copr`, `requires`, `after`, \
-         `satisfies` and component paths; `component.sh`, `finalize.sh` and `files/` are gated by putting them in a \
-         `<family>/` directory, and everything else a manifest declares is family-neutral"))
-    .notes(&[
-        "A declaration outside a gate applies to every family the component targets. A \
-         declaration inside a gate applies to the families that the gate names.",
-        "One gate takes several family names, so the user writes a list that two families share \
-         once.",
-        "`provides` stays outside a gate. A capability that one family offers and another does \
-         not belongs in a second component.",
-        "`buildc` reads every gate whether or not the image builds for it, so the manifest gets \
-         the same checks on each family it claims.",
-        "The build drops each gated declaration for a family that it does not build. A \
-         Fedora-only `after` does not order the component after a Debian provider, and a Debian \
-         scan does not map a Fedora rule number.",
-        "If a gate names a family that the component does not target, then `buildc` refuses the \
-         gate.",
-    ]);
+const ON_PROPS: &[Prop] = &[
+    Prop { name: "absent", kind: Kind::Str,
+        desc: "The capability whose absence applies the gate.",
+        say: Say::new("`absent` must be a capability name", "not a capability name", ""),
+        missing: Say::NONE },
+];
 
 #[rustfmt::skip]
-const BASE_FAMILY: Node = Node::new("family",
-    "The family that an image on this base installs as.").about("The family selects the package manager adapter and the installer recipe for the image. A component's `targets` is read against this value.").example("\"fedora\"")
-    .arg(Arg::Str, Say::new("`family` needs a family name", "no family given",
-        "`family \"fedora\"`, the family that an image on this base installs as"))
-    .once("")
-    .children(&[], Say::new("`family` holds no `{}`", "not allowed in `family`",
-        "`family` names a base's family; a gate is `on \"fedora\" { packages \"vim\" }`"));
+const ON: Node = Node::new("on",
+    "The declarations that the build takes only where the named capabilities are present, or where one is absent.").about("A capability is present for a component when the base, a component that the base imports or a component earlier in build order provides it. A component that builds between that provider and the gated component and removes the capability makes the capability absent. `on \"x\" \"y\"` applies when one of the named capabilities is present. `on absent=\"x\"` applies when `x` is absent. Every gate is read. A bad declaration is therefore reported even where the gate does not apply.").example("\"docker\"")
+    .arg(Arg::Many(None), Say::new("`on` names capabilities and `{}` is not one", "not a capability name",
+        "`on \"docker\" { packages \"docker-compose\" }`; one gate takes as many capabilities as \
+         share the declaration"))
+    .props(ON_PROPS, Say::new("`{}` is not an `on` property", "not part of the schema",
+        "`on` takes capability names, or `absent=\"<capability>\"`"))
+    .children(GATED, Say::new("`{}` is not gated", "not allowed in an `on` block",
+        "an `on` block holds `packages`, `package-groups`, `requires`, `after`, \
+         `satisfies`, the declared scripts and file trees, and component paths; everything else a \
+         manifest declares applies everywhere"))
+    .notes(&[
+        "A declaration outside a gate applies wherever the component builds. A declaration \
+         inside a gate applies where the gate does.",
+        "`provides` stays outside a gate. A gate never changes what the component provides.",
+        "A gate reads the capabilities present before the component builds. A provider that the \
+         component brings in through its own imports never settles one of its gates. A capability \
+         that a later component provides is absent.",
+        "`buildc` settles every gate when it composes the image. The build holds only the \
+         declarations that apply.",
+    ]);
 
 #[rustfmt::skip]
 const BASE_BOOTLOADER: Node = Node::new("bootloader",
@@ -392,7 +407,7 @@ const BASE_SCAP_CONTENT: Node = Node::new("scap-content",
 
 #[rustfmt::skip]
 pub const COMPONENT: Node = Node::new("component",
-    "One component, which declares what it builds on, what it needs and what it installs.").about("A component's name is its path. A directory that holds `component.kdl` is named by the directory, and a `<name>.kdl` file is named by the file without `.kdl`. The directory `<name>/` holds the component's content wherever the manifest lives. A component that another component defines inline is named by the path that lists it. An image is a component that a build in `repo.kdl` names.").scaffolds(&["schema-version", "description", "targets"])
+    "A component declares what it builds on, what it needs and what it installs.").about("A component's name is its path. A directory that holds `component.kdl` is named by the directory and a `<name>.kdl` file is named by the file without `.kdl`. The directory `<name>/` holds the component's content wherever the manifest lives. A component that another component defines inline is named by the path that lists it. An image is a component that a build in `repo.kdl` names.").scaffolds(&["schema-version", "description"])
     .children(&[
         FILE_SCHEMA_VERSION,
         Node::new("description", "One line that names the component in the resolved build summary. On a component that a build's tree reaches, it is also the OCI label `org.opencontainers.image.description`.").example("\"Traditional CLI utilities\"")
@@ -401,20 +416,20 @@ pub const COMPONENT: Node = Node::new("component",
         crate::parse::image::OCI_LABELS,
         crate::parse::image::CONFORMS,
         Node::new("targets",
-            "The base families that this component builds on, which the image's `family` must match. Omit it to target every family.").about("Each name must be `fedora`, `rhel`, `debian` or `ubuntu`. An image whose base family this node omits reports the component as unsupported.").example("\"fedora\" \"debian\"")
-            .arg(Arg::Strs, Say::new("`{}` needs at least one family", "nothing named",
-                "`targets \"fedora\"`, one name for each base family the component builds on"))
+            "The capabilities that this component works on. One of them must be present before the component builds. Omit `targets` to work on every base.").about("An image in which no named capability is present before the component reports the component as unsupported.").example("\"distro/fedora\" \"distro/debian\"")
+            .arg(Arg::Strs, Say::new("`{}` needs at least one capability", "nothing named",
+                "`targets \"rpm\"`, one name for each capability the component works on"))
             .props(&[], Say::new("`{}` is not a `targets` property", "not part of the schema",
-                "`targets` takes family names alone")),
+                "`targets` takes capability names alone")),
         Node::new("hidden", "Omits this component from component pickers; the component still builds.").about("An explicit path still selects it. A picker omits it until `h` reveals it, or `H` where the picker filters text with `h`.").example("#true")
             .arg(Arg::Bool, Say::new("`hidden` takes #true or #false", "not a boolean",
                 "`hidden #true` keeps the component out of component pickers"))
             .once(""),
 
-        Node::new("provides", "A capability that this component provides for the components that require it.").about("A name is one or more lower-case segments joined by `/`. Each segment starts with a lowercase letter. `base-image` is provided by a `base` node. A manifest cannot declare it.").example("\"flatpak\"")
+        Node::new("provides", "A capability that this component provides for the components that require it.").about("A name is one or more lowercase segments joined by `/`. Each segment starts with a lowercase letter. `base-image` is provided by a `base` node. A manifest cannot declare it. A provided name also counts as each name above it. `provides \"build-environment/dnf\"` meets `requires \"build-environment\"`, `targets \"build-environment\"` and `on \"build-environment\"`. A component provides a name below another name only where it supplies that capability too.").example("\"flatpak\"")
             .arg(Arg::Names, Say::new("`{}` needs a capability name", "nothing named", ""))
             .props(PROVIDES_PROPS, Say::new("unknown `provides` property `{}`", "not part of the schema",
-                "`provides` accepts `witness`, `build-only`, `exclusive`, `version` and `package`"))
+                "`provides` accepts `witness`, `build-only`, `exclusive`, `replace`, `version` and `package`"))
             .children(&[PROVIDED], Say::NONE)
             .notes(&[
                 "The build checks the finished image for the witness file.",
@@ -438,13 +453,18 @@ pub const COMPONENT: Node = Node::new("component",
                  `exclusive=#true`, then `buildc check` refuses a second provider that builds \
                  into the same image. `buildc add component` asks whether to replace the \
                  first.",
-                "A capability name is lower-case letters, digits and dashes, and starts with a \
+                "A capability name is lowercase letters, digits and dashes, and starts with a \
                  letter. The generated graph writes the name unquoted into a mermaid label and a \
                  markdown table cell.",
             ]),
         REQUIRES,
+        REPO_SCRIPT,
+        PACKAGES_SCRIPT,
+        SCRIPT,
+        FILES,
+        FINALIZE_SCRIPT,
         AFTER,
-        Node::new("removes", "A capability that this component withdraws from the image.").about("A name is one or more lower-case segments joined by `/`. Each segment starts with a lowercase letter. `buildc check` reports a name that the base and the other enabled components do not provide.").example("\"bootupctl\"")
+        Node::new("removes", "A capability that this component withdraws from the image.").about("A name is one or more lowercase segments joined by `/`. Each segment starts with a lowercase letter. `buildc check` reports a name that the base and the other enabled components do not provide.").example("\"bootupctl\"")
             .arg(Arg::Names, Say::new("`{}` needs a capability name", "nothing named",
                 "`removes \"bootupctl\"`, one name for each capability this component takes away"))
             .props(&[], Say::new("`{}` is not a `removes` property", "not part of the schema",
@@ -469,7 +489,7 @@ pub const COMPONENT: Node = Node::new("component",
             .arg(Arg::Strs, Say::new("`{}` needs a name", "nothing named", "")),
         Node::new("arg", "A build argument that the layer of this component reads.").about("Each name becomes an environment variable in the component's layer script. The value comes from a build argument, and the manifest does not hold it.").example("\"KERNEL\"")
             .arg(Arg::Strs, Say::new("`{}` needs a name", "nothing named", "")),
-        Node::new("helpers", "Files from this component that every component layer mounts by basename into `/ctx/lib`.").about("The path is relative to the component directory, and the file must exist there. The basename is the mount name, so two enabled components cannot share a basename.").example("\"lib/family.sh\"")
+        Node::new("helpers", "Files from this component that every component layer mounts by basename into `/ctx/lib`.").about("The path is relative to the component directory and the file must exist there. The basename is the mount name. Two enabled components therefore cannot share a basename.").example("\"lib/packages.helper.sh\"")
             .arg(Arg::Strs, Say::new("`helpers` needs a path", "nothing named", "")),
 
         Node::new("allow-verify",
@@ -517,8 +537,8 @@ pub const COMPONENT: Node = Node::new("component",
                 "The build stages each contribution as `<into>.d/NNNN-<component>.part`. The \
                  finalize phase assembles the parts in that order, so the build order of the \
                  contributors does not change the assembled file.",
-                "A component ships at most one copy of a collected file. The most specific copy \
-                 wins. The order is `debian/`, then `deb/`, then the component root.",
+                "A component ships at most one copy of a collected file. The copy in the selected \
+                 variant wins over the copy at the component root.",
             ]),
         Node::new("contributes", "A file that this component ships for another component to collect.").example("\"flatpaks.list\"")
             .arg(Arg::Str, Say::NONE)
@@ -569,8 +589,8 @@ pub const COMPONENT: Node = Node::new("component",
         asset::ASSET,
         Node::new("permissions", "What the build steps of this component ask of the build.")
             .about("Each child is one build step, and its block holds what that step needs. \
-                The package step needs no declaration, because `packages`, `copr` or a repo \
-                file already declares it.")
+                The package step needs no declaration, because `packages` or a repo file \
+                already declares it.")
             .arg(Arg::None, Say::new("`permissions` takes no argument", "the steps belong in the block",
                 "`permissions { scripts { network #true } }`"))
             .once("")
@@ -593,25 +613,32 @@ pub const COMPONENT: Node = Node::new("component",
                     ], Say::new("`scripts` holds no `{}`", "not part of the schema",
                         "`scripts` holds `network`")),
             ], Say::new("`{}` is not a step that `permissions` declares", "not a step",
-                "`permissions` holds `scripts`; a `packages`, `copr` or repo file already declares \
+                "`permissions` holds `scripts`; a `packages` node or repo file already declares \
                  the package step")),
 
         PACKAGES,
         PACKAGE_GROUPS,
-        COPR,
         SATISFIES,
 
         ON,
 
-        Node::new("base", "The image reference that an image on this base builds from. It makes the component a base.").about("The reference may carry a `{option}` placeholder, and only a string option may fill it. A component with this node provides `base-image`, so a second base in one image is refused. A component that derives from a published image records the image's `digest=`, `signed=`, `key=`, `key-sha256=`, `identity=` and `issuer=` on this node.").example("\"quay.io/fedora/fedora-bootc:{version}\"")
+        Node::new("base", "The image reference that an image on this base builds from. It makes the component a base.").about("The reference may carry a `{option}` placeholder and only a string option may fill it. A component with this node provides `base-image`. A second base in one image is therefore refused. A component that derives from a published image records the image's `digest=`, `signed=`, `key=`, `key-sha256=`, `identity=` and `issuer=` on this node. Every other node of the component keeps its meaning. The component's layer builds right after the base image and before every other component.").example("\"quay.io/fedora/fedora-bootc:{version}\"")
             .arg(Arg::Str, Say::new("`base` needs an image reference", "no image given",
                 "`base \"quay.io/fedora/fedora-bootc:{version}\"`, the reference a build on this base starts from"))
             .once("")
             .props(crate::parse::tree::BASE_PROPS, Say::new("`{}` is not a `base` property", "not part of the schema",
-                "`base` takes its reference, the base facts `digest=`, `signed=`, `key=`, `key-sha256=`, `identity=` and `issuer=`, and a block that holds `family`, `bootloader` and `scap-content`"))
-            .children(&[BASE_FAMILY, BASE_BOOTLOADER, BASE_SCAP_CONTENT], Say::new("`base` holds no `{}`", "not allowed in `base`",
-                "a base's block holds `family`, `bootloader` and `scap-content`; the base facts are \
-                 properties of the `base` node")),
+                "`base` takes its reference, the base facts `digest=`, `signed=`, `key=`, `key-sha256=`, `identity=` and `issuer=`, and a block that holds `bootloader`, `scap-content` and the install answers"))
+            .children(&[
+                BASE_BOOTLOADER,
+                BASE_SCAP_CONTENT,
+                crate::parse::image::INSTALL_FILESYSTEM,
+                crate::parse::image::INSTALL_COMPOSEFS,
+                crate::parse::image::INSTALL_GENERIC_IMAGE,
+                crate::parse::image::INSTALL_ADMIN_GROUP,
+            ], Say::new("`base` holds no `{}`", "not allowed in `base`",
+                "a base's block holds `bootloader`, `scap-content`, `filesystem`, `composefs`, \
+                 `generic-image` and `admin-group`; the base facts are properties of the `base` \
+                 node")),
 
         crate::parse::tree::CONTEXT,
         crate::parse::tree::SEGMENT,
@@ -646,19 +673,7 @@ fn image_chain(image: &crate::model::image::Image, path: &str) -> bool {
     false
 }
 
-fn copr_parts(value: &str) -> Option<(&str, &str)> {
-    let (owner, project) = value.split_once('/')?;
-    let both_safe = bad_token(owner).is_none() && bad_token(project).is_none();
-    both_safe.then_some((owner, project))
-}
-
-fn batch(
-    node: &KdlNode,
-    gate: &[String],
-    src: &Source,
-    issues: &mut Issues,
-    noun: &str,
-) -> Vec<PackageGroup> {
+fn batch(node: &KdlNode, src: &Source, issues: &mut Issues, noun: &str) -> Option<PackageGroup> {
     let mut names: Vec<String> = Vec::new();
     for named in crate::parse::names(node) {
         let value = named.name;
@@ -673,13 +688,13 @@ fn batch(
         names.push(value.to_string());
     }
     if names.is_empty() {
-        return Vec::new();
+        return None;
     }
 
     let mut enablerepo: Option<String> = None;
     if let Some(span) = prop_span(node, "enablerepo") {
         match prop(node, "enablerepo").filter(|v| !v.is_empty()) {
-            Some(repo) => match bad_token(repo).filter(|_| copr_parts(repo).is_none()) {
+            Some(repo) => match bad_token(repo) {
                 Some(problem) => issues.push(
                     Issue::new(format!("repo ID `{repo}` {problem}"), src)
                         .at(span, "would not survive the RUN line")
@@ -693,70 +708,11 @@ fn batch(
         }
     }
 
-    let families: Vec<String> = match gate.is_empty() {
-        true => vec![String::new()],
-        false => gate.to_vec(),
-    };
-    families
-        .into_iter()
-        .map(|family| PackageGroup {
-            family,
-            packages: names.clone(),
-            enablerepo: enablerepo.clone(),
-            span: node.name().span().into(),
-        })
-        .collect()
-}
-
-fn spread(
-    batches: &mut Vec<PackageGroup>,
-    targets: &[String],
-    block: &str,
-    dnf_only: bool,
-    src: &Source,
-    issues: &mut Issues,
-) {
-    let mut last_span: Option<Span> = None;
-    for mut batch in std::mem::take(batches) {
-        let families: Vec<String> = match (batch.family.is_empty(), targets.is_empty()) {
-            (false, _) => vec![std::mem::take(&mut batch.family)],
-            (true, false) => targets.to_vec(),
-            (true, true) => FAMILIES
-                .iter()
-                .map(|family| (*family).to_string())
-                .collect(),
-        };
-        let first_for_span = last_span != Some(batch.span);
-        last_span = Some(batch.span);
-        if let Some(stray) = families.iter().find(|family| !rpm(family)) {
-            if dnf_only {
-                if first_for_span {
-                    issues.push(
-                        Issue::new(format!("`{block}` is dnf's, and this one covers `{stray}`"), src)
-                        .at(batch.span, "no group installer on this family")
-                            .help("only the dnf adapter installs package groups; a component that also targets a deb family declares it inside `on \"fedora\" \"rhel\"`"),
-                    );
-                }
-                continue;
-            }
-            if batch.enablerepo.is_some() {
-                if first_for_span {
-                    issues.push(
-                        Issue::new(format!("`enablerepo` is dnf's, and this batch covers `{stray}`"), src)
-                            .at(batch.span, "no repo to enable on this family")
-                            .help("declare the batch inside `on \"fedora\" \"rhel\"`; a Debian or Ubuntu install takes the base image's configured sources"),
-                    );
-                }
-                batch.enablerepo = None;
-            }
-        }
-        batches.extend(families.into_iter().map(|family| PackageGroup {
-            family,
-            packages: batch.packages.clone(),
-            enablerepo: batch.enablerepo.clone(),
-            span: batch.span,
-        }));
-    }
+    Some(PackageGroup {
+        packages: names,
+        enablerepo,
+        span: node.name().span().into(),
+    })
 }
 
 fn base_facts(nodes: &[KdlNode], src: &Source, issues: &mut Issues) -> Option<BaseFacts> {
@@ -799,10 +755,10 @@ fn base_block(reference: &KdlNode, src: &Source, issues: &mut Issues) -> BaseFac
     BaseFacts {
         template: image.clone(),
         image,
-        family: text(reference, "family"),
         bootloaders: child(reference, "bootloader")
             .map(|node| string_args(node).into_iter().map(str::to_string).collect())
             .unwrap_or_default(),
+        install: base_install(reference, src),
         scap_content: text(reference, "scap-content"),
         scap_pin: None,
         digest: trust.digest.map(|(digest, _)| digest),
@@ -814,6 +770,17 @@ fn base_block(reference: &KdlNode, src: &Source, issues: &mut Issues) -> BaseFac
             trust.issuer.as_ref(),
         ),
     }
+}
+
+fn base_install(reference: &KdlNode, src: &Source) -> Option<crate::model::image::Layout> {
+    let answers = ["filesystem", "composefs", "generic-image", "admin-group"];
+    if !answers.iter().any(|name| child(reference, name).is_some()) {
+        return None;
+    }
+    let mut layout = crate::parse::image::install(reference, src);
+    // The base block's `bootloader` lists every bootloader that the base offers. The build's own `install` block picks one.
+    layout.bootloader = String::new();
+    Some(layout)
 }
 
 fn is_tree_path(path: &str) -> bool {
@@ -969,27 +936,156 @@ pub(crate) fn two_manifests(path: &str, files: &[std::path::PathBuf]) -> Option<
     )
 }
 
-fn gate_families(node: &KdlNode, src: &Source, issues: &mut Issues) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for name in string_args(node) {
-        if !FAMILIES.contains(&name) {
+fn gate(node: &KdlNode, src: &Source, issues: &mut Issues) -> Gate {
+    let span: Span = node.name().span().into();
+    let named = string_args(node);
+    let (names, absent) = match (named.as_slice(), prop(node, "absent")) {
+        ([], Some(name)) => (vec![name], true),
+        ([_, ..], None) => (named, false),
+        ([], None) | ([_, ..], Some(_)) => {
             issues.push(
-                Issue::new(format!("unknown base family `{name}`"), src)
-                    .at(node.name().span(), "not a family this repository builds on")
-                    .help(format!("known families: {}", FAMILIES.join(", "))),
+                Issue::new(
+                    "`on` names the capabilities it needs, or one with `absent=`",
+                    src,
+                )
+                .at(span, "one form per gate")
+                .help("`on \"docker\" { … }` or `on absent=\"flatpak\" { … }`"),
             );
-            continue;
+            return Gate {
+                names: Vec::new(),
+                absent: false,
+                included: false,
+            };
         }
+    };
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        check_capability(name, span, src, issues);
         if out.iter().any(|seen| seen == name) {
             issues.push(
                 Issue::new(format!("`{name}` is named twice on one gate"), src)
-                    .at(node.name().span(), "already named here"),
+                    .at(span, "already named here"),
             );
             continue;
         }
         out.push(name.to_string());
     }
-    out
+    Gate {
+        names: out,
+        absent,
+        included: false,
+    }
+}
+
+pub(crate) fn declares_in(dir: &Path, folder: &str) -> bool {
+    manifest_nodes(dir).is_some_and(|nodes| {
+        declared_paths(&nodes)
+            .iter()
+            .any(|declared| Path::new(declared).starts_with(folder))
+    })
+}
+
+pub(crate) fn declared_trees(dir: &Path) -> Vec<PathBuf> {
+    manifest_nodes(dir)
+        .map(|nodes| trees_of(&nodes))
+        .unwrap_or_default()
+}
+
+fn trees_of(nodes: &[KdlNode]) -> Vec<PathBuf> {
+    declared(nodes)
+        .filter(|node| node.name().value() == Phase::Files.node())
+        .filter_map(string_arg)
+        .map(PathBuf::from)
+        .collect()
+}
+
+fn manifest_nodes(dir: &Path) -> Option<Vec<KdlNode>> {
+    std::fs::read_to_string(layout::manifest_at(dir))
+        .ok()
+        .and_then(|text| text.parse::<KdlDocument>().ok())
+        .map(|doc| doc.nodes().to_vec())
+}
+
+/// The declarations inside an `on` gate count whether or not the gate applies.
+fn declared(nodes: &[KdlNode]) -> impl Iterator<Item = &KdlNode> {
+    nodes
+        .iter()
+        .flat_map(|node| match node.name().value() {
+            "on" => kids(node).iter().collect(),
+            _ => vec![node],
+        })
+        .filter(|node| {
+            Phase::ALL
+                .iter()
+                .any(|phase| phase.node() == node.name().value())
+        })
+}
+
+fn declared_paths(nodes: &[KdlNode]) -> Vec<&str> {
+    declared(nodes).filter_map(string_arg).collect()
+}
+
+fn undeclared_scripts(
+    component: &str,
+    nodes: &[KdlNode],
+    dir: &Path,
+    src: &Source,
+    issues: &mut Issues,
+) {
+    let named = declared_paths(nodes);
+    let trees = trees_of(nodes);
+    let held = layout::held_components(dir);
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(at) = todo.pop() {
+        for entry in std::fs::read_dir(&at).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let Ok(rel) = path.strip_prefix(dir) else {
+                continue;
+            };
+            // Overlay trees hold image content. Variants and nested components carry root scripts of their own.
+            if rel == Path::new(layout::VARIANTS)
+                || rel == Path::new(layout::OVERLAY)
+                || trees.iter().any(|tree| rel.starts_with(tree))
+                || held.iter().any(|child| rel.starts_with(child))
+            {
+                continue;
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                todo.push(path);
+                continue;
+            }
+            let Some(phase) = Phase::ALL.into_iter().find(|phase| {
+                *phase != Phase::Files
+                    && rel
+                        .file_name()
+                        .is_some_and(|name| name == phase.convention())
+            }) else {
+                continue;
+            };
+            let rel = rel.display().to_string();
+            if rel == phase.convention() || named.contains(&rel.as_str()) {
+                continue;
+            }
+            issues.push(
+                Issue::new(format!("`{component}` ships `{rel}` and no declaration names it"), src)
+                    .help(format!(
+                        "a script outside the component's root runs only if the manifest declares it. Declare it as `{} \"{rel}\"`. Put the declaration inside an `on` gate if only some images run it",
+                        phase.node()
+                    )),
+            );
+        }
+    }
+}
+
+fn phase_example(phase: Phase) -> &'static str {
+    let node = match phase {
+        Phase::Repo => REPO_SCRIPT,
+        Phase::Packages => PACKAGES_SCRIPT,
+        Phase::Script => SCRIPT,
+        Phase::Files => FILES,
+        Phase::Finalize => FINALIZE_SCRIPT,
+    };
+    node.example.trim_matches('"')
 }
 
 struct RepoSchema<'a> {
@@ -1051,7 +1147,9 @@ pub(crate) fn root_imports(
 }
 
 struct Gated {
-    coprs: usize,
+    declared: usize,
+    packages: usize,
+    groups: usize,
     requires: usize,
     imports: usize,
     after: usize,
@@ -1072,7 +1170,7 @@ fn bad_priority(node: &KdlNode) -> bool {
     prop_span(node, "priority").is_some() && priority(node).is_none()
 }
 
-fn regular_overlay_file(root: &Path, path: &str) -> bool {
+pub(crate) fn regular_overlay_file(root: &Path, path: &str) -> bool {
     let mut at = root.to_path_buf();
     let mut parts = path.trim_start_matches('/').split('/').peekable();
     while let Some(part) = parts.next() {
@@ -1134,7 +1232,8 @@ impl Component {
             outside: entry.home.is_some(),
             origins: origins.as_deref(),
         };
-        let family = image.base.as_ref().map(|base| base.family.as_str());
+        let present = image.present_before(&entry.path);
+        let presence = image.base.as_ref().map(|_| present.as_slice());
         let mut component = match &entry.inline {
             Some(inline)
                 if files
@@ -1157,13 +1256,13 @@ impl Component {
             }
             Some(inline) => {
                 let nodes = crate::parse::image::nodes_at(&inline.src, &inline.spans);
-                Self::parse_inline(place, &nodes, family, &inline.src, issues)
+                Self::parse_inline(place, &nodes, presence, &inline.src, issues)
             }
             None => match std::fs::read_to_string(&file) {
                 Ok(text) => Self::parse_against(
                     place,
                     text,
-                    family,
+                    presence,
                     RepoSchema {
                         version: repo_version,
                         src: repo_src,
@@ -1381,15 +1480,9 @@ impl Component {
     fn bare(place: Place, issues: &mut Issues) -> Self {
         let src = Source::new(place.home.display().to_string(), String::new());
         let component = Self::empty(place, &src);
-        Self::rest(
-            component,
-            place.path,
-            place.root,
-            place.home,
-            &[],
-            &src,
-            issues,
-        )
+        let component = Self::rest(component, place.path, place.root, place.home, &src, issues);
+        undeclared_scripts(place.path, &[], place.home, &src, issues);
+        component
     }
 
     fn empty(place: Place, src: &Source) -> Self {
@@ -1403,6 +1496,8 @@ impl Component {
             hidden: false,
             provides: Vec::new(),
             exclusive: Vec::new(),
+            yields: Vec::new(),
+            declared: Vec::new(),
             requires: Vec::new(),
             base: None,
             imports: Vec::new(),
@@ -1432,9 +1527,9 @@ impl Component {
             assets: Vec::new(),
             packages: Vec::new(),
             groups: Vec::new(),
-            coprs: Vec::new(),
             helpers: Vec::new(),
             satisfies: Vec::new(),
+            gates: Vec::new(),
             resolved: Vec::new(),
             changes: Vec::new(),
             fragment: std::fs::read_to_string(place.home.join("Containerfile.inc")).ok(),
@@ -1447,11 +1542,7 @@ impl Component {
                     .into_iter()
                     .find(|held| held.name == place.path)
             }),
-            repo: layout::FAMILY_DIRS
-                .iter()
-                .map(|(gated, _)| place.home.join(gated).join(layout::REPO_SCRIPT))
-                .chain(std::iter::once(place.home.join(layout::REPO_SCRIPT)))
-                .any(|at| at.is_file()),
+            repo: place.home.join(layout::REPO_SCRIPT).is_file(),
             network: None,
             access: Access::OPEN,
             fields: Vec::new(),
@@ -1467,7 +1558,7 @@ impl Component {
     fn parse_against(
         place: Place,
         text: String,
-        family: Option<&str>,
+        presence: Option<&[String]>,
         repo: RepoSchema,
         issues: &mut Issues,
     ) -> Option<Self> {
@@ -1488,13 +1579,13 @@ impl Component {
 
         check_doc(&doc, &COMPONENT, src, issues);
         crate::parse::check_file_version(&doc, repo_version, repo_src, src, issues);
-        Some(Self::parse_doc(place, doc.nodes(), family, src, issues))
+        Some(Self::parse_doc(place, doc.nodes(), presence, src, issues))
     }
 
     fn parse_inline(
         place: Place,
         nodes: &[KdlNode],
-        family: Option<&str>,
+        presence: Option<&[String]>,
         src: &Source,
         issues: &mut Issues,
     ) -> Self {
@@ -1512,25 +1603,24 @@ impl Component {
                 .help("the image file's own `schema-version` covers the definitions it holds"),
             );
         }
-        Self::parse_doc(place, nodes, family, src, issues)
+        Self::parse_doc(place, nodes, presence, src, issues)
     }
 
     fn parse_doc(
         place: Place,
         nodes: &[KdlNode],
-        family: Option<&str>,
+        presence: Option<&[String]>,
         src: &Source,
         issues: &mut Issues,
     ) -> Self {
         let mut component = Self::empty(place, src);
 
         let mut fragment_seen = false;
-        let mut gated: Vec<(String, Span)> = Vec::new();
         for node in nodes {
             match node.name().value() {
                 "on" => {}
                 _ => {
-                    component.take(node, &[], place.home, src, issues, &mut fragment_seen);
+                    component.take(node, place.home, src, issues, &mut fragment_seen);
                     continue;
                 }
             }
@@ -1538,15 +1628,13 @@ impl Component {
                 issues.push(
                     Issue::new("`on` gates nothing", src)
                         .at(node.name().span(), "an empty block")
-                        .help("a gate with nothing in it says the component does something on that family and then does not; drop it, or move the declaration inside"),
+                        .help("a gate with nothing in it says the component does something where the gate applies and then does not. Drop the gate or move the declaration inside"),
                 );
             }
-            let gate = gate_families(node, src, issues);
-            gated.extend(
-                gate.iter()
-                    .map(|name| (name.clone(), node.name().span().into())),
-            );
-            let keep = family.is_none_or(|want| gate.iter().any(|name| name == want));
+            let mut gate = gate(node, src, issues);
+            let keep = presence.is_none_or(|presence| gate.applies(presence));
+            gate.included = keep;
+            component.gates.push(gate);
             let mark = component.gated();
             for child in kids(node) {
                 let name = child.name().value();
@@ -1554,7 +1642,7 @@ impl Component {
                 if !is_tree_node(child) && !GATED.iter().any(|gated| gated.name == name) {
                     ON.child_say.raise(name, child.name().span(), src, issues);
                 }
-                component.take(child, &gate, place.home, src, issues, &mut fragment_seen);
+                component.take(child, place.home, src, issues, &mut fragment_seen);
             }
             if !keep {
                 component.ungate(mark);
@@ -1597,26 +1685,9 @@ impl Component {
             component.exclusive.push(BASE_IMAGE.to_string());
         }
 
-        spread(
-            &mut component.packages,
-            &component.targets,
-            "packages",
-            false,
-            src,
-            issues,
-        );
-        spread(
-            &mut component.groups,
-            &component.targets,
-            "package-groups",
-            true,
-            src,
-            issues,
-        );
-
-        Self::rest(
-            component, place.path, place.root, place.home, &gated, src, issues,
-        )
+        let component = Self::rest(component, place.path, place.root, place.home, src, issues);
+        undeclared_scripts(&component.path, nodes, place.home, src, issues);
+        component
     }
 
     pub(crate) fn parse(
@@ -1624,7 +1695,7 @@ impl Component {
         dir_rel: &str,
         root: &Path,
         text: String,
-        family: Option<&str>,
+        present: Option<&[String]>,
         issues: &mut Issues,
     ) -> Option<Self> {
         let home = layout::component(root, dir_rel);
@@ -1639,7 +1710,7 @@ impl Component {
                 origins: Some(&origins),
             },
             text,
-            family,
+            present,
             RepoSchema {
                 version: Some(crate::model::image::SCHEMA_VERSION),
                 src: &Source::new("repo.kdl", "schema-version 1\n"),
@@ -1651,7 +1722,6 @@ impl Component {
     fn take(
         &mut self,
         node: &KdlNode,
-        gate: &[String],
         dir: &Path,
         src: &Source,
         issues: &mut Issues,
@@ -1671,7 +1741,7 @@ impl Component {
                     component.parse_capabilities(kind, node, src, issues)
                 }
                 "overrides" => component.parse_overrides(node, src, issues),
-                "mode" => component.parse_mode(node, dir, src, issues),
+                "mode" => component.parse_mode(node, src, issues),
                 kind @ ("secret" | "arg") => {
                     for name in string_args(node) {
                         let decl = Decl {
@@ -1748,9 +1818,17 @@ impl Component {
                         .refused_keys
                         .extend(string_arg(node).map(key_capability)),
                 },
-                "packages" => component.parse_packages(node, gate, src, issues),
-                "package-groups" => component.parse_package_groups(node, gate, src, issues),
-                "copr" => component.parse_copr(node, gate, src, issues),
+                "repo-script" => component.parse_declared(Phase::Repo, node, dir, src, issues),
+                "packages-script" => {
+                    component.parse_declared(Phase::Packages, node, dir, src, issues)
+                }
+                "script" => component.parse_declared(Phase::Script, node, dir, src, issues),
+                "files" => component.parse_declared(Phase::Files, node, dir, src, issues),
+                "finalize-script" => {
+                    component.parse_declared(Phase::Finalize, node, dir, src, issues)
+                }
+                "packages" => component.parse_packages(node, src, issues),
+                "package-groups" => component.parse_package_groups(node, src, issues),
                 "satisfies" => component.satisfies.extend(coverages(node, src, issues)),
                 "component" => {
                     let (at, top) = component.top();
@@ -1854,7 +1932,9 @@ impl Component {
 
     fn gated(&self) -> Gated {
         Gated {
-            coprs: self.coprs.len(),
+            declared: self.declared.len(),
+            packages: self.packages.len(),
+            groups: self.groups.len(),
             requires: self.requires.len(),
             imports: self.imports.len(),
             after: self.after.len(),
@@ -1863,7 +1943,9 @@ impl Component {
     }
 
     fn ungate(&mut self, mark: Gated) {
-        self.coprs.truncate(mark.coprs);
+        self.declared.truncate(mark.declared);
+        self.packages.truncate(mark.packages);
+        self.groups.truncate(mark.groups);
         self.requires.truncate(mark.requires);
         self.imports.truncate(mark.imports);
         self.after.truncate(mark.after);
@@ -1875,7 +1957,6 @@ impl Component {
         path: &str,
         root: &Path,
         dir: &Path,
-        gated: &[(String, Span)],
         src: &Source,
         issues: &mut Issues,
     ) -> Self {
@@ -1912,60 +1993,6 @@ impl Component {
             }
         }
 
-        let coprs: Vec<(String, String)> = component
-            .coprs
-            .iter()
-            .map(|copr| (copr.name(), copr.selector()))
-            .collect();
-        for copr in &component.coprs {
-            let reach: Vec<&str> = match (copr.family.is_empty(), component.targets.is_empty()) {
-                (false, _) => copr.family.iter().map(String::as_str).collect(),
-                (true, false) => component.targets.iter().map(String::as_str).collect(),
-                (true, true) => FAMILIES.to_vec(),
-            };
-            if let Some(stray) = reach.iter().find(|family| **family != "fedora") {
-                issues.push(
-                    Issue::new(
-                        format!("`copr` is Fedora's, and this one covers `{stray}`"),
-                        src,
-                    )
-                    .at(copr.span, "no COPR is enabled on this family")
-                    .help("declare it inside `on \"fedora\"`"),
-                );
-            }
-        }
-        for batch in component.packages.iter_mut().chain(&mut component.groups) {
-            let Some(named) = batch.enablerepo.as_deref().filter(|v| v.contains('/')) else {
-                continue;
-            };
-            if batch.family != "fedora" {
-                issues.push(
-                    Issue::new(
-                        format!(
-                            "`enablerepo` names COPR `{named}`, and this batch covers `{}`",
-                            batch.family
-                        ),
-                        src,
-                    )
-                    .at(batch.span, "no COPR is enabled on this family")
-                    .help("declare the batch inside `on \"fedora\"`"),
-                );
-                batch.enablerepo = None;
-                continue;
-            }
-            match coprs.iter().find(|(name, _)| name == named) {
-                Some((_, selector)) => batch.enablerepo = Some(selector.clone()),
-                None => issues.push(
-                    Issue::new(
-                        format!("`enablerepo` names COPR `{named}`, which is not declared here"),
-                        src,
-                    )
-                    .at(batch.span, "no `copr` for it")
-                    .help(format!("add `copr \"{named}\"`; a repository is reachable because the component says so, not because an install names it")),
-                ),
-            }
-        }
-
         if !component.standard_layer {
             let dropped = component
                 .secrets
@@ -1994,10 +2021,6 @@ impl Component {
                         .modes
                         .iter()
                         .map(|m| ("mode", m.path.as_str(), m.span)),
-                )
-                .chain(
-                    std::iter::zip(&coprs, &component.coprs)
-                        .map(|((name, _), copr)| ("copr", name.as_str(), copr.span)),
                 );
             for (kind, name, span) in dropped {
                 issues.push(
@@ -2013,62 +2036,50 @@ impl Component {
             }
         }
 
-        for (gated, taken_on) in layout::FAMILY_DIRS {
-            if component.targets.is_empty()
-                || !dir.join(gated).is_dir()
-                || taken_on
-                    .iter()
-                    .any(|family| component.targets.iter().any(|claimed| claimed == family))
-            {
-                continue;
+        // A mode can name a file that only a gated tree ships. The check counts every declared tree, including a tree whose gate does not apply to this image.
+        let every_tree: Vec<PathBuf> = src
+            .text()
+            .parse::<KdlDocument>()
+            .map(|doc| trees_of(doc.nodes()))
+            .unwrap_or_default();
+        let trees: Vec<PathBuf> = component
+            .paths(Phase::Files)
+            .map(PathBuf::from)
+            .chain(every_tree)
+            .map(|tree| dir.join(tree))
+            .collect();
+        component.modes.retain(|declared| {
+            let shipped = trees
+                .iter()
+                .any(|tree| regular_overlay_file(tree, &declared.path));
+            if !shipped {
+                issues.push(
+                    Issue::new(
+                        format!("`{path}` declares a mode for a file it does not ship"),
+                        src,
+                    )
+                    .at(
+                        declared.span,
+                        format!("{} is missing from every file tree", declared.path),
+                    )
+                    .help("shipping the overlay file is what makes its mode meaningful"),
+                );
             }
-            let named = taken_on.join("` or `");
-            issues.push(
-                Issue::new(
-                    format!("`{path}` ships a `{gated}/` directory and targets no family it is taken on"),
-                    src,
-                )
-                .help(format!(
-                    "nothing would ever read it, since the directory is taken on `{named}` and \
-                     no image on either may enable this component: widen `targets`, or drop the \
-                     directory"
-                )),
-            );
-        }
-        for (family, span) in gated {
-            if component.targets.is_empty()
-                || component.targets.iter().any(|claimed| claimed == family)
-            {
-                continue;
-            }
-            issues.push(
-                Issue::new(
-                    format!("`{path}` gates on `{family}` and does not support it"),
-                    src,
-                )
-                .at(*span, "no image reaches this block")
-                .help(format!(
-                    "a gate narrows what a component already builds on: add `{family}` to \
-                         `targets`, or drop the block"
-                )),
-            );
-        }
-
+            shipped
+        });
+        component.repo |= component
+            .declared
+            .iter()
+            .any(|declared| declared.phase == Phase::Repo);
         crate::provenance::check_fetch(&component, dir, issues);
 
         component
     }
 
     fn parse_targets(&mut self, node: &KdlNode, src: &Source, issues: &mut Issues) {
-        for family in string_args(node) {
-            if !FAMILIES.contains(&family) {
-                issues.push(
-                    Issue::new(format!("unknown base family `{family}`"), src)
-                        .at(node.name().span(), "not a family this repository builds on")
-                        .help(format!("known families: {}", FAMILIES.join(", "))),
-                );
-            }
-            self.targets.push(family.to_string());
+        for named in names(node) {
+            check_capability(named.name, named.span, src, issues);
+            self.targets.push(named.name.to_string());
         }
     }
 
@@ -2117,6 +2128,9 @@ impl Component {
                     self.locate(named.node, &name, decl.span, src, issues);
                     if flag(named.node, "exclusive") {
                         self.exclusive.push(name.clone());
+                    }
+                    if boolean(named.node, "replace") == Some(false) {
+                        self.yields.push(name.clone());
                     }
                     self.provides.push(Capability {
                         name,
@@ -2182,7 +2196,7 @@ impl Component {
         }
         if node.entries().iter().any(|entry| entry.name().is_none()) {
             let help = match name {
-                _ if [BASE_FAMILY, BASE_BOOTLOADER, BASE_SCAP_CONTENT]
+                _ if [BASE_BOOTLOADER, BASE_SCAP_CONTENT]
                     .iter()
                     .any(|held| held.name == name) =>
                 {
@@ -2417,7 +2431,7 @@ impl Component {
         }
     }
 
-    fn parse_mode(&mut self, node: &KdlNode, dir: &Path, src: &Source, issues: &mut Issues) {
+    fn parse_mode(&mut self, node: &KdlNode, src: &Source, issues: &mut Issues) {
         let args: Vec<_> = node
             .entries()
             .iter()
@@ -2472,30 +2486,6 @@ impl Component {
             }
         };
 
-        let shipped = std::iter::once(dir.join(layout::OVERLAY))
-            .chain(
-                layout::FAMILY_DIRS
-                    .iter()
-                    .map(|(name, _)| dir.join(name).join(layout::OVERLAY)),
-            )
-            .any(|overlay| regular_overlay_file(&overlay, path));
-        if !shipped {
-            issues.push(
-                Issue::new(
-                    format!(
-                        "`{}` declares a mode for a file it does not ship",
-                        self.path
-                    ),
-                    src,
-                )
-                .at(
-                    args[0].span(),
-                    format!("{path} is missing from every `files/`"),
-                )
-                .help("shipping the overlay file is what makes its mode meaningful"),
-            );
-            return;
-        }
         self.modes.push(FileMode {
             path: path.to_string(),
             mode,
@@ -2627,12 +2617,7 @@ impl Component {
         let contributed = string_args(node).first().map(|s| s.to_string());
         match (contributed, priority(node)) {
             (Some(contributed), Some(priority)) => {
-                let anywhere = layout::FAMILY_DIRS
-                    .iter()
-                    .map(|(gated, _)| dir.join(gated).join(&contributed))
-                    .chain(std::iter::once(dir.join(&contributed)))
-                    .any(|at| at.is_file());
-                if !anywhere {
+                if !dir.join(&contributed).is_file() {
                     issues.push(
                         Issue::new(
                             format!("`{}` orders a {contributed} it does not ship", self.path),
@@ -2692,6 +2677,81 @@ impl Component {
         }
     }
 
+    fn parse_declared(
+        &mut self,
+        phase: Phase,
+        node: &KdlNode,
+        dir: &Path,
+        src: &Source,
+        issues: &mut Issues,
+    ) {
+        let Some(declared) = string_arg(node) else {
+            return;
+        };
+        let span: Span = node.name().span().into();
+        // A declared path reaches the generated layer script and the Containerfile unquoted.
+        if !declared
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '+'))
+        {
+            issues.push(
+                Issue::new(
+                    format!("`{declared}` has a character that a declared path cannot hold"),
+                    src,
+                )
+                .at(span, "not a plain path")
+                .help("a declared path holds letters, digits and `. _ - + /`"),
+            );
+            return;
+        }
+        let path = Path::new(declared);
+        if path.is_absolute()
+            || path
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            issues.push(
+                Issue::new(
+                    format!("`{declared}` is not a path inside this component"),
+                    src,
+                )
+                .at(span, "a declaration names component content")
+                .help(format!(
+                    "name a relative path inside this component, such as `{}`",
+                    phase_example(phase)
+                )),
+            );
+            return;
+        }
+        let ships = |at: &Path| match phase {
+            Phase::Files => at.join(path).is_dir(),
+            Phase::Repo | Phase::Packages | Phase::Script | Phase::Finalize => {
+                at.join(path).is_file()
+            }
+        };
+        let variants = std::fs::read_dir(dir.join(layout::VARIANTS))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|variant| variant.path());
+        if !ships(dir) && !variants.into_iter().any(|variant| ships(&variant)) {
+            issues.push(
+                Issue::new(
+                    format!("`{}` declares `{declared}` but does not ship it", self.path),
+                    src,
+                )
+                .at(span, format!("{declared} is missing"))
+                .help("ship the path in the component or in one of its variants"),
+            );
+            return;
+        }
+        self.declared.push(Declared {
+            phase,
+            path: declared.to_string(),
+            span,
+        });
+    }
+
     fn parse_helpers(&mut self, node: &KdlNode, dir: &Path, src: &Source, issues: &mut Issues) {
         for helper in string_args(node) {
             let path = Path::new(helper);
@@ -2703,7 +2763,7 @@ impl Component {
                 issues.push(
                     Issue::new(format!("`{helper}` is not a path inside this component"), src)
                         .at(node.name().span(), "helpers are component content")
-                        .help("name a relative file shipped inside this component, such as `lib/family.sh`"),
+                        .help("name a relative file shipped inside this component, such as `lib/packages.helper.sh`"),
                 );
             } else if !dir.join(path).is_file() {
                 issues.push(
@@ -2723,46 +2783,13 @@ impl Component {
         }
     }
 
-    fn parse_packages(
-        &mut self,
-        node: &KdlNode,
-        gate: &[String],
-        src: &Source,
-        issues: &mut Issues,
-    ) {
-        self.packages
-            .extend(batch(node, gate, src, issues, "package"));
+    fn parse_packages(&mut self, node: &KdlNode, src: &Source, issues: &mut Issues) {
+        self.packages.extend(batch(node, src, issues, "package"));
     }
 
-    fn parse_copr(&mut self, node: &KdlNode, gate: &[String], src: &Source, issues: &mut Issues) {
-        let Some(value) = string_arg(node) else {
-            return;
-        };
-        let Some((owner, project)) = copr_parts(value) else {
-            issues.push(
-                Issue::new(format!("`{value}` is not a COPR owner/project"), src)
-                    .at(node.name().span(), "not two usable path segments")
-                    .help(format!("`copr \"owner/project\"`; {TOKEN_HELP}")),
-            );
-            return;
-        };
-        self.coprs.push(Copr {
-            owner: owner.to_string(),
-            project: project.to_string(),
-            family: gate.to_vec(),
-            span: node.name().span().into(),
-        });
-    }
-
-    fn parse_package_groups(
-        &mut self,
-        node: &KdlNode,
-        gate: &[String],
-        src: &Source,
-        issues: &mut Issues,
-    ) {
+    fn parse_package_groups(&mut self, node: &KdlNode, src: &Source, issues: &mut Issues) {
         self.groups
-            .extend(batch(node, gate, src, issues, "package group"));
+            .extend(batch(node, src, issues, "package group"));
     }
 }
 
@@ -2931,6 +2958,7 @@ pub struct Summary {
     pub hidden: bool,
     pub provides: Vec<String>,
     pub exclusive: Vec<String>,
+    pub yields: Vec<String>,
     pub targets: Vec<String>,
     pub requires: Vec<String>,
     pub prefers: std::collections::BTreeMap<String, String>,
@@ -2987,11 +3015,19 @@ pub fn summary(file: &Path, at: &str) -> Summary {
         .map(|named| named.name.to_string())
         .collect();
     exclusive.extend(based.then(|| BASE_IMAGE.to_string()));
+    let yields = nodes
+        .iter()
+        .filter(|node| node.name().value() == "provides")
+        .flat_map(|node| names(node))
+        .filter(|named| boolean(named.node, "replace") == Some(false))
+        .map(|named| named.name.to_string())
+        .collect();
     Summary {
         description: strings("description").join(" "),
         hidden: hidden_nodes(nodes.iter().copied()),
         provides,
         exclusive,
+        yields,
         targets: strings("targets"),
         requires: nodes
             .iter()
@@ -3050,10 +3086,17 @@ pub fn offered_base(
         &Source::new("base", String::new()),
         &mut Issues::default(),
     );
+    let own = listed(nodes.iter(), "provides");
     let nodes: Vec<&KdlNode> = nodes
         .iter()
         .flat_map(|node| match node.name().value() {
-            "on" if string_args(node).contains(&base.family.as_str()) => {
+            "on" if gate(
+                node,
+                &Source::new("on", String::new()),
+                &mut Issues::default(),
+            )
+            .applies(&own) =>
+            {
                 kids(node).iter().collect()
             }
             _ => vec![node],
@@ -3075,7 +3118,6 @@ pub fn offered_base(
         name,
         owner,
         image,
-        family: base.family,
         provides: listed("provides"),
         requires: listed("requires"),
         about: one("description"),
@@ -3114,13 +3156,7 @@ pub fn check_unlisted(list: &List, root: &Path, disk: &Disk, issues: &mut Issues
     listed.extend(
         list.images
             .iter()
-            .flat_map(|image| {
-                image
-                    .entries
-                    .iter()
-                    .chain(&image.suppressed)
-                    .chain(image.base_entry.iter().map(|held| &held.entry))
-            })
+            .flat_map(|image| image.listed())
             .map(|entry| entry.path.clone()),
     );
 
@@ -3204,8 +3240,8 @@ mod tests {
     }
 
     #[test]
-    fn no_supports_declaration_means_every_family() {
-        let text = "schema-version 1\n\npackages \"nano\"\n";
+    fn targets_names_capabilities() {
+        let text = "schema-version 1\n\ntargets \"rpm\" \"debian\"\n";
         let mut issues = Issues::default();
         let component = Component::parse(
             "editor",
@@ -3216,16 +3252,11 @@ mod tests {
             &mut issues,
         )
         .expect("a component");
-
         assert!(issues.is_empty(), "{}", issues.plain());
-        assert!(component.targets.is_empty());
+        assert_eq!(component.targets, ["rpm", "debian"]);
         assert_eq!(
-            component
-                .packages
-                .iter()
-                .map(|batch| batch.family.as_str())
-                .collect::<Vec<_>>(),
-            FAMILIES
+            parsed("path-target", "targets \"/rpm\""),
+            ["`/rpm` is a path where a capability is named"]
         );
     }
 
@@ -3364,7 +3395,7 @@ mod tests {
     fn a_base_block_holds_only_the_base_fields() {
         let found = parsed(
             "base-block",
-            "base \"example\" { family \"fedora\"; packages \"vim\"; }",
+            "base \"example\" { bootloader \"grub2\"; packages \"vim\"; }",
         );
         assert_eq!(found, ["`base` holds no `packages`"]);
     }
@@ -3378,7 +3409,7 @@ mod tests {
             "batch",
             Path::new("."),
             text.to_string(),
-            Some("fedora"),
+            Some(&["fedora".to_string()]),
             &mut issues,
         )
         .expect("a component");
@@ -3558,7 +3589,7 @@ refuses "grub2_nousb_argument" because="two"
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join(layout::MANIFEST_FILE),
-            "on \"fedora\" \"rhel\" {\n    component \"/build-environment/dnf\"\n}\non \"debian\" {\n    component \"/build-environment/apt\"\n}\nbase \"quay.io/fedora/fedora-bootc:44\" {\n    family \"fedora\"\n}\n",
+            "on \"fedora\" \"rhel\" {\n    component \"/build-environment/dnf\"\n}\non \"debian\" {\n    component \"/build-environment/apt\"\n}\nbase \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n",
         )
         .unwrap();
         let base = offered_base(&dir, "base-image/fedora-bootc".to_string(), None).unwrap();
@@ -3579,6 +3610,41 @@ refuses "grub2_nousb_argument" because="two"
         let read = summary(&file, "");
         assert_eq!(read.exclusive, ["one"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_summary_names_only_the_capabilities_that_yield() {
+        let file =
+            std::env::temp_dir().join(format!("buildc-summary-yields-{}.kdl", std::process::id()));
+        std::fs::write(
+            &file,
+            "provides \"one\" replace=#false\nprovides \"two\"\nrequires \"three\" replace=#false\n",
+        )
+        .unwrap();
+        let read = summary(&file, "");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(read.yields, ["one"]);
+    }
+
+    #[test]
+    fn a_base_field_in_a_component_tree_points_at_the_base_block() {
+        let mut issues = Issues::default();
+        let text = "schema-version 1\ncomponent \"/\" {\n    bootloader \"grub2\"\n}\n";
+        Component::parse(
+            "a",
+            "a",
+            Path::new("."),
+            text.to_string(),
+            None,
+            &mut issues,
+        );
+        assert!(
+            issues
+                .plain()
+                .contains("`bootloader` belongs in the `base` block"),
+            "{}",
+            issues.plain()
+        );
     }
 
     #[test]
@@ -3816,18 +3882,16 @@ on "fedora" {
     fn a_manifest_node_that_takes_no_gate_is_refused_in_one() {
         let found = parsed("gated", "on \"fedora\" { targets \"fedora\"; }");
         assert!(
-            found.contains(&"`targets` is not gated by family".to_string()),
+            found.contains(&"`targets` is not gated".to_string()),
             "{found:?}"
         );
     }
 
     #[test]
-    fn an_on_block_gates_and_a_family_names_a_base() {
+    fn an_on_block_gates_and_a_base_provides_any_family() {
         let gate = parsed("gated", "on \"fedora\" { }");
         assert!(gate.contains(&"`on` gates nothing".to_string()), "{gate:?}");
-        let stray = parsed("stray", "family \"fedora\"");
-        assert_eq!(stray, ["`family` takes no argument"]);
-        let base = parsed("base", "base \"example\" { family \"arch\"; }");
+        let base = parsed("base", "base \"example\"\nprovides \"arch\"");
         assert!(base.is_empty(), "{base:?}");
     }
 
@@ -3984,7 +4048,7 @@ on "fedora" { targets "debian"; packages }
     }
 
     #[test]
-    fn a_mode_may_name_a_file_only_a_family_ships() {
+    fn a_mode_may_name_a_file_that_a_later_declared_tree_ships() {
         let root = std::env::temp_dir().join(format!("buildc-mode-family-{}", std::process::id()));
         let component = layout::component(&root, "one");
         let files = component.join("deb").join(layout::OVERLAY).join("etc");
@@ -3997,7 +4061,7 @@ on "fedora" { targets "debian"; packages }
             "one",
             "one",
             &root,
-            "description \"family mode\"\ntargets \"debian\"\nmode \"/etc/family.conf\" \"0600\"\n"
+            "schema-version 1\ndescription \"family mode\"\nmode \"/etc/family.conf\" \"0600\"\nfiles \"deb/files\"\n"
                 .to_string(),
             None,
             &mut issues,
@@ -4050,63 +4114,6 @@ fragment standard-layer=#false
     }
 
     #[test]
-    fn package_groups_are_dnf_only() {
-        assert_eq!(
-            parsed(
-                "groups",
-                r#"
-description "package groups"
-targets "fedora" "debian"
-package-groups "kde-desktop"
-"#
-            ),
-            ["`package-groups` is dnf's, and this one covers `debian`"]
-        );
-    }
-
-    #[test]
-    fn a_copr_reaches_fedora_alone() {
-        assert_eq!(
-            parsed(
-                "copr-rhel",
-                r#"
-description "copr"
-targets "rhel"
-copr "owner/project"
-on "rhel" { packages "thing" enablerepo="owner/project"; }
-"#
-            ),
-            [
-                "`copr` is Fedora's, and this one covers `rhel`",
-                "`enablerepo` names COPR `owner/project`, and this batch covers `rhel`",
-            ]
-        );
-        assert!(parsed(
-            "copr-fedora",
-            r#"
-description "copr"
-targets "fedora" "rhel"
-on "fedora" {
-    copr "owner/project"
-    packages "thing" enablerepo="owner/project"
-}
-"#
-        )
-        .is_empty());
-        assert_eq!(
-            parsed(
-                "copr-deb",
-                r#"
-description "copr"
-targets "fedora" "debian"
-copr "owner/project"
-"#
-            ),
-            ["`copr` is Fedora's, and this one covers `debian`"]
-        );
-    }
-
-    #[test]
     fn package_groups_and_enablerepo_reach_both_dnf_families() {
         assert!(parsed(
             "dnf",
@@ -4121,48 +4128,7 @@ packages "tailscale" enablerepo="tailscale-stable"
     }
 
     #[test]
-    fn a_copr_needs_two_usable_path_segments() {
-        assert_eq!(
-            parsed(
-                "coprs",
-                r#"
-description "coprs"
-targets "fedora"
-copr "noslash"
-copr "/project"
-copr "owner/"
-copr "owner/project/extra"
-copr "owner/pro ject"
-"#
-            ),
-            [
-                "`noslash` is not a COPR owner/project",
-                "`/project` is not a COPR owner/project",
-                "`owner/` is not a COPR owner/project",
-                "`owner/project/extra` is not a COPR owner/project",
-                "`owner/pro ject` is not a COPR owner/project",
-            ]
-        );
-    }
-
-    #[test]
-    fn an_enablerepo_naming_a_copr_needs_the_declaration() {
-        assert_eq!(
-            parsed(
-                "coprs",
-                r#"
-description "coprs"
-targets "fedora"
-copr "owner/project"
-packages "thing" enablerepo="other/project"
-"#
-            ),
-            ["`enablerepo` names COPR `other/project`, which is not declared here"]
-        );
-    }
-
-    #[test]
-    fn a_gate_is_taken_on_its_families_and_read_on_every_other() {
+    fn a_gate_is_taken_where_it_applies_and_read_everywhere() {
         let manifest = r#"schema-version 1
 
 description "gated"
@@ -4170,114 +4136,76 @@ targets "fedora" "debian" "ubuntu"
 packages "curl"
 on "fedora" {
     after "hardened-malloc"
-    copr "secureblue/hardened_malloc"
+    requires "malloc"
     satisfies { stig "CCI-000199" }
     packages "vim-enhanced" "BAD NAME"
 }
 on "debian" "ubuntu" { packages "vim" }
 "#;
         let read = |family: Option<&str>| {
+            let present: Option<Vec<String>> = family.map(|family| vec![family.to_string()]);
             let mut issues = Issues::default();
             let component = Component::parse(
                 "gated",
                 "gated",
                 Path::new("."),
                 manifest.to_string(),
-                family,
+                present.as_deref(),
                 &mut issues,
             )
             .expect("the manifest parses");
             let packages: Vec<String> = component
                 .packages
                 .iter()
-                .map(|batch| format!("{}:{}", batch.family, batch.packages.join(" ")))
+                .map(|batch| batch.packages.join(" "))
                 .collect();
             let said: Vec<String> = issues.findings();
             (
                 component.after.len(),
-                component.coprs.len(),
+                component.requires.len(),
                 component.satisfies.len(),
                 packages,
                 said,
             )
         };
 
-        let (after, coprs, satisfies, packages, said) = read(Some("fedora"));
-        assert_eq!((after, coprs, satisfies), (1, 1, 1));
-        assert_eq!(
-            packages,
-            [
-                "fedora:curl",
-                "debian:curl",
-                "ubuntu:curl",
-                "fedora:vim-enhanced",
-                "debian:vim",
-                "ubuntu:vim",
-            ]
-        );
+        let (after, requires, satisfies, packages, said) = read(Some("fedora"));
+        assert_eq!((after, requires, satisfies), (1, 1, 1));
+        assert_eq!(packages, ["curl", "vim-enhanced"]);
         assert_eq!(
             said,
             ["package name `BAD NAME` has a character that is not allowed"]
         );
 
-        let (after, coprs, satisfies, packages, said) = read(Some("debian"));
-        assert_eq!((after, coprs, satisfies), (0, 0, 0));
-        assert_eq!(
-            packages,
-            [
-                "fedora:curl",
-                "debian:curl",
-                "ubuntu:curl",
-                "fedora:vim-enhanced",
-                "debian:vim",
-                "ubuntu:vim",
-            ]
-        );
+        let (after, requires, satisfies, packages, said) = read(Some("debian"));
+        assert_eq!((after, requires, satisfies), (0, 0, 0));
+        assert_eq!(packages, ["curl", "vim"]);
         assert_eq!(
             said,
             ["package name `BAD NAME` has a character that is not allowed"]
         );
 
-        let (after, coprs, satisfies, _, _) = read(None);
-        assert_eq!((after, coprs, satisfies), (1, 1, 1));
+        let (after, requires, satisfies, _, _) = read(None);
+        assert_eq!((after, requires, satisfies), (1, 1, 1));
     }
 
     #[test]
-    fn a_gate_on_an_unsupported_family_is_refused() {
-        assert_eq!(
-            parsed(
-                "narrow",
-                r#"
-description "narrow"
-targets "fedora"
-on "debian" { packages "vim" }
-on "redhat" { packages "vim" }
-"#
+    fn a_gate_takes_names_or_one_absent_capability() {
+        assert!(parsed("present", "on \"docker\" { packages \"vim\" }").is_empty());
+        assert!(parsed("absent", "on absent=\"flatpak\" { packages \"flatpak\" }").is_empty());
+        for (name, text) in [
+            ("neither", "on { packages \"vim\" }"),
+            (
+                "both",
+                "on \"docker\" absent=\"flatpak\" { packages \"vim\" }",
             ),
-            [
-                "unknown base family `redhat`",
-                "`narrow` gates on `debian` and does not support it",
-            ]
-        );
-    }
-
-    #[test]
-    fn debian_and_ubuntu_are_known_families_and_enablerepo_stays_dnf_only() {
-        assert_eq!(
-            parsed(
-                "known",
-                r#"
-description "known families and packages"
-targets "fedora" "debian" "ubuntu"
-packages "curl" enablerepo="rpmfusion"
-on "debian" "ubuntu" { packages "curl" enablerepo="backports" }
-"#
-            ),
-            [
-                "`enablerepo` is dnf's, and this batch covers `debian`",
-                "`enablerepo` is dnf's, and this batch covers `debian`",
-            ]
-        );
+        ] {
+            assert_eq!(
+                parsed(name, text),
+                ["`on` names the capabilities it needs, or one with `absent=`"],
+                "{name}"
+            );
+        }
     }
 
     #[test]

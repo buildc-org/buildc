@@ -6,84 +6,68 @@ pub const LUKS_INITRAMFS: &str = "luks-initramfs";
 pub const UKI_FILESYSTEM: &str = "btrfs";
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-struct Family {
+struct Settled {
     composefs: bool,
     generic: bool,
     filesystem: String,
     admin: String,
 }
 
-fn family(name: &str) -> Option<Family> {
-    Some(match name {
-        "fedora" | "rhel" => Family {
-            composefs: false,
-            generic: false,
-            filesystem: "xfs".into(),
-            admin: "wheel".into(),
-        },
-        "debian" | "ubuntu" => Family {
-            composefs: true,
-            generic: true,
-            filesystem: "ext4".into(),
-            admin: "sudo".into(),
-        },
-        _ => return None,
-    })
+pub fn told<'a>(
+    base: Option<&'a Layout>,
+    build: Option<&'a Layout>,
+    pick: fn(&Layout) -> &str,
+) -> Option<&'a str> {
+    [build, base]
+        .into_iter()
+        .flatten()
+        .map(pick)
+        .find(|declared| !declared.is_empty())
 }
 
-fn settle(family: Option<&str>, layout: Option<&Layout>, uki: bool) -> Option<(Family, String)> {
-    let known = family.and_then(self::family);
-    let told = |pick: fn(&Layout) -> &str| {
-        layout
-            .map(pick)
-            .filter(|declared| !declared.is_empty())
-            .map(str::to_string)
-    };
+fn flag(
+    base: Option<&Layout>,
+    build: Option<&Layout>,
+    pick: fn(&Layout) -> Option<bool>,
+) -> Option<bool> {
+    [build, base].into_iter().flatten().find_map(pick)
+}
+
+fn settle(base: Option<&Layout>, build: Option<&Layout>, uki: bool) -> Option<(Settled, String)> {
+    let told = |pick: fn(&Layout) -> &str| told(base, build, pick).map(str::to_string);
+    let flag = |pick: fn(&Layout) -> Option<bool>| flag(base, build, pick);
     let bootloader = if uki {
         "systemd".into()
     } else {
         told(|l| &l.bootloader)?
     };
-    let family = Family {
-        composefs: uki
-            || layout
-                .and_then(|l| l.composefs)
-                .or(known.as_ref().map(|f| f.composefs))?,
-        generic: uki
-            || layout
-                .and_then(|l| l.generic)
-                .or(known.as_ref().map(|f| f.generic))?,
+    let settled = Settled {
+        composefs: uki || flag(|l| l.composefs)?,
+        generic: uki || flag(|l| l.generic)?,
         filesystem: if uki {
             UKI_FILESYSTEM.into()
         } else {
-            told(|l| &l.filesystem).or_else(|| known.as_ref().map(|f| f.filesystem.clone()))?
+            told(|l| &l.filesystem)?
         },
-        admin: told(|l| &l.admin_group).or_else(|| known.as_ref().map(|f| f.admin.clone()))?,
+        admin: told(|l| &l.admin_group)?,
     };
-    Some((family, bootloader))
+    Some((settled, bootloader))
 }
 
-pub fn unanswered(family: &str, layout: Option<&Layout>, uki: bool) -> Vec<&'static str> {
-    if settle(Some(family), layout, uki).is_some() {
+pub fn unanswered(base: Option<&Layout>, build: Option<&Layout>, uki: bool) -> Vec<&'static str> {
+    if settle(base, build, uki).is_some() {
         return Vec::new();
     }
-    let known = self::family(family);
-    let told = |pick: fn(&Layout) -> &str| layout.is_some_and(|l| !pick(l).is_empty());
+    let told = |pick: fn(&Layout) -> &str| told(base, build, pick).is_some();
+    let flag = |pick: fn(&Layout) -> Option<bool>| flag(base, build, pick).is_some();
     [
         ("filesystem", told(|l| &l.filesystem) || uki),
-        (
-            "composefs",
-            layout.is_some_and(|l| l.composefs.is_some()) || uki,
-        ),
-        (
-            "generic-image",
-            layout.is_some_and(|l| l.generic.is_some()) || uki,
-        ),
+        ("composefs", flag(|l| l.composefs) || uki),
+        ("generic-image", flag(|l| l.generic) || uki),
         ("admin-group", told(|l| &l.admin_group)),
         ("bootloader", told(|l| &l.bootloader) || uki),
     ]
     .into_iter()
-    .filter(|(name, _)| known.is_none() || *name == "bootloader")
     .filter(|(_, declared)| !declared)
     .map(|(name, _)| name)
     .collect()
@@ -98,21 +82,25 @@ pub fn refusal(list: &List, name: &str) -> String {
     let Some(image) = declared else {
         return format!("`{name}` is not a target here");
     };
-    let Some(base) = image.base.as_ref() else {
+    if image.base.is_none() {
         return format!("`{name}` declares no base, so there is nothing to install");
-    };
+    }
     format!(
         "`{name}` answers no {}, and guessing one erases a disk before it fails to \
-         boot\n\nhelp: declare each in the build's `install {{ }}` block in repo.kdl; the bootloader is \
-         one of those the base component lists",
-        unanswered(&base.family, image.layout.as_ref(), image.seals_uki()).join(", ")
+         boot\n\nhelp: declare each in the build's `install {{ }}` block in repo.kdl. The base \
+         component's `base` block can answer each one except the bootloader. The build picks \
+         the bootloader from those the base component lists",
+        unanswered(
+            image.base_install(),
+            image.layout.as_ref(),
+            image.seals_uki()
+        )
+        .join(", ")
     )
 }
 
-pub fn seals(family: &str, layout: Option<&Layout>, uki: bool) -> bool {
-    uki || layout
-        .and_then(|l| l.composefs)
-        .unwrap_or_else(|| self::family(family).is_some_and(|f| f.composefs))
+pub fn seals(base: Option<&Layout>, build: Option<&Layout>, uki: bool) -> bool {
+    uki || flag(base, build, |declared| declared.composefs).unwrap_or(false)
 }
 
 pub fn build(
@@ -129,11 +117,8 @@ pub fn build(
         .published();
     let (declared, entries) = of_target(list, name)?;
     let layout = declared.layout.as_ref();
-    let (settled, bootloader) = settle(
-        Some(&declared.base.as_ref()?.family),
-        layout,
-        declared.seals_uki(),
-    )?;
+    declared.base.as_ref()?;
+    let (settled, bootloader) = settle(declared.base_install(), layout, declared.seals_uki())?;
 
     let mut fields = vec![
         ("image", Json::string(image)),
@@ -173,8 +158,9 @@ pub fn live(published: &str) -> String {
 pub fn media(list: &List, name: &str, image: &str, imgref: &str) -> Option<Json> {
     let target = list.targets().into_iter().find(|t| t.to_string() == name)?;
     let declared = list.images.iter().find(|i| i.id == target.image)?;
+    declared.base.as_ref()?;
     settle(
-        Some(&declared.base.as_ref()?.family),
+        declared.base_install(),
         declared.layout.as_ref(),
         declared.seals_uki(),
     )?;
@@ -217,7 +203,7 @@ mod tests {
     }
 
     #[test]
-    fn the_family_settles_the_boot_chain_and_nothing_else_does() {
+    fn the_base_settles_the_boot_chain_and_nothing_else_does() {
         let deb = fixture("deb-families");
         let recipe = build(
             &deb,
@@ -277,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn a_declared_layout_replaces_the_family_filesystem() {
+    fn a_declared_layout_replaces_the_base_filesystem() {
         let deb = fixture("deb-families");
         let recipe = build(&deb, "debian", "image", "imgref", &[]).expect("a debian target");
         let field = |key: &str| match &recipe {
@@ -301,20 +287,17 @@ mod tests {
     }
 
     #[test]
-    fn a_sealed_family_is_the_only_one_that_refuses_a_filesystem() {
-        assert!(seals("debian", None, false));
-        assert!(seals("ubuntu", None, false));
-        assert!(!seals("fedora", None, false));
-        assert!(!seals("plan9", None, false));
-
+    fn the_build_s_composefs_answer_replaces_the_base_s() {
         let sealing = layout(Some(true));
         let plain = layout(Some(false));
-        assert!(seals("plan9", Some(&sealing), false));
+        assert!(!seals(None, None, false));
+        assert!(seals(Some(&sealing), None, false));
+        assert!(!seals(Some(&sealing), Some(&plain), false));
         assert!(
-            seals("fedora", Some(&sealing), false),
-            "the image overrides"
+            seals(Some(&plain), Some(&sealing), false),
+            "in both directions"
         );
-        assert!(!seals("debian", Some(&plain), false), "in both directions");
+        assert!(seals(None, None, true));
     }
 
     fn layout(composefs: Option<bool>) -> crate::model::image::Layout {
@@ -329,23 +312,19 @@ mod tests {
         }
     }
 
-    #[test]
-    fn rhel_installs_the_way_fedora_does() {
-        let mut grub = layout(None);
-        grub.bootloader = "grub2".into();
-        assert!(settle(Some("rhel"), Some(&grub), false).is_some());
-        assert_eq!(
-            settle(Some("rhel"), Some(&grub), false),
-            settle(Some("fedora"), Some(&grub), false)
-        );
-        assert_eq!(unanswered("rhel", Some(&grub), false), Vec::<&str>::new());
-        assert!(!seals("rhel", None, false));
+    fn base_answers() -> crate::model::image::Layout {
+        let mut answers = layout(Some(false));
+        answers.filesystem = "xfs".into();
+        answers.generic = Some(false);
+        answers.admin_group = "wheel".into();
+        answers
     }
 
     #[test]
-    fn the_bootloader_is_the_image_s_own_answer() {
-        assert_eq!(unanswered("fedora", None, false), ["bootloader"]);
-        assert_eq!(settle(Some("debian"), None, false), None);
+    fn the_bootloader_is_the_build_s_own_answer() {
+        let base = base_answers();
+        assert_eq!(unanswered(Some(&base), None, false), ["bootloader"]);
+        assert_eq!(settle(Some(&base), None, false), None);
         let deb = fixture("deb-families");
         assert!(build(&deb, "ubuntu", "image", "imgref", &[]).is_some());
 
@@ -356,9 +335,9 @@ mod tests {
     }
 
     #[test]
-    fn an_unmeasured_family_answers_for_itself_in_full_or_not_at_all() {
+    fn a_build_on_a_silent_base_answers_in_full_or_not_at_all() {
         assert_eq!(
-            unanswered("plan9", None, false),
+            unanswered(None, None, false),
             [
                 "filesystem",
                 "composefs",
@@ -371,27 +350,30 @@ mod tests {
         let mut half = layout(Some(true));
         half.filesystem = "btrfs".into();
         assert_eq!(
-            unanswered("plan9", Some(&half), false),
+            unanswered(None, Some(&half), false),
             ["generic-image", "admin-group", "bootloader"]
         );
-        assert_eq!(unanswered("fedora", Some(&half), false), ["bootloader"]);
-        assert_eq!(unanswered("plan9", None, true), ["admin-group"]);
+        assert_eq!(
+            unanswered(Some(&base_answers()), Some(&half), false),
+            ["bootloader"]
+        );
+        assert_eq!(unanswered(None, None, true), ["admin-group"]);
 
         let mut whole = half;
         whole.generic = Some(true);
-        whole.admin_group = "wheel".into();
+        whole.admin_group = "sudo".into();
         whole.bootloader = "systemd".into();
-        assert_eq!(unanswered("plan9", Some(&whole), false), Vec::<&str>::new());
+        assert_eq!(unanswered(None, Some(&whole), false), Vec::<&str>::new());
         let (settled, bootloader) =
-            settle(Some("plan9"), Some(&whole), false).expect("all five are declared");
+            settle(Some(&base_answers()), Some(&whole), false).expect("all five are declared");
         assert_eq!(bootloader, "systemd");
         assert_eq!(settled.filesystem, "btrfs");
-        assert_eq!(settled.admin, "wheel");
+        assert_eq!(settled.admin, "sudo");
         assert!(settled.composefs && settled.generic);
     }
 
     #[test]
-    fn an_image_on_an_unmeasured_family_installs_off_its_own_declaration() {
+    fn an_image_on_a_silent_base_installs_off_its_own_declaration() {
         let arch = fixture("unmeasured-family");
         let recipe = build(&arch, "arch", "localhost/arch:latest", "imgref", &[])
             .expect("all five are declared");
@@ -504,25 +486,24 @@ mod tests {
     }
 
     #[test]
-    fn a_family_with_no_measured_answer_is_refused_rather_than_defaulted() {
-        assert!(settle(Some("plan9"), None, false).is_none());
-        assert!(settle(Some(""), None, false).is_none());
+    fn a_build_without_answers_is_refused_rather_than_defaulted() {
+        assert!(settle(None, None, false).is_none());
         let mut half = layout(Some(true));
         half.filesystem = "btrfs".into();
-        assert!(settle(Some("plan9"), Some(&half), false).is_none());
+        assert!(settle(None, Some(&half), false).is_none());
         let deb = fixture("deb-families");
         assert!(build(&deb, "not-a-target", "image", "imgref", &[]).is_none());
     }
 
     #[test]
     fn a_uki_chain_sets_systemd_boot_without_a_layout_answer() {
-        let (family, bootloader) = settle(Some("fedora"), None, true).expect("a known family");
+        let base = base_answers();
+        let (settled, bootloader) = settle(Some(&base), None, true).expect("the base answers");
         assert_eq!(bootloader, "systemd");
-        assert!(family.composefs);
-        assert!(family.generic);
-        assert_eq!(family.filesystem, "btrfs");
-        assert!(seals("fedora", None, true));
-        assert_eq!(unanswered("fedora", None, true), Vec::<&str>::new());
+        assert!(settled.composefs);
+        assert!(settled.generic);
+        assert_eq!(settled.filesystem, "btrfs");
+        assert_eq!(unanswered(Some(&base), None, true), Vec::<&str>::new());
 
         let list = crate::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/repos/uki")).list;
         let recipe = build(&list, "shim", "image", "imgref", &[])

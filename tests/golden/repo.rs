@@ -441,7 +441,7 @@ fn why_unbuilt(root: &Path) {
     let here = given(&temp);
     let mut out = String::new();
 
-    out.push_str("==== a component the base suppresses\n");
+    out.push_str("==== a component that the image skips\n");
     let bare = buildc::run(Command::Why, Some("flatpak"), &here)
         .report
         .stdout;
@@ -454,7 +454,7 @@ fn why_unbuilt(root: &Path) {
 
     std::fs::write(
         temp.join("components/also.kdl"),
-        "schema-version 1\n\ncomponent \"/\" {\n    base-image {\n        base \"ghcr.io/ublue-os/bazzite:stable\" { family \"fedora\"; }\n    }\n\n    apps {\n        flatpak\n    }\n}\n",
+        "schema-version 1\n\ncomponent \"/\" {\n    base-image {\n        base \"ghcr.io/ublue-os/bazzite:stable\"\nprovides \"rpm\" \"fedora\"\n    }\n\n    apps {\n        flatpak\n    }\n}\n",
     )
     .unwrap();
     let repo = std::fs::read_to_string(temp.join("repo.kdl")).unwrap();
@@ -489,7 +489,7 @@ fn why_unbuilt(root: &Path) {
             .as_str(),
     );
 
-    assert_golden("suppressed", "why.txt", &out);
+    assert_golden("skipped", "why.txt", &out);
 }
 
 fn unenforced(root: &Path) {
@@ -573,7 +573,7 @@ fn repo_case(name: &str) {
         "edited-copy" => why(name, &root, "core/edited"),
         "no-default" => assert_no_default(&root),
         "seeding" => why(name, &root, "flatpak"),
-        "suppressed" => {
+        "skipped" => {
             why_unbuilt(&root);
             summary_on_host(&root);
         }
@@ -633,7 +633,7 @@ repo_cases! {
     renovate => "renovate",
     seeding => "seeding",
     signing => "signing",
-    suppressed => "suppressed",
+    skipped => "skipped",
     uki => "uki",
     unmeasured_family => "unmeasured-family",
     unpinned_source => "unpinned-source",

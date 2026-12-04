@@ -115,10 +115,6 @@ impl Target<'_> {
         })
     }
 
-    pub(crate) fn family(&self) -> String {
-        json::text(self.build, "family").unwrap_or_default()
-    }
-
     pub(crate) fn base(&self) -> Option<String> {
         json::text(self.build, "base")
     }
@@ -249,7 +245,7 @@ mod tests {
              "components": [{"path": "core/one", "witnessed": ["/usr/bin/one"]}],
              "overlay_files": {"/etc/one": "core/one"},
              "assets": [{"component": "core/one", "name": "src", "pin": {"locator": "https://example.com/src.git"}}],
-             "build": {"containerfile": "generated/box/Containerfile", "uki": true, "backend": "buildx", "family": "fedora",
+             "build": {"containerfile": "generated/box/Containerfile", "uki": true, "backend": "buildx",
                        "base": "quay.io/fedora/fedora-bootc:44", "args": ["TARGET=box", "ASSET_RESOLUTIONS=core/one|src|v1|abc"],
                        "unresolved": ["`core/one` asset `x` names no `version` to resolve"],
                        "validate": ["LUKS_INITRAMFS=true"]}},
@@ -289,7 +285,6 @@ mod tests {
             PathBuf::from("generated/box/Containerfile")
         );
         assert!(target.uki());
-        assert_eq!(target.family(), "fedora");
         assert_eq!(
             target.base().as_deref(),
             Some("quay.io/fedora/fedora-bootc:44")

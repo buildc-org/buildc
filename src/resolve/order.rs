@@ -17,7 +17,12 @@ pub fn sort(image: &Image, issues: &mut Issues) -> Vec<usize> {
     let n = image.entries.len();
     let mut waits_on: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (index, entry) in image.entries.iter().enumerate() {
-        let Some(component) = &entry.component else {
+        let Some(component) = entry
+            .component
+            .as_ref()
+            // The base component's layer builds first. Its own `after` and `requires` never move it.
+            .filter(|_| !image.is_base(&entry.path))
+        else {
             continue;
         };
         let hard = component

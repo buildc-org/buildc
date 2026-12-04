@@ -1,19 +1,19 @@
 ---
 source: tests/golden/harness.rs
 ---
-==== generated/lib/apparmor-helpers.sh
-==== generated/lib/dkms-helpers.sh
-==== generated/lib/fetch-helpers.sh
-==== generated/lib/kernel-helpers.sh
+==== generated/lib/apparmor.helper.sh
+==== generated/lib/dkms.helper.sh
+==== generated/lib/fetch.helper.sh
+==== generated/lib/kernel.helper.sh
 ==== generated/lib/media/90buildc-live/module-setup.sh
 ==== generated/lib/media/90buildc-live/parse-live.sh
 ==== generated/lib/media/90buildc-live/live-generator.sh
 ==== generated/lib/media/90buildc-live/live-root.sh
-==== generated/lib/selinux-helpers.sh
-==== generated/lib/sign-helpers.sh
-==== generated/lib/vm-helpers.sh
-==== generated/lib/wrap-helpers.sh
-==== generated/lib/version-helpers.sh
+==== generated/lib/selinux.helper.sh
+==== generated/lib/sign.helper.sh
+==== generated/lib/vm.helper.sh
+==== generated/lib/wrap.helper.sh
+==== generated/lib/version.helper.sh
 ==== generated/lib/measure-base.sh
 ==== generated/lib/measure-image.sh
 ==== generated/lib/build-record.sh
@@ -312,7 +312,7 @@ RENDERER=/usr/libexec/grub-menu-from-bls
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "vm: $*" >&2
@@ -339,8 +339,8 @@ usage: generated/scripts/vm.sh <command> <qcow2|raw> [options]
   --ram <size>        memory for the virtual machine (default: 8G)
   --installer <which> what converts the image into a disk: `bib` for
                       bootc-image-builder, `bootc` for `bootc install to-disk`.
-                      `buildc vm` passes this off the target's base family; the
-                      default here is bib, which is fedora-only.
+                      `buildc vm` passes `bootc` for an image that does not
+                      provide `rpm`. The default here is `bib`.
 
 Environment:
   BIB_IMAGE           bootc-image-builder image
@@ -585,7 +585,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "media: $*" >&2
@@ -902,7 +902,7 @@ FROM ${BASE} AS rootfs
 
 # ---- capability versions ----
 RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
-    FAMILY=fedora PROVIDES="libostree|libostree-1-1" FLOORS="libostree|2025.3|core/needs" \
+    PROVIDES="libostree|libostree-1-1" FLOORS="libostree|2025.3|core/needs" \
     bash /ctx/lib/measure-base.sh
 
 ## Component layers
@@ -926,9 +926,6 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 
-# ---- base family ----
-ARG FAMILY=fedora
-
 # ---- image identity ----
 ARG IMAGE_ID="versioned"
 ARG IMAGE_REGISTRY=""
@@ -939,7 +936,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/versioned/finalize.sh,target=/g
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/versioned/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/versioned/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -966,7 +963,7 @@ ARG BUILDC_VERSION=""
 
 # ---- capability versions ----
 RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
-    FAMILY=fedora MEASURED="core/tools|package-manager/dnf5|dnf5" \
+    MEASURED="core/tools|package-manager/dnf5|dnf5" \
     bash /ctx/lib/measure-image.sh
 
 RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
@@ -1165,8 +1162,10 @@ graph LR
     m3["core/needs-dnf5"]
     m4["versioned"]
     base -->|"libostree"| m0
+    m1 -->|"package-manager/dnf5"| base
     m1 -->|"build-tool"| m2
     m1 -->|"package-manager/dnf5"| m3
+    m4 ==>|"lists"| base
     m4 ==>|"lists"| m0
     m4 ==>|"lists"| m2
     m4 ==>|"lists"| m3
@@ -1177,14 +1176,18 @@ graph LR
 
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 | `build-tool` | file, build only | `core/tools` | `core/needs-build-tool` |  |
+| `fedora` | capability | `base` |  |  |
 | `libostree` | capability | `base` | `core/needs` |  |
-| `package-manager/dnf5` | file | `core/tools` | `core/needs-dnf5` |  |
+| `package-manager/dnf5` | file | `core/tools` | `base`, `core/needs-dnf5` |  |
+| `rpm` | capability | `base` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image/pinned-base` | `versioned` | lists |
 | `core/needs` | `versioned` | lists |
 | `core/needs-build-tool` | `versioned` | lists |
 | `core/needs-dnf5` | `versioned` | lists |
@@ -1194,6 +1197,14 @@ graph LR
   "image": "versioned",
   "capabilities": [
     {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "build-tool",
       "kind": "file",
       "build_only": true,
@@ -1201,6 +1212,14 @@ graph LR
       "required_by": [
         "core/needs-build-tool"
       ],
+      "after": []
+    },
+    {
+      "name": "fedora",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
       "after": []
     },
     {
@@ -1219,13 +1238,27 @@ graph LR
       "build_only": false,
       "provider": "core/tools",
       "required_by": [
+        "base",
         "core/needs-dnf5"
       ],
+      "after": []
+    },
+    {
+      "name": "rpm",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
       "after": []
     }
   ],
   "overrides": [],
   "imports": [
+    {
+      "component": "base-image/pinned-base",
+      "by": "versioned",
+      "how": "lists"
+    },
     {
       "component": "core/needs",
       "by": "versioned",
@@ -1247,7 +1280,7 @@ graph LR
       "how": "lists"
     }
   ],
-  "suppressed": []
+  "skipped": []
 }
 ==== generated/measured/Containerfile
 # GENERATED FILE, do not edit. Produced by `buildc generate` from
@@ -1264,7 +1297,7 @@ FROM ${BASE} AS rootfs
 
 # ---- capability versions ----
 RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
-    FAMILY=fedora PROVIDES="libostree|libostree-1-1" FLOORS="" \
+    PROVIDES="libostree|libostree-1-1" FLOORS="" \
     bash /ctx/lib/measure-base.sh
 
 ## Component layers
@@ -1288,9 +1321,6 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 
-# ---- base family ----
-ARG FAMILY=fedora
-
 # ---- image identity ----
 ARG IMAGE_ID="measured"
 ARG IMAGE_REGISTRY=""
@@ -1301,7 +1331,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/measured/finalize.sh,target=/ge
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/measured/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/measured/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -1328,7 +1358,7 @@ ARG BUILDC_VERSION=""
 
 # ---- capability versions ----
 RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
-    FAMILY=fedora MEASURED="core/tools|package-manager/dnf5|dnf5" \
+    MEASURED="core/tools|package-manager/dnf5|dnf5" \
     bash /ctx/lib/measure-image.sh
 
 RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
@@ -1523,6 +1553,8 @@ graph LR
     base["example.invalid/versioned:1@sha256:0000000000000000000000000000000000000000000000000000000000000000"]
     m0["core/tools"]
     m1["measured"]
+    m0 -->|"package-manager/dnf5"| base
+    m1 ==>|"lists"| base
     m1 ==>|"lists"| m0
 ```
 
@@ -1530,24 +1562,44 @@ graph LR
 
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 | `build-tool` | file, build only | `core/tools` |  |  |
+| `fedora` | capability | `base` |  |  |
 | `libostree` | capability | `base` |  |  |
-| `package-manager/dnf5` | file | `core/tools` |  |  |
+| `package-manager/dnf5` | file | `core/tools` | `base` |  |
+| `rpm` | capability | `base` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image/pinned-base` | `measured` | lists |
 | `core/tools` | `measured` | lists |
 ==== generated/measured/graph.json
 {
   "image": "measured",
   "capabilities": [
     {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "build-tool",
       "kind": "file",
       "build_only": true,
       "provider": "core/tools",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "fedora",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
       "required_by": [],
       "after": []
     },
@@ -1564,6 +1616,16 @@ graph LR
       "kind": "file",
       "build_only": false,
       "provider": "core/tools",
+      "required_by": [
+        "base"
+      ],
+      "after": []
+    },
+    {
+      "name": "rpm",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
       "required_by": [],
       "after": []
     }
@@ -1571,12 +1633,17 @@ graph LR
   "overrides": [],
   "imports": [
     {
+      "component": "base-image/pinned-base",
+      "by": "measured",
+      "how": "lists"
+    },
+    {
       "component": "core/tools",
       "by": "measured",
       "how": "lists"
     }
   ],
-  "suppressed": []
+  "skipped": []
 }
 ==== generated/recordonly/Containerfile
 # GENERATED FILE, do not edit. Produced by `buildc generate` from
@@ -1612,9 +1679,6 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 
-# ---- base family ----
-ARG FAMILY=fedora
-
 # ---- image identity ----
 ARG IMAGE_ID="recordonly"
 ARG IMAGE_REGISTRY=""
@@ -1625,7 +1689,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/recordonly/finalize.sh,target=/
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/recordonly/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/recordonly/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -1652,7 +1716,7 @@ ARG BUILDC_VERSION=""
 
 # ---- capability versions ----
 RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
-    FAMILY=fedora MEASURED="core/tools|package-manager/dnf5|dnf5" RESET_VERSIONS=1 \
+    MEASURED="core/tools|package-manager/dnf5|dnf5" RESET_VERSIONS=1 \
     bash /ctx/lib/measure-image.sh
 
 RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
@@ -1847,6 +1911,8 @@ graph LR
     base["example.invalid/plain:1"]
     m0["core/tools"]
     m1["recordonly"]
+    m0 -->|"package-manager/dnf5"| base
+    m1 ==>|"lists"| base
     m1 ==>|"lists"| m0
 ```
 
@@ -1854,18 +1920,30 @@ graph LR
 
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 | `build-tool` | file, build only | `core/tools` |  |  |
-| `package-manager/dnf5` | file | `core/tools` |  |  |
+| `fedora` | capability | `base` |  |  |
+| `package-manager/dnf5` | file | `core/tools` | `base` |  |
+| `rpm` | capability | `base` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image/plain-base` | `recordonly` | lists |
 | `core/tools` | `recordonly` | lists |
 ==== generated/recordonly/graph.json
 {
   "image": "recordonly",
   "capabilities": [
+    {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
     {
       "name": "build-tool",
       "kind": "file",
@@ -1875,10 +1953,28 @@ graph LR
       "after": []
     },
     {
+      "name": "fedora",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "package-manager/dnf5",
       "kind": "file",
       "build_only": false,
       "provider": "core/tools",
+      "required_by": [
+        "base"
+      ],
+      "after": []
+    },
+    {
+      "name": "rpm",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
       "required_by": [],
       "after": []
     }
@@ -1886,16 +1982,21 @@ graph LR
   "overrides": [],
   "imports": [
     {
+      "component": "base-image/plain-base",
+      "by": "recordonly",
+      "how": "lists"
+    },
+    {
       "component": "core/tools",
       "by": "recordonly",
       "how": "lists"
     }
   ],
-  "suppressed": []
+  "skipped": []
 }
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "2863f85af7ff163fab3fadbdab6bf597b3226f6e556405e68ab73ef2f9762120",
+  "root": "d7e048279b179e9c0ccedaabcb104aa27fafccc23387f1a94a88eb12880bc4b5",
   "files": 38
 }

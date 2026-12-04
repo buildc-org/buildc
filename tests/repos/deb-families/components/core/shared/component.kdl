@@ -6,7 +6,17 @@ targets "debian" "ubuntu"
 
 packages "curl"
 
-on "debian" { packages "git" }
+on "debian" "ubuntu" {
+    script "deb/component.sh"
+    files "deb/files"
+}
+on "debian" {
+    packages "git"
+    repo-script "debian/repo.sh"
+    script "debian/component.sh"
+    files "debian/files"
+    finalize-script "debian/finalize.sh"
+}
 on "ubuntu" { packages "vim" }
 
 contributes "justfile.inc" priority=900

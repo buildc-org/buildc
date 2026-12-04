@@ -64,83 +64,8 @@ impl Policy {
     }
 }
 
-/// A broad family comes before each specific family that it covers because the specific folder overrides the broad one.
-pub const FAMILY_DIRS: [(&str, &[&str]); 6] = [
-    ("deb", &["debian", "ubuntu"]),
-    ("rpm", &["fedora", "rhel"]),
-    ("fedora", &["fedora"]),
-    ("rhel", &["rhel"]),
-    ("debian", &["debian"]),
-    ("ubuntu", &["ubuntu"]),
-];
-
-pub fn family_first(component_dir: &Path, family: &str) -> Vec<String> {
-    family_dirs(component_dir, family)
-        .into_iter()
-        .rev()
-        .map(|gated| format!("{gated}/"))
-        .chain(std::iter::once(String::new()))
-        .collect()
-}
-
-pub fn shipped(component_dir: &Path, family: &str, file: &str) -> Option<String> {
-    family_first(component_dir, family)
-        .into_iter()
-        .map(|at| format!("{at}{file}"))
-        .find(|at| component_dir.join(at).is_file())
-}
-
-/// The exact base family wins over a broader family directory.
-/// Within one family directory, the selected variant wins over the component.
-pub fn shipped_across(dirs: &[PathBuf], family: &str, file: &str) -> Option<(PathBuf, String)> {
-    let gated: Vec<&str> = FAMILY_DIRS
-        .iter()
-        .filter(|(_, taken_on)| taken_on.contains(&family))
-        .map(|(name, _)| *name)
-        .collect();
-    for name in gated.iter().rev() {
-        let at = format!("{name}/{file}");
-        for dir in dirs {
-            if dir.join(&at).is_file() {
-                return Some((dir.clone(), at));
-            }
-        }
-    }
-    for dir in dirs {
-        if dir.join(file).is_file() {
-            return Some((dir.clone(), file.to_string()));
-        }
-    }
-    None
-}
-
-pub fn family_dirs(component_dir: &Path, family: &str) -> Vec<&'static str> {
-    FAMILY_DIRS
-        .iter()
-        .filter(|(_, taken_on)| taken_on.contains(&family))
-        .map(|(name, _)| *name)
-        .filter(|name| component_dir.join(name).is_dir())
-        .collect()
-}
-
-pub fn layered(on_disk: &Path, family: &str, file: &str) -> Vec<String> {
-    std::iter::once(String::new())
-        .chain(
-            family_dirs(on_disk, family)
-                .into_iter()
-                .map(|gated| format!("{gated}/")),
-        )
-        .map(|at| format!("{at}{file}"))
-        .filter(|at| on_disk.join(at).is_file())
-        .collect()
-}
-
 pub fn component_owned(name: &str) -> bool {
-    name == OVERLAY
-        || name == VARIANTS
-        || name == SELINUX.dir
-        || name == APPARMOR.dir
-        || FAMILY_DIRS.iter().any(|(dir, _)| *dir == name)
+    name == OVERLAY || name == VARIANTS || name == SELINUX.dir || name == APPARMOR.dir
 }
 
 pub fn component_dirs(
@@ -171,7 +96,12 @@ fn walk_components(
                 }
                 continue;
             }
-            if !path.is_dir() || skip(&name) || (in_component && component_owned(&name)) {
+            if !path.is_dir()
+                || skip(&name)
+                || (in_component
+                    && (component_owned(&name)
+                        || crate::parse::component::declares_in(&dir, &name)))
+            {
                 continue;
             }
             let component = marks(&path);
@@ -250,19 +180,36 @@ fn misplaced(tree: &Path, real_tree: &Path, at: &Path) -> Option<Escape> {
 }
 
 fn holds_overlay(dir: &Path, at: &Path) -> bool {
-    let component = |at: &Path| at == dir || is_component(at);
-    component(at)
-        || (FAMILY_DIRS
-            .iter()
-            .any(|(name, _)| at.file_name().is_some_and(|last| last == *name))
-            && at.parent().is_some_and(component))
+    at == dir || is_component(at)
 }
 
 pub fn in_overlay(dir: &Path, rel: &Path) -> bool {
     rel.ancestors().skip(1).any(|above| {
-        above.file_name().is_some_and(|name| name == OVERLAY)
-            && holds_overlay(dir, &dir.join(above.parent().unwrap_or(Path::new(""))))
+        (above.file_name().is_some_and(|name| name == OVERLAY)
+            && holds_overlay(dir, &dir.join(above.parent().unwrap_or(Path::new("")))))
+            || in_declared_tree(dir, above)
     })
+}
+
+fn in_declared_tree(dir: &Path, above: &Path) -> bool {
+    above.ancestors().skip(1).any(|owner| {
+        (owner.as_os_str().is_empty() || is_member(&dir.join(owner)))
+            && above.strip_prefix(owner).is_ok_and(|tree| {
+                declared_tree(
+                    &crate::parse::component::declared_trees(&dir.join(owner)),
+                    tree,
+                )
+            })
+    })
+}
+
+fn declared_tree(trees: &[PathBuf], rel: &Path) -> bool {
+    // A variant ships its own copy of a declared tree under `variants/<name>/`.
+    let rel = match rel.strip_prefix(VARIANTS) {
+        Ok(inner) => inner.components().skip(1).collect(),
+        Err(_) => rel.to_path_buf(),
+    };
+    trees.contains(&rel)
 }
 
 pub fn escape(tree: &Path, dir: &Path) -> Option<Escape> {
@@ -275,14 +222,16 @@ pub fn escape(tree: &Path, dir: &Path) -> Option<Escape> {
     let mut dirs: Vec<(PathBuf, PathBuf, Vec<PathBuf>)> =
         vec![(dir.to_path_buf(), dir.to_path_buf(), Vec::new())];
     while let Some((here, owner, followed)) = dirs.pop() {
+        let trees = crate::parse::component::declared_trees(&owner);
         for entry in std::fs::read_dir(&here).into_iter().flatten().flatten() {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
             let path = entry.path();
-            // The build copies a link inside an overlay into the image and never reads through it.
-            // The link resolves on the running system.
-            let overlay = entry.file_name() == OVERLAY && holds_overlay(&owner, &here);
+            let overlay = (entry.file_name() == OVERLAY && holds_overlay(&owner, &here))
+                || path
+                    .strip_prefix(&owner)
+                    .is_ok_and(|rel| declared_tree(&trees, rel));
             if kind.is_symlink() {
                 if let Some(found) = leaves(&owner, &path) {
                     return Some(found);
@@ -597,14 +546,15 @@ pub const COMPONENT_DIR: Tree = Tree {
         Place { path: &[PACKAGES_SCRIPT], writer: "", tracked: true,
             what: "Package work that the declarations cannot express. The package step sources it \
                 after the declared packages, with the network that `packages` in `repo.kdl` \
-                allows. It can call the family's `install_packages`." },
+                allows. It can call the build environment's `install_packages`." },
         Place { path: &[FINALIZE_SCRIPT], writer: "", tracked: true,
             what: "The finalize phase sources it, in resolved order." },
         Place { path: &[OVERLAY, "/"], writer: "", tracked: true,
             what: "An overlay that the build copies over `/`." },
         Place { path: &[REPO_SCRIPT], writer: "", tracked: true,
-            what: "A package repository file. The build sources it first. On Fedora, if the \
-                `REPO_ID` of `repo.sh` is already configured, then the build skips it." },
+            what: "A package repository file. The build sources it first. If `repo.sh` sets \
+                `REPO_ID` and `/etc/yum.repos.d/<REPO_ID>.repo` already exists, then the build \
+                skips it." },
         Place { path: &[FRAGMENT], writer: "", tracked: true,
             what: "Containerfile lines that the build adds verbatim, for a need that the \
                 fields cannot express. `fragment` in `component.kdl` places them." },
@@ -614,8 +564,9 @@ pub const COMPONENT_DIR: Tree = Tree {
         Place { path: &[APPARMOR.dir, "/"], writer: "", tracked: true,
             what: "AppArmor profiles. If the image provides `apparmor-policy`, then the build \
                 validates them and places them in `/etc/apparmor.d`." },
-        Place { path: &["<family>/"], writer: "", tracked: true,
-            what: "The files of the component that apply to one base family." },
+        Place { path: &["<declared path>"], writer: "", tracked: true,
+            what: "A script or file tree that the manifest declares by its path. It joins the \
+                phase that the declaration names." },
         Place { path: &["<collected file>"], writer: "", tracked: true,
             what: "A part of a file that another component collects. The build stages it for that \
                 component." },
@@ -630,24 +581,22 @@ pub const COMPONENT_DIR: Tree = Tree {
              `requires \"selinux-policy\"` or `requires \"apparmor-policy\"`, and `buildc` refuses \
              it on an image without that MAC.",
         ]),
-        ("A `<family>/` directory gates `component.sh`, `packages.sh`, `finalize.sh`, `files/`, \
-          `repo.sh` and a collected file:", &[
-            "The six directory names are `fedora/`, `rhel/`, `debian/`, `ubuntu/`, `rpm/` and \
-             `deb/`. The build reads no other directory in a component.",
-            "The build takes `deb/` on Debian and Ubuntu, and `rpm/` on Fedora and RHEL. It takes \
-             `debian/` on Debian only, after `deb/`.",
-            "A gated half runs after the ungated half. The family `files/` is copied over the \
-             shared `files/`. The family `component.sh`, `packages.sh` and `finalize.sh` are each \
-             sourced after the shared copy, from `deb/` or `rpm/` to the single family.",
-            "A family `repo.sh` replaces the other copies. `debian/repo.sh` wins over `deb/repo.sh`, which \
-             wins over the `repo.sh` at the component root, and the build sources only the winner.",
-            "If `targets` is declared and the directory names no targeted family, then `buildc` \
-             refuses it. With no `targets` declaration, every family is targeted.",
+        ("A declared path joins one phase of the component's layer:", &[
+            "`repo-script`, `packages-script`, `script`, `files` and `finalize-script` each name a \
+             path relative to the component directory.",
+            "The root `repo.sh`, `packages.sh`, `component.sh`, `files/` and `finalize.sh` come first. \
+             The declarations of the same phase follow in the order that the manifest writes them.",
+            "A declaration inside an `on` gate applies only where the gate applies.",
+            "A selected variant's copy of a declared path replaces the component's copy.",
+            "If a script named like a root script sits outside the root and no declaration names it, \
+             then `buildc check` reports it.",
         ]),
     ],
     notes: &[
-        "A component with no `<family>/` directory gates nothing. Its `component.sh` and `files/` run on \
-         every family it targets; with no `targets` declaration, that is every family.",
+        "buildc reserves `files/`, `variants/`, `selinux/` and `apparmor/` in a component. A \
+         directory with its own `component.kdl` or a `<name>.kdl` beside it is a nested component. \
+         Every other directory that \
+         the manifest does not declare is content that only a script reads.",
     ],
 };
 
@@ -749,13 +698,64 @@ mod tests {
     }
 
     #[test]
+    fn a_declared_folder_inside_a_component_is_not_a_component() {
+        let root = std::env::temp_dir().join(format!("buildc-declared-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a/rpm")).unwrap();
+        std::fs::create_dir_all(root.join("a/held")).unwrap();
+        std::fs::write(
+            root.join("a").join(MANIFEST_FILE),
+            "requires \"held\"\non \"distro/fedora\" { script \"rpm/component.sh\" }\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("a/rpm/component.sh"), "").unwrap();
+        std::fs::write(root.join("a/held/component.sh"), "").unwrap();
+        let found = component_dirs(&root, is_component, is_dot);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(found, [root.join("a"), root.join("a/held")]);
+    }
+
+    #[test]
+    fn an_overlay_is_a_files_folder_of_a_component_or_a_declared_tree() {
+        let root = std::env::temp_dir().join(format!("buildc-in-overlay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("held")).unwrap();
+        std::fs::create_dir_all(root.join("extra")).unwrap();
+        std::fs::write(
+            root.join(MANIFEST_FILE),
+            "on \"distro/debian\" { files \"deb/tree\" }\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("held").join(MANIFEST_FILE), "files \"own\"\n").unwrap();
+        let top = in_overlay(&root, Path::new("files/etc/x"));
+        let held = in_overlay(&root, Path::new("held/files/etc/x"));
+        let declared = in_overlay(&root, Path::new("deb/tree/etc/x"));
+        let variant = in_overlay(&root, Path::new("variants/v/deb/tree/etc/x"));
+        let held_declared = in_overlay(&root, Path::new("held/own/etc/x"));
+        let extra = in_overlay(&root, Path::new("extra/files/etc/x"));
+        let beside = in_overlay(&root, Path::new("deb/other/etc/x"));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(top && held);
+        assert!(declared && variant && held_declared);
+        assert!(!extra && !beside);
+    }
+
+    #[test]
     fn the_walk_finds_nested_components_and_passes_over_component_content() {
         let root =
             std::env::temp_dir().join(format!("buildc-component-dirs-{}", std::process::id()));
         if root.exists() {
             std::fs::remove_dir_all(&root).unwrap();
         }
-        for dir in ["a/b", "a/files/c", "a/fedora/d", ".git/e", "group/f"] {
+        for dir in [
+            "a/b",
+            "a/files/c",
+            "a/variants/v/g",
+            "a/selinux/h",
+            "a/fedora/d",
+            ".git/e",
+            "group/f",
+        ] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
             std::fs::write(root.join(dir).join(MANIFEST_FILE), "").unwrap();
         }
@@ -771,21 +771,7 @@ mod tests {
         .iter()
         .map(|path| path.strip_prefix(&root).unwrap().display().to_string())
         .collect();
-        assert_eq!(found, ["a", "a/b", "group/f", "linked"]);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn a_family_reads_the_shared_directory_first() {
-        let root = std::env::temp_dir().join(format!("buildc-family-dirs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        for name in ["rpm", "rhel", "fedora", "deb"] {
-            std::fs::create_dir_all(root.join(name)).unwrap();
-        }
-
-        assert_eq!(family_dirs(&root, "rhel"), ["rpm", "rhel"]);
-        assert_eq!(family_dirs(&root, "fedora"), ["rpm", "fedora"]);
-        assert_eq!(family_first(&root, "rhel"), ["rhel/", "rpm/", ""]);
+        assert_eq!(found, ["a", "a/b", "a/fedora/d", "group/f", "linked"]);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

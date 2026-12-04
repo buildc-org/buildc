@@ -1,18 +1,18 @@
 ---
 source: tests/golden/harness.rs
 ---
-==== generated/lib/apparmor-helpers.sh
-==== generated/lib/dkms-helpers.sh
-==== generated/lib/fetch-helpers.sh
-==== generated/lib/kernel-helpers.sh
+==== generated/lib/apparmor.helper.sh
+==== generated/lib/dkms.helper.sh
+==== generated/lib/fetch.helper.sh
+==== generated/lib/kernel.helper.sh
 ==== generated/lib/media/90buildc-live/module-setup.sh
 ==== generated/lib/media/90buildc-live/parse-live.sh
 ==== generated/lib/media/90buildc-live/live-generator.sh
 ==== generated/lib/media/90buildc-live/live-root.sh
-==== generated/lib/selinux-helpers.sh
-==== generated/lib/sign-helpers.sh
-==== generated/lib/vm-helpers.sh
-==== generated/lib/wrap-helpers.sh
+==== generated/lib/selinux.helper.sh
+==== generated/lib/sign.helper.sh
+==== generated/lib/vm.helper.sh
+==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
 #!/usr/bin/env bash
@@ -309,7 +309,7 @@ RENDERER=/usr/libexec/grub-menu-from-bls
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "vm: $*" >&2
@@ -336,8 +336,8 @@ usage: generated/scripts/vm.sh <command> <qcow2|raw> [options]
   --ram <size>        memory for the virtual machine (default: 8G)
   --installer <which> what converts the image into a disk: `bib` for
                       bootc-image-builder, `bootc` for `bootc install to-disk`.
-                      `buildc vm` passes this off the target's base family; the
-                      default here is bib, which is fedora-only.
+                      `buildc vm` passes `bootc` for an image that does not
+                      provide `rpm`. The default here is `bib`.
 
 Environment:
   BIB_IMAGE           bootc-image-builder image
@@ -582,7 +582,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "media: $*" >&2
@@ -910,7 +910,7 @@ RUN if [ -L /usr/local ]; then mv /usr/local /usr/local.bak && \
 # ---- core/shared ----
 RUN --mount=type=bind,from=ctx,source=/generated/debian/components/core/shared,target=/ctx/components/core/shared \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/debian/components/debian-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/debian/components/debian-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/debian/components/core/shared.sh,target=/generated/debian/components/core/shared.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -931,9 +931,6 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/debian/component
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 
-# ---- base family ----
-ARG FAMILY=debian
-
 # ---- image identity ----
 ARG IMAGE_ID="debian"
 ARG IMAGE_REGISTRY=""
@@ -945,7 +942,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/debian/finalize.sh,target=/gene
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/debian/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/debian/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -1000,21 +997,23 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/core/shared
 export COMPONENT_DIR
 
-source /ctx/components/core/shared/debian/repo.sh
+if [ -f /etc/yum.repos.d/shared.repo ]; then
+    echo "repo shared is already configured"
+else
+    source /ctx/components/core/shared/repo.sh
+fi
 
-source /ctx/lib/family.sh
+if [ -f /etc/yum.repos.d/shared-debian.repo ]; then
+    echo "repo shared-debian is already configured"
+else
+    source /ctx/components/core/shared/debian/repo.sh
+fi
 
-mkdir -p /var/lib/apt/lists/partial /var/cache/apt/archives/partial /var/log/apt
-mkdir -p /var/lib/dpkg/updates /var/lib/dpkg/info /var/lib/dpkg/triggers
-[ -f /var/lib/dpkg/status ] || : > /var/lib/dpkg/status
-DEBIAN_FRONTEND=noninteractive apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'curl'
+source /ctx/lib/packages.helper.sh
 
-mkdir -p /var/lib/apt/lists/partial /var/cache/apt/archives/partial /var/log/apt
-mkdir -p /var/lib/dpkg/updates /var/lib/dpkg/info /var/lib/dpkg/triggers
-[ -f /var/lib/dpkg/status ] || : > /var/lib/dpkg/status
-DEBIAN_FRONTEND=noninteractive apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'git'
+install_packages 'curl'
+
+install_packages 'git'
 
 source /ctx/components/core/shared/deb/component.sh
 
@@ -1028,7 +1027,7 @@ COMPONENT_DIR=/ctx/components/core/shared
 export COMPONENT_DIR
 
 mkdir -p /usr/share/just/justfile.apps.d
-cat /ctx/components/core/shared/deb/justfile.inc > /usr/share/just/justfile.apps.d/0900-core-shared.part
+cat /ctx/components/core/shared/justfile.inc > /usr/share/just/justfile.apps.d/0900-core-shared.part
 ==== generated/debian/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
@@ -1203,6 +1202,7 @@ graph LR
     m1["core/menu"]
     m2["core/shared"]
     m3["debian"]
+    m3 ==>|"lists"| base
     m3 ==>|"lists"| m0
     m3 ==>|"lists"| m1
     m3 ==>|"lists"| m2
@@ -1212,12 +1212,16 @@ graph LR
 
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 | `build-environment` | capability | `debian-family` |  |  |
+| `deb` | capability | `base` |  |  |
+| `debian` | capability | `base` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image/debian-forky-debian` | `debian` | lists |
 | `debian-family` | `debian` | lists |
 | `core/menu` | `debian` | lists |
 | `core/shared` | `debian` | lists |
@@ -1226,16 +1230,45 @@ graph LR
   "image": "debian",
   "capabilities": [
     {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "build-environment",
       "kind": "capability",
       "build_only": false,
       "provider": "debian-family",
       "required_by": [],
       "after": []
+    },
+    {
+      "name": "deb",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "debian",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
     }
   ],
   "overrides": [],
   "imports": [
+    {
+      "component": "base-image/debian-forky-debian",
+      "by": "debian",
+      "how": "lists"
+    },
     {
       "component": "debian-family",
       "by": "debian",
@@ -1252,7 +1285,7 @@ graph LR
       "how": "lists"
     }
   ],
-  "suppressed": []
+  "skipped": []
 }
 ==== generated/forky/Containerfile
 # GENERATED FILE, do not edit. Produced by `buildc generate` from
@@ -1280,7 +1313,7 @@ RUN if [ -L /usr/local ]; then mv /usr/local /usr/local.bak && \
 # ---- core/confined ----
 RUN --mount=type=bind,from=ctx,source=/generated/forky/components/core/confined,target=/ctx/components/core/confined \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/forky/components/debian-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/forky/components/debian-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/forky/components/core/confined.sh,target=/generated/forky/components/core/confined.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -1290,7 +1323,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/forky/components/core/confined,
 # ---- core/shared ----
 RUN --mount=type=bind,from=ctx,source=/generated/forky/components/core/shared,target=/ctx/components/core/shared \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/forky/components/debian-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/forky/components/debian-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/forky/components/core/shared.sh,target=/generated/forky/components/core/shared.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -1311,9 +1344,6 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/forky/components
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 
-# ---- base family ----
-ARG FAMILY=debian
-
 # ---- image identity ----
 ARG IMAGE_ID="forky"
 ARG IMAGE_REGISTRY=""
@@ -1325,7 +1355,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/forky/finalize.sh,target=/gener
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/forky/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/forky/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -1380,7 +1410,7 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/core/confined
 export COMPONENT_DIR
 
-source /ctx/lib/apparmor-helpers.sh
+source /ctx/lib/apparmor.helper.sh
 install_apparmor_profile /ctx/components/core/confined/apparmor/usr.bin.confined
 ==== generated/forky/components/core/shared.sh
 #!/usr/bin/env bash
@@ -1390,21 +1420,23 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/core/shared
 export COMPONENT_DIR
 
-source /ctx/components/core/shared/debian/repo.sh
+if [ -f /etc/yum.repos.d/shared.repo ]; then
+    echo "repo shared is already configured"
+else
+    source /ctx/components/core/shared/repo.sh
+fi
 
-source /ctx/lib/family.sh
+if [ -f /etc/yum.repos.d/shared-debian.repo ]; then
+    echo "repo shared-debian is already configured"
+else
+    source /ctx/components/core/shared/debian/repo.sh
+fi
 
-mkdir -p /var/lib/apt/lists/partial /var/cache/apt/archives/partial /var/log/apt
-mkdir -p /var/lib/dpkg/updates /var/lib/dpkg/info /var/lib/dpkg/triggers
-[ -f /var/lib/dpkg/status ] || : > /var/lib/dpkg/status
-DEBIAN_FRONTEND=noninteractive apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'curl'
+source /ctx/lib/packages.helper.sh
 
-mkdir -p /var/lib/apt/lists/partial /var/cache/apt/archives/partial /var/log/apt
-mkdir -p /var/lib/dpkg/updates /var/lib/dpkg/info /var/lib/dpkg/triggers
-[ -f /var/lib/dpkg/status ] || : > /var/lib/dpkg/status
-DEBIAN_FRONTEND=noninteractive apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'git'
+install_packages 'curl'
+
+install_packages 'git'
 
 source /ctx/components/core/shared/deb/component.sh
 
@@ -1418,7 +1450,7 @@ COMPONENT_DIR=/ctx/components/core/shared
 export COMPONENT_DIR
 
 mkdir -p /usr/share/just/justfile.apps.d
-cat /ctx/components/core/shared/deb/justfile.inc > /usr/share/just/justfile.apps.d/0900-core-shared.part
+cat /ctx/components/core/shared/justfile.inc > /usr/share/just/justfile.apps.d/0900-core-shared.part
 ==== generated/forky/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
@@ -1595,7 +1627,9 @@ graph LR
     m3["core/menu"]
     m4["core/shared"]
     m5["forky"]
+    m1 -->|"bootc-base"| base
     m1 -.->|"apparmor-policy"| m2
+    m5 ==>|"lists"| base
     m5 ==>|"lists"| m0
     m5 ==>|"lists"| m1
     m5 ==>|"lists"| m2
@@ -1608,13 +1642,17 @@ graph LR
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
 | `apparmor-policy` | capability | `core/bootc-base` |  | `core/confined` |
-| `bootc-base` | capability | `core/bootc-base` |  |  |
+| `base-image` | capability | `base` |  |  |
+| `bootc-base` | capability | `core/bootc-base` | `base` |  |
 | `build-environment` | capability | `debian-family` |  |  |
+| `deb` | capability | `base` |  |  |
+| `debian` | capability | `base` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image/debian-forky` | `forky` | lists |
 | `debian-family` | `forky` | lists |
 | `core/bootc-base` | `forky` | lists |
 | `core/confined` | `forky` | lists |
@@ -1635,11 +1673,21 @@ graph LR
       ]
     },
     {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "bootc-base",
       "kind": "capability",
       "build_only": false,
       "provider": "core/bootc-base",
-      "required_by": [],
+      "required_by": [
+        "base"
+      ],
       "after": []
     },
     {
@@ -1649,10 +1697,31 @@ graph LR
       "provider": "debian-family",
       "required_by": [],
       "after": []
+    },
+    {
+      "name": "deb",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "debian",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
     }
   ],
   "overrides": [],
   "imports": [
+    {
+      "component": "base-image/debian-forky",
+      "by": "forky",
+      "how": "lists"
+    },
     {
       "component": "debian-family",
       "by": "forky",
@@ -1679,7 +1748,7 @@ graph LR
       "how": "lists"
     }
   ],
-  "suppressed": []
+  "skipped": []
 }
 ==== generated/ubuntu/Containerfile
 # GENERATED FILE, do not edit. Produced by `buildc generate` from
@@ -1707,7 +1776,7 @@ RUN if [ -L /usr/local ]; then mv /usr/local /usr/local.bak && \
 # ---- core/shared ----
 RUN --mount=type=bind,from=ctx,source=/generated/ubuntu/components/core/shared,target=/ctx/components/core/shared \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/ubuntu/components/debian-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/ubuntu/components/debian-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/ubuntu/components/core/shared.sh,target=/generated/ubuntu/components/core/shared.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -1726,9 +1795,6 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/ubuntu/component
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 
-# ---- base family ----
-ARG FAMILY=ubuntu
-
 # ---- image identity ----
 ARG IMAGE_ID="ubuntu"
 ARG IMAGE_REGISTRY=""
@@ -1739,7 +1805,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/ubuntu/finalize.sh,target=/gene
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/ubuntu/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/ubuntu/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -1794,21 +1860,17 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/core/shared
 export COMPONENT_DIR
 
-source /ctx/components/core/shared/repo.sh
+if [ -f /etc/yum.repos.d/shared.repo ]; then
+    echo "repo shared is already configured"
+else
+    source /ctx/components/core/shared/repo.sh
+fi
 
-source /ctx/lib/family.sh
+source /ctx/lib/packages.helper.sh
 
-mkdir -p /var/lib/apt/lists/partial /var/cache/apt/archives/partial /var/log/apt
-mkdir -p /var/lib/dpkg/updates /var/lib/dpkg/info /var/lib/dpkg/triggers
-[ -f /var/lib/dpkg/status ] || : > /var/lib/dpkg/status
-DEBIAN_FRONTEND=noninteractive apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'curl'
+install_packages 'curl'
 
-mkdir -p /var/lib/apt/lists/partial /var/cache/apt/archives/partial /var/log/apt
-mkdir -p /var/lib/dpkg/updates /var/lib/dpkg/info /var/lib/dpkg/triggers
-[ -f /var/lib/dpkg/status ] || : > /var/lib/dpkg/status
-DEBIAN_FRONTEND=noninteractive apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'vim'
+install_packages 'vim'
 
 source /ctx/components/core/shared/deb/component.sh
 ==== generated/ubuntu/components/core/shared.sh.tail.sh
@@ -1820,7 +1882,7 @@ COMPONENT_DIR=/ctx/components/core/shared
 export COMPONENT_DIR
 
 mkdir -p /usr/share/just/justfile.apps.d
-cat /ctx/components/core/shared/deb/justfile.inc > /usr/share/just/justfile.apps.d/0900-core-shared.part
+cat /ctx/components/core/shared/justfile.inc > /usr/share/just/justfile.apps.d/0900-core-shared.part
 ==== generated/ubuntu/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
@@ -1990,6 +2052,7 @@ graph LR
     m1["core/menu"]
     m2["core/shared"]
     m3["ubuntu"]
+    m3 ==>|"lists"| base
     m3 ==>|"lists"| m0
     m3 ==>|"lists"| m1
     m3 ==>|"lists"| m2
@@ -1999,12 +2062,16 @@ graph LR
 
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 | `build-environment` | capability | `debian-family` |  |  |
+| `deb` | capability | `base` |  |  |
+| `ubuntu` | capability | `base` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image/ubuntu-26-04` | `ubuntu` | lists |
 | `debian-family` | `ubuntu` | lists |
 | `core/menu` | `ubuntu` | lists |
 | `core/shared` | `ubuntu` | lists |
@@ -2013,16 +2080,45 @@ graph LR
   "image": "ubuntu",
   "capabilities": [
     {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "build-environment",
       "kind": "capability",
       "build_only": false,
       "provider": "debian-family",
       "required_by": [],
       "after": []
+    },
+    {
+      "name": "deb",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "ubuntu",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
     }
   ],
   "overrides": [],
   "imports": [
+    {
+      "component": "base-image/ubuntu-26-04",
+      "by": "ubuntu",
+      "how": "lists"
+    },
     {
       "component": "debian-family",
       "by": "ubuntu",
@@ -2039,33 +2135,35 @@ graph LR
       "how": "lists"
     }
   ],
-  "suppressed": []
+  "skipped": []
 }
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "43701aee18a6d90579e5835b099af4a9c9d82afb0ee42dd8f3f93c8288946b79",
-  "files": 61
+  "root": "64111557bf640f01d94fbae9a410b5f5bf33ad30db84b5779dc12a2d17f94773",
+  "files": 63
 }
-==== generated/debian/components/debian-family/lib/family.sh
+==== generated/debian/components/debian-family/lib/packages.helper.sh
+==== generated/debian/components/core/shared/repo.sh
+==== generated/debian/components/core/shared/debian/repo.sh
 ==== generated/debian/components/core/shared/deb/component.sh
 ==== generated/debian/components/core/shared/debian/component.sh
 ==== generated/debian/components/core/shared/debian/finalize.sh
-==== generated/debian/components/core/shared/debian/repo.sh
 ==== generated/debian/components/core/shared/deb/files/etc/shared-deb.conf
 ==== generated/debian/components/core/shared/debian/files/etc/shared.conf
-==== generated/debian/components/core/shared/deb/justfile.inc
-==== generated/forky/components/debian-family/lib/family.sh
+==== generated/debian/components/core/shared/justfile.inc
+==== generated/forky/components/debian-family/lib/packages.helper.sh
 ==== generated/forky/components/core/confined/apparmor/usr.bin.confined
+==== generated/forky/components/core/shared/repo.sh
+==== generated/forky/components/core/shared/debian/repo.sh
 ==== generated/forky/components/core/shared/deb/component.sh
 ==== generated/forky/components/core/shared/debian/component.sh
 ==== generated/forky/components/core/shared/debian/finalize.sh
-==== generated/forky/components/core/shared/debian/repo.sh
 ==== generated/forky/components/core/shared/deb/files/etc/shared-deb.conf
 ==== generated/forky/components/core/shared/debian/files/etc/shared.conf
-==== generated/forky/components/core/shared/deb/justfile.inc
-==== generated/ubuntu/components/debian-family/lib/family.sh
-==== generated/ubuntu/components/core/shared/deb/component.sh
+==== generated/forky/components/core/shared/justfile.inc
+==== generated/ubuntu/components/debian-family/lib/packages.helper.sh
 ==== generated/ubuntu/components/core/shared/repo.sh
+==== generated/ubuntu/components/core/shared/deb/component.sh
 ==== generated/ubuntu/components/core/shared/deb/files/etc/shared-deb.conf
-==== generated/ubuntu/components/core/shared/deb/justfile.inc
+==== generated/ubuntu/components/core/shared/justfile.inc

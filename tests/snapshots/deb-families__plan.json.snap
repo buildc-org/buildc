@@ -37,16 +37,22 @@ source: tests/golden/harness.rs
         "path": "base-image/debian-forky-debian",
         "defined": null,
         "image": "docker.io/library/debian:forky",
-        "family": "debian",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
-        "provides": [],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": []
+        "provides": [
+          "deb",
+          "debian"
+        ],
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "build-environment",
+        "deb",
+        "debian"
+      ],
       "targets": [
         {
           "name": "debian",
@@ -58,6 +64,39 @@ source: tests/golden/harness.rs
           "default": true,
           "pr": true,
           "components": [
+            {
+              "path": "base-image/debian-forky-debian",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "deb",
+                "debian",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "e9ea2a3877bab4db63d7d3f7b761a9f3b2862b15ed7fb7aef801ce7a3e4fa715",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "debian-family",
               "variant": null,
@@ -75,11 +114,11 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
-                "content": "c09dd35431647a8a67f634236632a14c9b635d4fdac916aa4dff7639a2028aeb",
-                "resolved": "9310c185468c7b2ac98f3fbb405f5bdad37fcf8216d7590dcf60bff01cc0dbcf",
+                "content": "0e1388b46dbfafc299082570bc36d44c6f56e91f14088fb0529ada2025094e4f",
+                "resolved": "11a5dabe3a3f65a71e8f766592e68f6a7995812436cfe1114f85503aed6b50b0",
                 "repo": false,
                 "imported": null
               },
@@ -104,7 +143,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "a457611be1d8cb73d32415e9e0c715920c77ceeca0e57ad2444a84f1e7bb756f",
@@ -133,14 +172,12 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [
                 {
-                  "family": "debian",
                   "names": [
                     "curl"
                   ],
                   "enablerepo": null
                 },
                 {
-                  "family": "debian",
                   "names": [
                     "git"
                   ],
@@ -148,11 +185,37 @@ source: tests/golden/harness.rs
                 }
               ],
               "groups": [],
-              "coprs": [],
+              "gates": [
+                {
+                  "names": [
+                    "debian",
+                    "ubuntu"
+                  ],
+                  "absent": false,
+                  "included": true,
+                  "provider": "base-image/debian-forky-debian"
+                },
+                {
+                  "names": [
+                    "debian"
+                  ],
+                  "absent": false,
+                  "included": true,
+                  "provider": "base-image/debian-forky-debian"
+                },
+                {
+                  "names": [
+                    "ubuntu"
+                  ],
+                  "absent": false,
+                  "included": false,
+                  "provider": null
+                }
+              ],
               "provenance": {
                 "defined": null,
-                "content": "bd9bc46d5204478174a2de4a07b36b4d1df887104ca3386006c40853ada0aa7f",
-                "resolved": "71f125920968beaca31d2d2aae179e5a0a85e6b2446566c7bfc2e7f635bb47f3",
+                "content": "dadb47dbf90483440d3eee5eeb7b5c3db17dad54b4919cc1d023ab4605b9a4e3",
+                "resolved": "23109e7e7f35d3fb95a74867bb29b31d6b3bfe06af2a6e40223bdc590b542852",
                 "repo": true,
                 "imported": null
               },
@@ -177,7 +240,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -192,7 +255,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -205,7 +268,7 @@ source: tests/golden/harness.rs
           "collected_files": {
             "core/shared": [
               {
-                "file": "deb/justfile.inc",
+                "file": "justfile.inc",
                 "staged": "/usr/share/just/justfile.apps.d/0900-core-shared.part"
               }
             ]
@@ -218,11 +281,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/debian/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "debian",
             "base": "docker.io/library/debian:forky",
             "args": [
               "TARGET=debian",
-              "COMPONENT_HASHES=debian-family|c09dd35431647a8a67f634236632a14c9b635d4fdac916aa4dff7639a2028aeb core/menu|a457611be1d8cb73d32415e9e0c715920c77ceeca0e57ad2444a84f1e7bb756f core/shared|bd9bc46d5204478174a2de4a07b36b4d1df887104ca3386006c40853ada0aa7f",
+              "COMPONENT_HASHES=base-image/debian-forky-debian|e9ea2a3877bab4db63d7d3f7b761a9f3b2862b15ed7fb7aef801ce7a3e4fa715 debian-family|0e1388b46dbfafc299082570bc36d44c6f56e91f14088fb0529ada2025094e4f core/menu|a457611be1d8cb73d32415e9e0c715920c77ceeca0e57ad2444a84f1e7bb756f core/shared|dadb47dbf90483440d3eee5eeb7b5c3db17dad54b4919cc1d023ab4605b9a4e3",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=docker.io/library/debian:forky"
             ],
@@ -253,18 +315,24 @@ source: tests/golden/harness.rs
         "path": "base-image/debian-forky",
         "defined": null,
         "image": "docker.io/library/debian:forky",
-        "family": "debian",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
-        "provides": [],
-        "witnesses": {},
-        "requires": [
-          "bootc-base"
+        "provides": [
+          "deb",
+          "debian"
         ],
-        "satisfies": []
+        "witnesses": {}
       },
+      "capabilities": [
+        "apparmor-policy",
+        "base-image",
+        "bootc-base",
+        "build-environment",
+        "deb",
+        "debian"
+      ],
       "targets": [
         {
           "name": "forky",
@@ -276,6 +344,46 @@ source: tests/golden/harness.rs
           "default": false,
           "pr": false,
           "components": [
+            {
+              "path": "base-image/debian-forky",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "deb",
+                "debian",
+                "base-image"
+              ],
+              "requires": [
+                "bootc-base"
+              ],
+              "prefers": {},
+              "met_by": {
+                "bootc-base": {
+                  "how": "listed",
+                  "provider": "core/bootc-base"
+                }
+              },
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "815a2dcdf5a13336eb8c38482848db4e3ca88cfe7673bbebe19da2dc66e68c40",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "debian-family",
               "variant": null,
@@ -293,11 +401,11 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
-                "content": "c09dd35431647a8a67f634236632a14c9b635d4fdac916aa4dff7639a2028aeb",
-                "resolved": "e2dc2880415dd1c8a143589747829b6916f79dd67fd88cc05f00126bd2e3072f",
+                "content": "0e1388b46dbfafc299082570bc36d44c6f56e91f14088fb0529ada2025094e4f",
+                "resolved": "2ce848c93e3c5c6db40359f74ba6635a255297bce04c0a262d8d8dcda43a7147",
                 "repo": false,
                 "imported": null
               },
@@ -325,7 +433,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "cc9344f78373042f0c4aff2a40e6ffc0d0fb54d914acf524da2da735fe4ccbce",
@@ -354,7 +462,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "8a47f15435f62f2841830c5f234436a1f3a7b86ac150aaf425b25b9836af1695",
@@ -383,7 +491,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "a457611be1d8cb73d32415e9e0c715920c77ceeca0e57ad2444a84f1e7bb756f",
@@ -412,14 +520,12 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [
                 {
-                  "family": "debian",
                   "names": [
                     "curl"
                   ],
                   "enablerepo": null
                 },
                 {
-                  "family": "debian",
                   "names": [
                     "git"
                   ],
@@ -427,11 +533,37 @@ source: tests/golden/harness.rs
                 }
               ],
               "groups": [],
-              "coprs": [],
+              "gates": [
+                {
+                  "names": [
+                    "debian",
+                    "ubuntu"
+                  ],
+                  "absent": false,
+                  "included": true,
+                  "provider": "base-image/debian-forky"
+                },
+                {
+                  "names": [
+                    "debian"
+                  ],
+                  "absent": false,
+                  "included": true,
+                  "provider": "base-image/debian-forky"
+                },
+                {
+                  "names": [
+                    "ubuntu"
+                  ],
+                  "absent": false,
+                  "included": false,
+                  "provider": null
+                }
+              ],
               "provenance": {
                 "defined": null,
-                "content": "bd9bc46d5204478174a2de4a07b36b4d1df887104ca3386006c40853ada0aa7f",
-                "resolved": "b81b46fb29620f408ef0e19fe8e67079a34a5d7ccb49e6cec84d8e61fd950c26",
+                "content": "dadb47dbf90483440d3eee5eeb7b5c3db17dad54b4919cc1d023ab4605b9a4e3",
+                "resolved": "a07a9eef5b10c668fe3372cc1ba2d37f5825b70510b2eb72d21d54b67a27c43a",
                 "repo": true,
                 "imported": null
               },
@@ -456,7 +588,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -471,7 +603,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -484,7 +616,7 @@ source: tests/golden/harness.rs
           "collected_files": {
             "core/shared": [
               {
-                "file": "deb/justfile.inc",
+                "file": "justfile.inc",
                 "staged": "/usr/share/just/justfile.apps.d/0900-core-shared.part"
               }
             ]
@@ -497,11 +629,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/forky/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "debian",
             "base": "docker.io/library/debian:forky",
             "args": [
               "TARGET=forky",
-              "COMPONENT_HASHES=debian-family|c09dd35431647a8a67f634236632a14c9b635d4fdac916aa4dff7639a2028aeb core/bootc-base|cc9344f78373042f0c4aff2a40e6ffc0d0fb54d914acf524da2da735fe4ccbce core/confined|8a47f15435f62f2841830c5f234436a1f3a7b86ac150aaf425b25b9836af1695 core/menu|a457611be1d8cb73d32415e9e0c715920c77ceeca0e57ad2444a84f1e7bb756f core/shared|bd9bc46d5204478174a2de4a07b36b4d1df887104ca3386006c40853ada0aa7f",
+              "COMPONENT_HASHES=base-image/debian-forky|815a2dcdf5a13336eb8c38482848db4e3ca88cfe7673bbebe19da2dc66e68c40 debian-family|0e1388b46dbfafc299082570bc36d44c6f56e91f14088fb0529ada2025094e4f core/bootc-base|cc9344f78373042f0c4aff2a40e6ffc0d0fb54d914acf524da2da735fe4ccbce core/confined|8a47f15435f62f2841830c5f234436a1f3a7b86ac150aaf425b25b9836af1695 core/menu|a457611be1d8cb73d32415e9e0c715920c77ceeca0e57ad2444a84f1e7bb756f core/shared|dadb47dbf90483440d3eee5eeb7b5c3db17dad54b4919cc1d023ab4605b9a4e3",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=docker.io/library/debian:forky"
             ],
@@ -532,16 +663,22 @@ source: tests/golden/harness.rs
         "path": "base-image/ubuntu-26-04",
         "defined": null,
         "image": "docker.io/library/ubuntu:26.04",
-        "family": "ubuntu",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
-        "provides": [],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": []
+        "provides": [
+          "deb",
+          "ubuntu"
+        ],
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "build-environment",
+        "deb",
+        "ubuntu"
+      ],
       "targets": [
         {
           "name": "ubuntu",
@@ -553,6 +690,39 @@ source: tests/golden/harness.rs
           "default": false,
           "pr": false,
           "components": [
+            {
+              "path": "base-image/ubuntu-26-04",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "deb",
+                "ubuntu",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "7f9e2a46601922b97d68aa91af54e01071fd601f8c877eb3971bd8c9e69f8f5e",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "debian-family",
               "variant": null,
@@ -570,11 +740,11 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
-                "content": "c09dd35431647a8a67f634236632a14c9b635d4fdac916aa4dff7639a2028aeb",
-                "resolved": "02ea258a9ae085b0380b90d906edb02a5d0d97cd23913b5e3e6a822ae364104c",
+                "content": "0e1388b46dbfafc299082570bc36d44c6f56e91f14088fb0529ada2025094e4f",
+                "resolved": "b16eb5a4f476d7d80c9dddaf6bfcab0cbec8869ab9c14b22f505caa6d89fe66f",
                 "repo": false,
                 "imported": null
               },
@@ -599,7 +769,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "a457611be1d8cb73d32415e9e0c715920c77ceeca0e57ad2444a84f1e7bb756f",
@@ -628,14 +798,12 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [
                 {
-                  "family": "ubuntu",
                   "names": [
                     "curl"
                   ],
                   "enablerepo": null
                 },
                 {
-                  "family": "ubuntu",
                   "names": [
                     "vim"
                   ],
@@ -643,11 +811,37 @@ source: tests/golden/harness.rs
                 }
               ],
               "groups": [],
-              "coprs": [],
+              "gates": [
+                {
+                  "names": [
+                    "debian",
+                    "ubuntu"
+                  ],
+                  "absent": false,
+                  "included": true,
+                  "provider": "base-image/ubuntu-26-04"
+                },
+                {
+                  "names": [
+                    "debian"
+                  ],
+                  "absent": false,
+                  "included": false,
+                  "provider": null
+                },
+                {
+                  "names": [
+                    "ubuntu"
+                  ],
+                  "absent": false,
+                  "included": true,
+                  "provider": "base-image/ubuntu-26-04"
+                }
+              ],
               "provenance": {
                 "defined": null,
-                "content": "bd9bc46d5204478174a2de4a07b36b4d1df887104ca3386006c40853ada0aa7f",
-                "resolved": "02ce1c943f9d7f4e2911ff3374a183b3c5eb52155c6416815f0759581b36dbab",
+                "content": "dadb47dbf90483440d3eee5eeb7b5c3db17dad54b4919cc1d023ab4605b9a4e3",
+                "resolved": "511df53e219fef7f12a0232c4300e03f7bbee038e920880fbd321468bfb7d9fc",
                 "repo": true,
                 "imported": null
               },
@@ -672,7 +866,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -687,20 +881,19 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
           "assets": [],
           "overlay_files": {
-            "/etc/shared-deb.conf": "core/shared",
-            "/etc/shared.conf": "core/shared"
+            "/etc/shared-deb.conf": "core/shared"
           },
           "overlay_overridden": [],
           "collected_files": {
             "core/shared": [
               {
-                "file": "deb/justfile.inc",
+                "file": "justfile.inc",
                 "staged": "/usr/share/just/justfile.apps.d/0900-core-shared.part"
               }
             ]
@@ -713,11 +906,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/ubuntu/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "ubuntu",
             "base": "docker.io/library/ubuntu:26.04",
             "args": [
               "TARGET=ubuntu",
-              "COMPONENT_HASHES=debian-family|c09dd35431647a8a67f634236632a14c9b635d4fdac916aa4dff7639a2028aeb core/menu|a457611be1d8cb73d32415e9e0c715920c77ceeca0e57ad2444a84f1e7bb756f core/shared|bd9bc46d5204478174a2de4a07b36b4d1df887104ca3386006c40853ada0aa7f",
+              "COMPONENT_HASHES=base-image/ubuntu-26-04|7f9e2a46601922b97d68aa91af54e01071fd601f8c877eb3971bd8c9e69f8f5e debian-family|0e1388b46dbfafc299082570bc36d44c6f56e91f14088fb0529ada2025094e4f core/menu|a457611be1d8cb73d32415e9e0c715920c77ceeca0e57ad2444a84f1e7bb756f core/shared|dadb47dbf90483440d3eee5eeb7b5c3db17dad54b4919cc1d023ab4605b9a4e3",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=docker.io/library/ubuntu:26.04"
             ],

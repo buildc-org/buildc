@@ -6,8 +6,12 @@ provides {
     "rechunking"
     "flatpak" witness="/usr/bin/flatpak"
 }
+provides "rpm" "fedora"
 base "ghcr.io/ublue-os/bazzite:stable" {
-    family "fedora"
+    filesystem "xfs"
+    composefs #false
+    generic-image #false
+    admin-group "wheel"
     scap-content "ssg-fedora-ds.xml" {
         pin {
             renovate datasource="github-releases" depName="ComplianceAsCode/content" extractVersion="^v(?<version>.+)$"

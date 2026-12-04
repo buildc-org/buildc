@@ -2,8 +2,12 @@ schema-version 1
 
 description "A base only the collection knows about"
 provides "rechunking" "bootc" "collected"
+provides "rpm" "fedora"
 base "example.invalid/collected:1" {
-    family "fedora"
+    filesystem "xfs"
+    composefs #false
+    generic-image #false
+    admin-group "wheel"
     bootloader "grub2"
 }
 component "/" {

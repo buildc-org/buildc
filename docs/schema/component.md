@@ -4,12 +4,11 @@
 
 Location: `components/<name>.kdl`, or `components/<name>/component.kdl` in the directory of the component. A `<name>.kdl` file at the repository root is a component when `builds` names it as `./<name>` or another root file reaches it with `component "./<name>"`.
 
-A component's name is its path. A directory that holds `component.kdl` is named by the directory, and a `<name>.kdl` file is named by the file without `.kdl`. The directory `<name>/` holds the component's content wherever the manifest lives. A component that another component defines inline is named by the path that lists it. An image is a component that a build in `repo.kdl` names.
+A component's name is its path. A directory that holds `component.kdl` is named by the directory and a `<name>.kdl` file is named by the file without `.kdl`. The directory `<name>/` holds the component's content wherever the manifest lives. A component that another component defines inline is named by the path that lists it. An image is a component that a build in `repo.kdl` names.
 
 ```kdl
 schema-version 1
 description "Traditional CLI utilities"
-targets "fedora" "debian"
 ```
 
 | Field | Accepts | Description |
@@ -18,10 +17,15 @@ targets "fedora" "debian"
 | [`description`](#description) (optional) | *string* | One line that names the component in the resolved build summary. On a component that a build's tree reaches, it is also the OCI label `org.opencontainers.image.description`. |
 | [`oci-labels`](#oci-labels) (optional) | {&nbsp;[fields](#oci-labels-fields)&nbsp;} | The labels that the build stamps on the published image. |
 | [`conforms`](#conforms) (optional) | *string*, then optionally {&nbsp;[fields](#conforms-fields)&nbsp;} | The benchmark profile that a scan measures the image against. |
-| [`targets`](#targets) (optional,&nbsp;repeatable) | *list of strings* | The base families that this component builds on, which the image's `family` must match. Omit it to target every family. |
+| [`targets`](#targets) (optional,&nbsp;repeatable) | *list of strings* | The capabilities that this component works on. One of them must be present before the component builds. Omit `targets` to work on every base. |
 | [`hidden`](#hidden) (optional) | *boolean* | Omits this component from component pickers; the component still builds. |
 | [`provides`](#provides) (optional,&nbsp;repeatable) | *list of strings*, or {&nbsp;[one name per line](#provides-fields)&nbsp;} | A capability that this component provides for the components that require it. |
 | [`requires`](#requires) (optional,&nbsp;repeatable) | *list of strings*, or {&nbsp;[one name per line](#requires-fields)&nbsp;} | The node names a capability that a component of the image must provide. It also orders the build. |
+| [`repo-script`](#repo-script) (optional,&nbsp;repeatable) | *string* | A repository script beyond the root `repo.sh`. It runs before the packages install. |
+| [`packages-script`](#packages-script) (optional,&nbsp;repeatable) | *string* | A script beyond the root `packages.sh`. It runs after the declared packages install. |
+| [`script`](#script) (optional,&nbsp;repeatable) | *string* | A script beyond the root `component.sh`. It runs in the component's layer. |
+| [`files`](#files) (optional,&nbsp;repeatable) | *string* | A file tree beyond the root `files/`. The layer copies it onto the image after the root tree. |
+| [`finalize-script`](#finalize-script) (optional,&nbsp;repeatable) | *string* | A finalize hook beyond the root `finalize.sh`. |
 | [`after`](#after) (optional,&nbsp;repeatable) | *list of strings*, or {&nbsp;[one name per line](#after-fields)&nbsp;} | A capability that this component builds after. The component does not require it. |
 | [`removes`](#removes) (optional,&nbsp;repeatable) | *list of strings*, or {&nbsp;[one name per line](#removes-fields)&nbsp;} | A capability that this component withdraws from the image. |
 | [`overrides`](#overrides) (optional,&nbsp;repeatable) | *list of strings* | An absolute path that this component replaces on purpose. |
@@ -41,10 +45,9 @@ targets "fedora" "debian"
 | [`asset`](#asset) (optional,&nbsp;unique) | *string*, then {&nbsp;[fields](#asset-fields)&nbsp;} | A pinned upstream payload that the component fetches during its own layer. |
 | [`permissions`](#permissions) (optional) | {&nbsp;[fields](#permissions-fields)&nbsp;} | What the build steps of this component ask of the build. |
 | [`packages`](#packages) (optional,&nbsp;repeatable) | *list of strings*, or {&nbsp;[one name per line](#packages-fields)&nbsp;} | The packages that this component installs. |
-| [`package-groups`](#package-groups) (optional,&nbsp;repeatable) | *list of strings*, or {&nbsp;[one name per line](#package-groups-fields)&nbsp;} | The package groups that this component installs. Package groups work with dnf only, so an ungated `package-groups` needs a component that targets only `fedora` or `rhel`. |
-| [`copr`](#copr) (optional,&nbsp;unique) | *string* | The `owner/project` name of a COPR repository that this component enables for its own installs. `copr` works on Fedora only. |
+| [`package-groups`](#package-groups) (optional,&nbsp;repeatable) | *list of strings*, or {&nbsp;[one name per line](#package-groups-fields)&nbsp;} | The package groups that this component installs. |
 | [`satisfies`](#satisfies) (optional) | optionally {&nbsp;[fields](#satisfies-fields)&nbsp;} | An audit declaration of the benchmarks and rules that this component claims to harden. `buildc` records the claim and certifies nothing, and the scan checks it after the build. |
-| [`on`](#on) (optional,&nbsp;repeatable) | *list of strings*, then optionally {&nbsp;[fields](#on-fields)&nbsp;} | The declarations that the build takes only on the named base families. |
+| [`on`](#on) (optional,&nbsp;repeatable) | optionally a *list of strings*, then optionally {&nbsp;[fields](#on-fields)&nbsp;} | The declarations that the build takes only where the named capabilities are present, or where one is absent. |
 | [`base`](#base) (optional) | *string*, then optionally {&nbsp;[fields](#base-fields)&nbsp;} | The image reference that an image on this base builds from. It makes the component a base. |
 | [`component`](#component) (optional,&nbsp;repeatable) | *string*, then optionally {&nbsp;[fields](#component-fields)&nbsp;} | An instance of the component at a path, or a context that the segments in the block are read below. |
 | [`<name>`](#name) (optional,&nbsp;repeatable) |  | One part of a component path, which lists the component at that path or holds further parts. |
@@ -179,10 +182,10 @@ Accepts: *string*
 
 ## `targets` (optional, repeatable)
 
-Each name must be `fedora`, `rhel`, `debian` or `ubuntu`. An image whose base family this node omits reports the component as unsupported.
+An image in which no named capability is present before the component reports the component as unsupported.
 
 ```kdl
-targets "fedora" "debian"
+targets "distro/fedora" "distro/debian"
 ```
 
 Accepts: *list of strings*
@@ -203,7 +206,7 @@ Accepts: *boolean*
 
 ## `provides` (optional, repeatable)
 
-A name is one or more lower-case segments joined by `/`. Each segment starts with a lowercase letter. `base-image` is provided by a `base` node. A manifest cannot declare it.
+A name is one or more lowercase segments joined by `/`. Each segment starts with a lowercase letter. `base-image` is provided by a `base` node. A manifest cannot declare it. A provided name also counts as each name above it. `provides "build-environment/dnf"` meets `requires "build-environment"`, `targets "build-environment"` and `on "build-environment"`. A component provides a name below another name only where it supplies that capability too.
 
 ```kdl
 provides "flatpak"
@@ -213,9 +216,10 @@ Accepts: *list of strings*, or {&nbsp;[one name per line](#provides-fields)&nbsp
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `witness=` (optional) | *string* | The absolute path in the finished image that witnesses the capability. Without it, nothing witnesses the capability. The build checks the path at the end of the component's layer. If the component ships a finalize hook for the base family, then the build checks the path after the finalize hooks. |
+| `witness=` (optional) | *string* | The absolute path in the finished image that witnesses the capability. Without it, nothing witnesses the capability. The build checks the path at the end of the component's layer. If the component ships a finalize hook, then the build checks the path after the finalize hooks. |
 | `build-only=` (optional) | *boolean* | Whether the `witness` exists only while the build runs. |
 | `exclusive=` (optional) | *boolean* | Whether a second enabled provider of the capability conflicts with this one. |
+| `replace=` (optional) | *boolean* | Whether the component builds when an earlier component already provides the capability. With `#false`, the component is skipped when every capability that it marks this way is present from the base or an earlier component in build order. |
 | `version=` (optional) | *string* | The version that the base probe or the build measured for this capability. |
 | `package=` (optional) | *string* | The package whose version measures this capability. |
 
@@ -240,7 +244,7 @@ Accepts: *list of strings*, or {&nbsp;[one name per line](#provides-fields)&nbsp
 >
 > Many enabled components may provide one capability. If one of them declares it `exclusive=#true`, then `buildc check` refuses a second provider that builds into the same image. `buildc add component` asks whether to replace the first.
 >
-> A capability name is lower-case letters, digits and dashes, and starts with a letter. The generated graph writes the name unquoted into a mermaid label and a markdown table cell.
+> A capability name is lowercase letters, digits and dashes, and starts with a letter. The generated graph writes the name unquoted into a mermaid label and a markdown table cell.
 
 <a id="provides-name"></a>
 
@@ -256,9 +260,10 @@ provides {
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `witness=` (optional) | *string* | The absolute path in the finished image that witnesses the capability. Without it, nothing witnesses the capability. The build checks the path at the end of the component's layer. If the component ships a finalize hook for the base family, then the build checks the path after the finalize hooks. |
+| `witness=` (optional) | *string* | The absolute path in the finished image that witnesses the capability. Without it, nothing witnesses the capability. The build checks the path at the end of the component's layer. If the component ships a finalize hook, then the build checks the path after the finalize hooks. |
 | `build-only=` (optional) | *boolean* | Whether the `witness` exists only while the build runs. |
 | `exclusive=` (optional) | *boolean* | Whether a second enabled provider of the capability conflicts with this one. |
+| `replace=` (optional) | *boolean* | Whether the component builds when an earlier component already provides the capability. With `#false`, the component is skipped when every capability that it marks this way is present from the base or an earlier component in build order. |
 | `version=` (optional) | *string* | The version that the base probe or the build measured for this capability. |
 | `package=` (optional) | *string* | The package whose version measures this capability. |
 
@@ -266,7 +271,7 @@ provides {
 
 ## `requires` (optional, repeatable)
 
-A name is one or more lower-case segments joined by `/`. Each segment starts with a lowercase letter. `buildc check` fails when nothing in the image provides the name.
+A name is one or more lowercase segments joined by `/`. Each segment starts with a lowercase letter. `buildc check` fails when nothing in the image provides the name.
 
 ```kdl
 requires "libostree" min="2025.3"
@@ -309,6 +314,66 @@ requires {
 | `min=` (optional) | *string* | The lowest version of the capability that satisfies this requirement. |
 | `prefer=` (optional) | *string* | The component that should provide this capability. |
 
+<a id="repo-script"></a>
+
+## `repo-script` (optional, repeatable)
+
+The path is relative to the component directory and the component or one of its variants ships it. Declarations of one phase apply in the order that the manifest writes them. A gate can hold this node.
+
+```kdl
+repo-script "deb/repo.sh"
+```
+
+Accepts: *string*
+
+<a id="packages-script"></a>
+
+## `packages-script` (optional, repeatable)
+
+The path is relative to the component directory and the component or one of its variants ships it. Declarations of one phase apply in the order that the manifest writes them. A gate can hold this node.
+
+```kdl
+packages-script "extra/packages.sh"
+```
+
+Accepts: *string*
+
+<a id="script"></a>
+
+## `script` (optional, repeatable)
+
+The path is relative to the component directory and the component or one of its variants ships it. Declarations of one phase apply in the order that the manifest writes them. A gate can hold this node.
+
+```kdl
+script "rpm/component.sh"
+```
+
+Accepts: *string*
+
+<a id="files"></a>
+
+## `files` (optional, repeatable)
+
+The path is relative to the component directory and the component or one of its variants ships it. Declarations of one phase apply in the order that the manifest writes them. A gate can hold this node.
+
+```kdl
+files "rpm/files"
+```
+
+Accepts: *string*
+
+<a id="finalize-script"></a>
+
+## `finalize-script` (optional, repeatable)
+
+The path is relative to the component directory and the component or one of its variants ships it. Declarations of one phase apply in the order that the manifest writes them. A gate can hold this node.
+
+```kdl
+finalize-script "fedora/finalize.sh"
+```
+
+Accepts: *string*
+
 <a id="after"></a>
 
 ## `after` (optional, repeatable)
@@ -343,7 +408,7 @@ after {
 
 ## `removes` (optional, repeatable)
 
-A name is one or more lower-case segments joined by `/`. Each segment starts with a lowercase letter. `buildc check` reports a name that the base and the other enabled components do not provide.
+A name is one or more lowercase segments joined by `/`. Each segment starts with a lowercase letter. `buildc check` reports a name that the base and the other enabled components do not provide.
 
 ```kdl
 removes "bootupctl"
@@ -484,10 +549,10 @@ Accepts: *list of strings*
 
 ## `helpers` (optional, repeatable)
 
-The path is relative to the component directory, and the file must exist there. The basename is the mount name, so two enabled components cannot share a basename.
+The path is relative to the component directory and the file must exist there. The basename is the mount name. Two enabled components therefore cannot share a basename.
 
 ```kdl
-helpers "lib/family.sh"
+helpers "lib/packages.helper.sh"
 ```
 
 Accepts: *list of strings*
@@ -547,7 +612,7 @@ Accepts: *string*
 > [!NOTE]
 > The build stages each contribution as `<into>.d/NNNN-<component>.part`. The finalize phase assembles the parts in that order, so the build order of the contributors does not change the assembled file.
 >
-> A component ships at most one copy of a collected file. The most specific copy wins. The order is `debian/`, then `deb/`, then the component root.
+> A component ships at most one copy of a collected file. The copy in the selected variant wins over the copy at the component root.
 
 <a id="contributes"></a>
 
@@ -893,7 +958,7 @@ Accepts: *string*
 
 ## `permissions` (optional)
 
-Each child is one build step, and its block holds what that step needs. The package step needs no declaration, because `packages`, `copr` or a repo file already declares it.
+Each child is one build step, and its block holds what that step needs. The package step needs no declaration, because `packages` or a repo file already declares it.
 
 ```kdl
 permissions {
@@ -953,7 +1018,7 @@ Accepts: *boolean*
 
 ## `packages` (optional, repeatable)
 
-A package name is a literal, or a string option reference that resolves to one. The resolved name takes letters, digits and `. _ + : -`, with at most one `=` before a version.
+A package name is a literal, or a string option reference that resolves to one. The resolved name takes letters, digits and `. _ + : -`, with at most one `=` before a version. The layer sources `/ctx/lib/packages.helper.sh` and calls its `install_packages` once for each batch. The build environment ships that file through `helpers`.
 
 ```kdl
 packages "htop" "tmux"
@@ -963,7 +1028,7 @@ Accepts: *list of strings*, or {&nbsp;[one name per line](#packages-fields)&nbsp
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `enablerepo=` (optional) | *string* | A repository that is enabled for this install only. It works with dnf only, so the batch must resolve to `fedora` or `rhel` alone. |
+| `enablerepo=` (optional) | *string* | A repository that is enabled for this install only. The image needs an enabled component that provides `build-environment/enablerepo`. |
 
 <a id="packages-fields"></a>
 
@@ -987,7 +1052,7 @@ packages {
 
 ## `package-groups` (optional, repeatable)
 
-The package groups that this component installs. Package groups work with dnf only, so an ungated `package-groups` needs a component that targets only `fedora` or `rhel`.
+The image needs an enabled component that provides `build-environment/package-groups`. The layer calls `install_groups` from `/ctx/lib/packages.helper.sh` once for each batch.
 
 ```kdl
 package-groups "kde-desktop"
@@ -1004,18 +1069,6 @@ Accepts: *list of strings*, or {&nbsp;[one name per line](#package-groups-fields
 | Field | Accepts | Description |
 | --- | --- | --- |
 | [`<name>`](#packages-name) (optional,&nbsp;repeatable) |  | One name in the block, which the node name names. |
-
-<a id="copr"></a>
-
-## `copr` (optional, unique)
-
-The `owner/project` name of a COPR repository that this component enables for its own installs. `copr` works on Fedora only.
-
-```kdl
-copr "owner/project"
-```
-
-Accepts: *string*
 
 <a id="satisfies"></a>
 
@@ -1037,7 +1090,7 @@ Accepts: optionally {&nbsp;[fields](#satisfies-fields)&nbsp;}
 - reports a rule that the image fails as a false claim;
 - reports a failed rule as a composition failure, if the overlay of another component owns the final copy of a file that this component ships. `plan.json` carries `overlay_overridden` for that case;
 - skips a target whose components declare nothing, and says so;
-- reads `.components[]` only and never `.suppressed[]`, because a suppressed component adds no layer.
+- reads `.components[]` only and never `.skipped[]`, because a skipped component adds no layer.
 
 <a id="satisfies-fields"></a>
 
@@ -1063,45 +1116,49 @@ Accepts: *list of strings*
 
 ## `on` (optional, repeatable)
 
-A gate names one or more of `fedora`, `rhel`, `debian` and `ubuntu`, and every named family must appear in `targets` when the component names any. Every gate is read, so a bad declaration is reported even where the image does not build that family.
+A capability is present for a component when the base, a component that the base imports or a component earlier in build order provides it. A component that builds between that provider and the gated component and removes the capability makes the capability absent. `on "x" "y"` applies when one of the named capabilities is present. `on absent="x"` applies when `x` is absent. Every gate is read. A bad declaration is therefore reported even where the gate does not apply.
 
 ```kdl
-on "debian" "ubuntu"
+on "docker"
 ```
 
-Accepts: *list of strings*, then optionally {&nbsp;[fields](#on-fields)&nbsp;}
+Accepts: optionally a *list of strings*, then optionally {&nbsp;[fields](#on-fields)&nbsp;}
+
+| Property | Accepts | Description |
+| --- | --- | --- |
+| `absent=` (optional) | *string* | The capability whose absence applies the gate. |
 
 <a id="on-fields"></a>
 
 | Field | Accepts | Description |
 | --- | --- | --- |
 | [`packages`](#packages) (optional,&nbsp;repeatable) | *list of strings*, or {&nbsp;[one name per line](#packages-fields)&nbsp;} | The packages that this component installs. |
-| [`package-groups`](#package-groups) (optional,&nbsp;repeatable) | *list of strings*, or {&nbsp;[one name per line](#package-groups-fields)&nbsp;} | The package groups that this component installs. Package groups work with dnf only, so an ungated `package-groups` needs a component that targets only `fedora` or `rhel`. |
-| [`copr`](#copr) (optional,&nbsp;unique) | *string* | The `owner/project` name of a COPR repository that this component enables for its own installs. `copr` works on Fedora only. |
+| [`package-groups`](#package-groups) (optional,&nbsp;repeatable) | *list of strings*, or {&nbsp;[one name per line](#package-groups-fields)&nbsp;} | The package groups that this component installs. |
 | [`requires`](#requires) (optional,&nbsp;repeatable) | *list of strings*, or {&nbsp;[one name per line](#requires-fields)&nbsp;} | The node names a capability that a component of the image must provide. It also orders the build. |
 | [`after`](#after) (optional,&nbsp;repeatable) | *list of strings*, or {&nbsp;[one name per line](#after-fields)&nbsp;} | A capability that this component builds after. The component does not require it. |
 | [`satisfies`](#satisfies) (optional) | optionally {&nbsp;[fields](#satisfies-fields)&nbsp;} | An audit declaration of the benchmarks and rules that this component claims to harden. `buildc` records the claim and certifies nothing, and the scan checks it after the build. |
+| [`repo-script`](#repo-script) (optional,&nbsp;repeatable) | *string* | A repository script beyond the root `repo.sh`. It runs before the packages install. |
+| [`packages-script`](#packages-script) (optional,&nbsp;repeatable) | *string* | A script beyond the root `packages.sh`. It runs after the declared packages install. |
+| [`script`](#script) (optional,&nbsp;repeatable) | *string* | A script beyond the root `component.sh`. It runs in the component's layer. |
+| [`files`](#files) (optional,&nbsp;repeatable) | *string* | A file tree beyond the root `files/`. The layer copies it onto the image after the root tree. |
+| [`finalize-script`](#finalize-script) (optional,&nbsp;repeatable) | *string* | A finalize hook beyond the root `finalize.sh`. |
 | [`component`](#component) (optional,&nbsp;repeatable) | *string*, then optionally {&nbsp;[fields](#component-fields)&nbsp;} | An instance of the component at a path, or a context that the segments in the block are read below. |
 | [`<name>`](#name) (optional,&nbsp;repeatable) |  | One part of a component path, which lists the component at that path or holds further parts. |
 
 > [!NOTE]
-> A declaration outside a gate applies to every family the component targets. A declaration inside a gate applies to the families that the gate names.
+> A declaration outside a gate applies wherever the component builds. A declaration inside a gate applies where the gate does.
 >
-> One gate takes several family names, so the user writes a list that two families share once.
+> `provides` stays outside a gate. A gate never changes what the component provides.
 >
-> `provides` stays outside a gate. A capability that one family offers and another does not belongs in a second component.
+> A gate reads the capabilities present before the component builds. A provider that the component brings in through its own imports never settles one of its gates. A capability that a later component provides is absent.
 >
-> `buildc` reads every gate whether or not the image builds for it, so the manifest gets the same checks on each family it claims.
->
-> The build drops each gated declaration for a family that it does not build. A Fedora-only `after` does not order the component after a Debian provider, and a Debian scan does not map a Fedora rule number.
->
-> If a gate names a family that the component does not target, then `buildc` refuses the gate.
+> `buildc` settles every gate when it composes the image. The build holds only the declarations that apply.
 
 <a id="base"></a>
 
 ## `base` (optional)
 
-The reference may carry a `{option}` placeholder, and only a string option may fill it. A component with this node provides `base-image`, so a second base in one image is refused. A component that derives from a published image records the image's `digest=`, `signed=`, `key=`, `key-sha256=`, `identity=` and `issuer=` on this node.
+The reference may carry a `{option}` placeholder and only a string option may fill it. A component with this node provides `base-image`. A second base in one image is therefore refused. A component that derives from a published image records the image's `digest=`, `signed=`, `key=`, `key-sha256=`, `identity=` and `issuer=` on this node. Every other node of the component keeps its meaning. The component's layer builds right after the base image and before every other component.
 
 ```kdl
 base "quay.io/fedora/fedora-bootc:{version}"
@@ -1122,23 +1179,12 @@ Accepts: *string*, then optionally {&nbsp;[fields](#base-fields)&nbsp;}
 
 | Field | Accepts | Description |
 | --- | --- | --- |
-| [`family`](#base-family) (optional) | *string* | The family that an image on this base installs as. |
 | [`bootloader`](#base-bootloader) (optional) | *list of strings* | The bootloaders that an image on this base can install, with the default first. |
 | [`scap-content`](#base-scap-content) (optional) | *string*, then optionally {&nbsp;[fields](#base-scap-content-fields)&nbsp;} | The SSG datastream file that remediates and measures an image on this base, and the pin it is fetched by. |
-
-<a id="base-family"></a>
-
-### `family` (optional)
-
-The family selects the package manager adapter and the installer recipe for the image. A component's `targets` is read against this value.
-
-```kdl
-base "quay.io/fedora/fedora-bootc:{version}" {
-    family "fedora"
-}
-```
-
-Accepts: *string*
+| [`filesystem`](#base-filesystem) (optional) | `xfs` or `ext4` or `btrfs` | The root filesystem that the installer formats. |
+| [`composefs`](#base-composefs) (optional) | *boolean* | Whether the install seals the deployment. |
+| [`generic-image`](#base-generic-image) (optional) | *boolean* | Whether the install skips the bootupd check. |
+| [`admin-group`](#base-admin-group) (optional) | *string* | The group that the installer creates an administrator in. |
 
 <a id="base-bootloader"></a>
 
@@ -1173,6 +1219,62 @@ Accepts: *string*, then optionally {&nbsp;[fields](#base-scap-content-fields)&nb
 | Field | Accepts | Description |
 | --- | --- | --- |
 | [`pin`](#asset-pin) (optional) | {&nbsp;[fields](#asset-pin-fields)&nbsp;} | Where content comes from, which version it is, what verifies it, and what keeps the version current. |
+
+<a id="base-filesystem"></a>
+
+### `filesystem` (optional)
+
+The root filesystem that the installer formats.
+
+```kdl
+base "quay.io/fedora/fedora-bootc:{version}" {
+    filesystem "btrfs"
+}
+```
+
+Accepts: `xfs` or `ext4` or `btrfs`
+
+<a id="base-composefs"></a>
+
+### `composefs` (optional)
+
+Whether the install seals the deployment.
+
+```kdl
+base "quay.io/fedora/fedora-bootc:{version}" {
+    composefs #true
+}
+```
+
+Accepts: *boolean*
+
+<a id="base-generic-image"></a>
+
+### `generic-image` (optional)
+
+Whether the install skips the bootupd check.
+
+```kdl
+base "quay.io/fedora/fedora-bootc:{version}" {
+    generic-image #false
+}
+```
+
+Accepts: *boolean*
+
+<a id="base-admin-group"></a>
+
+### `admin-group` (optional)
+
+The group that the installer creates an administrator in.
+
+```kdl
+base "quay.io/fedora/fedora-bootc:{version}" {
+    admin-group "wheel"
+}
+```
+
+Accepts: *string*
 
 <a id="component"></a>
 
@@ -1234,7 +1336,7 @@ desktop-environment
 | `issuer=` (optional) | *string* | The OIDC issuer of the certificate identity; it defaults to GitHub's. |
 
 > [!NOTE]
-> In a manifest, a segment inside an `on` block builds only on the families that the gate names.
+> In a manifest, a segment inside an `on` block builds only where the gate applies.
 >
 > A segment is read below the current context. At the top of a manifest the context is the component's own path, and `component "<path>"` sets another.
 >

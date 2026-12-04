@@ -1,5 +1,9 @@
 schema-version 1
 
+provides "deb" "debian"
 base "docker.io/library/debian:forky" {
-    family "debian"
+    filesystem "ext4"
+    composefs #true
+    generic-image #true
+    admin-group "sudo"
 }

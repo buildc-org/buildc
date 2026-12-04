@@ -8,8 +8,6 @@ use std::process::Command;
 
 const SCRIPT: &str = "vm.sh";
 
-use crate::parse::component::rpm;
-
 const TYPES: [(&str, &str); 2] = [("qcow2", copy::DISK_QCOW2), ("raw", copy::DISK_RAW)];
 
 pub struct Options {
@@ -62,18 +60,14 @@ fn converts(root: &Path, noun: &str, kind: &str, opts: &Options) -> bool {
     !root.join(format!("out/{kind}/disk.{kind}")).is_file()
 }
 
-fn family(root: &Path, opts: &Options) -> Option<String> {
+fn provides_rpm(root: &Path, opts: &Options) -> Option<bool> {
     if opts.image.is_some() {
         return None;
     }
     let list = crate::model::image::List::load(root).0;
     let target = target(&list, opts)?;
     let image = list.images.iter().find(|image| image.id == target.image)?;
-    image
-        .base
-        .as_ref()
-        .map(|base| base.family.clone())
-        .filter(|family| !family.is_empty())
+    Some(image.provides("rpm"))
 }
 
 pub(crate) fn target(
@@ -146,9 +140,10 @@ fn installer(root: &Path, noun: &str, kind: &str, opts: &Options) -> Option<&'st
     if !converts(root, noun, kind, opts) {
         return None;
     }
-    family(root, opts)
-        .filter(|family| !rpm(family))
-        .map(|_| BOOTC)
+    match provides_rpm(root, opts) {
+        Some(false) => Some(BOOTC),
+        Some(true) | None => None,
+    }
 }
 
 const BOOTC: &str = "bootc";
@@ -277,18 +272,20 @@ mod tests {
     }
 
     #[test]
-    fn the_family_names_the_converter_before_anything_is_pulled() {
+    fn the_package_manager_names_the_converter_before_anything_is_pulled() {
         let root = std::env::temp_dir().join(format!("buildc-vm-family.{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(&root.join("repo.kdl"), "schema-version 1\nname \"Deb\"\n").unwrap();
         crate::testing::images(&root, &[("deb", "base-image {\n    debian\n}\n\nlogin\n")]);
-        for (path, image, family) in [
-            ("debian", "docker.io/library/debian:forky", "debian"),
-            ("fedora", "quay.io/fedora/fedora-bootc:44", "fedora"),
+        for (path, image, provides) in [
+            ("debian", "docker.io/library/debian:forky", "deb"),
+            ("fedora", "quay.io/fedora/fedora-bootc:44", "rpm"),
         ] {
             crate::init::put(
                 &root.join(format!("components/base-image/{path}/component.kdl")),
-                &format!("schema-version 1\n\nbase \"{image}\" {{ family \"{family}\"; }}\n"),
+                &format!(
+                    "schema-version 1\n\nprovides \"{provides}\" \"{path}\"\nbase \"{image}\"\n"
+                ),
             )
             .unwrap();
         }
@@ -304,7 +301,7 @@ mod tests {
             ram: None,
             rebuild: false,
         };
-        assert_eq!(family(&root, &opts(None)).as_deref(), Some("debian"));
+        assert_eq!(provides_rpm(&root, &opts(None)), Some(false));
         let declared = access(&root, &opts(None));
         assert!(!declared.login);
         assert!(declared.ssh_key.is_none());
@@ -336,6 +333,12 @@ mod tests {
         for kind in ["qcow2", "raw"] {
             assert_eq!(installer(&root, build, kind, &opts(None)), Some(BOOTC));
         }
+        crate::init::put(
+            &root.join("components/base-image/debian/component.kdl"),
+            "schema-version 1\n\nprovides \"distro/arch\"\nbase \"docker.io/library/archlinux:latest\"\n",
+        )
+        .unwrap();
+        assert_eq!(installer(&root, build, "raw", &opts(None)), Some(BOOTC));
         let installed = refuse("qcow2", &opts(None));
         assert!(
             installed.message().contains("vm.sh is not there"),
@@ -364,7 +367,7 @@ mod tests {
         };
         assert!(converts(&root, "spawn", "raw", &rebuilding));
 
-        assert_eq!(family(&root, &opts(Some("localhost/other"))), None);
+        assert_eq!(provides_rpm(&root, &opts(Some("localhost/other"))), None);
 
         crate::init::put(
             &crate::testing::image_file(&root, "fed"),
@@ -376,7 +379,7 @@ mod tests {
             "schema-version 1\nname \"Deb\"\nbuilds default=\"fed\" {\n    deb\n    fed\n}\n",
         )
         .unwrap();
-        assert_eq!(family(&root, &opts(None)).as_deref(), Some("fedora"));
+        assert_eq!(provides_rpm(&root, &opts(None)), Some(true));
         let fedora = refuse("qcow2", &opts(None));
         assert!(fedora.message().contains("vm.sh is not there"), "{fedora}");
         for kind in ["qcow2", "raw"] {

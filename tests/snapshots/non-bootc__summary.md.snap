@@ -1,10 +1,11 @@
 ---
 source: tests/golden/harness.rs
 ---
-3 components.
+4 components.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image/fedora-44` |  |  |  |  |
 | `fedora-family` | dnf5 and its plugins, which every fedora build layer reaches for |  |  |  |
 | `tool/hello` |  |  |  |  |
 | `runner` |  |  |  |  |

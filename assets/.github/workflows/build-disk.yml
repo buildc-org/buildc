@@ -50,14 +50,14 @@ jobs:
           esac
           plan="$(./scripts/buildc.sh plan --json)"
           selected="$(jq -c --arg t "$trigger" '.workflows["build-disk"].builds[$t] // []' <<< "$plan")"
-          for build in $(jq -r '.[]' <<< "$selected"); do
-            family="$(jq -r --arg b "$build" \
-              '.images[] | select([.targets[].name] | index($b)) | .base.family' <<< "$plan")"
-            [ "$family" = fedora ] || [ "$family" = rhel ] || echo "::warning::${build} builds no disk here. Its ${family} family carries no SELinux policy and the disk builder relabels its buildroot with SELinux."
+          builds="$(jq -c --argjson s "$selected" '
+            [.images[]
+              | select(any(.capabilities[]; . == "selinux-policy" or startswith("selinux-policy/")))
+              | .targets[].name
+              | select(. as $n | $s | index($n))]' <<< "$plan")"
+          for build in $(jq -r --argjson b "$builds" '.[] | select(. as $n | $b | index($n) | not)' <<< "$selected"); do
+            echo "::warning::${build} builds no disk here. Its image does not provide selinux-policy and the disk builder relabels its buildroot with SELinux."
           done
-          builds="$(jq -c --argjson s "$selected" \
-            '[.images[] | select(.base.family == "fedora" or .base.family == "rhel") | .targets[].name | select(. as $n | $s | index($n))]' \
-            <<< "$plan")"
           echo "builds=${builds}" >> "$GITHUB_OUTPUT"
 
   build:

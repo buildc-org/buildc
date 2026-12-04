@@ -34,20 +34,28 @@ source: tests/golden/harness.rs
         "path": "base-image/fedora-bootc-44",
         "defined": null,
         "image": "quay.io/fedora/fedora-bootc:44",
-        "family": "fedora",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
         "provides": [
+          "rpm",
+          "fedora",
           "bootupctl",
           "luks-initramfs",
           "bootc"
         ],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": []
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "boot-chain-uki",
+        "bootc",
+        "bootupctl",
+        "fedora",
+        "luks-initramfs",
+        "rpm"
+      ],
       "targets": [
         {
           "name": "shim",
@@ -59,6 +67,42 @@ source: tests/golden/harness.rs
           "default": true,
           "pr": true,
           "components": [
+            {
+              "path": "base-image/fedora-bootc-44",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "rpm",
+                "fedora",
+                "bootupctl",
+                "luks-initramfs",
+                "bootc",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "2fb91c05301eb3e91998512f6e841c8b17c906be4635160571836cf66fb91f57",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "uki",
               "variant": null,
@@ -78,7 +122,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "f22e3cc452040ec0b58e5030bcf7faef80f0ff076dc91c272897382e7cdd1c3f",
@@ -107,7 +151,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -122,7 +166,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -136,11 +180,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/shim/Containerfile",
             "uki": true,
             "backend": "buildah",
-            "family": "fedora",
             "base": "quay.io/fedora/fedora-bootc:44",
             "args": [
               "TARGET=shim",
-              "COMPONENT_HASHES=uki|f22e3cc452040ec0b58e5030bcf7faef80f0ff076dc91c272897382e7cdd1c3f",
+              "COMPONENT_HASHES=base-image/fedora-bootc-44|2fb91c05301eb3e91998512f6e841c8b17c906be4635160571836cf66fb91f57 uki|f22e3cc452040ec0b58e5030bcf7faef80f0ff076dc91c272897382e7cdd1c3f",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=quay.io/fedora/fedora-bootc:44"
             ],
@@ -168,20 +211,28 @@ source: tests/golden/harness.rs
         "path": "base-image/fedora-bootc-44",
         "defined": null,
         "image": "quay.io/fedora/fedora-bootc:44",
-        "family": "fedora",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
         "provides": [
+          "rpm",
+          "fedora",
           "bootupctl",
           "luks-initramfs",
           "bootc"
         ],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": []
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "boot-chain-uki",
+        "bootc",
+        "bootupctl",
+        "fedora",
+        "luks-initramfs",
+        "rpm"
+      ],
       "targets": [
         {
           "name": "db",
@@ -193,6 +244,42 @@ source: tests/golden/harness.rs
           "default": false,
           "pr": false,
           "components": [
+            {
+              "path": "base-image/fedora-bootc-44",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "rpm",
+                "fedora",
+                "bootupctl",
+                "luks-initramfs",
+                "bootc",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "2fb91c05301eb3e91998512f6e841c8b17c906be4635160571836cf66fb91f57",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "uki",
               "variant": null,
@@ -212,7 +299,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "f22e3cc452040ec0b58e5030bcf7faef80f0ff076dc91c272897382e7cdd1c3f",
@@ -241,7 +328,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -256,7 +343,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -270,11 +357,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/db/Containerfile",
             "uki": true,
             "backend": "buildah",
-            "family": "fedora",
             "base": "quay.io/fedora/fedora-bootc:44",
             "args": [
               "TARGET=db",
-              "COMPONENT_HASHES=uki|f22e3cc452040ec0b58e5030bcf7faef80f0ff076dc91c272897382e7cdd1c3f",
+              "COMPONENT_HASHES=base-image/fedora-bootc-44|2fb91c05301eb3e91998512f6e841c8b17c906be4635160571836cf66fb91f57 uki|f22e3cc452040ec0b58e5030bcf7faef80f0ff076dc91c272897382e7cdd1c3f",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=quay.io/fedora/fedora-bootc:44"
             ],
@@ -302,20 +388,27 @@ source: tests/golden/harness.rs
         "path": "base-image/fedora-bootc-44",
         "defined": null,
         "image": "quay.io/fedora/fedora-bootc:44",
-        "family": "fedora",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
         "provides": [
+          "rpm",
+          "fedora",
           "bootupctl",
           "luks-initramfs",
           "bootc"
         ],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": []
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "bootc",
+        "bootupctl",
+        "fedora",
+        "luks-initramfs",
+        "rpm"
+      ],
       "targets": [
         {
           "name": "plain",
@@ -327,6 +420,42 @@ source: tests/golden/harness.rs
           "default": false,
           "pr": false,
           "components": [
+            {
+              "path": "base-image/fedora-bootc-44",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "rpm",
+                "fedora",
+                "bootupctl",
+                "luks-initramfs",
+                "bootc",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "2fb91c05301eb3e91998512f6e841c8b17c906be4635160571836cf66fb91f57",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "plain",
               "variant": null,
@@ -342,7 +471,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -357,7 +486,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -371,11 +500,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/plain/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "fedora",
             "base": "quay.io/fedora/fedora-bootc:44",
             "args": [
               "TARGET=plain",
-              "COMPONENT_HASHES=",
+              "COMPONENT_HASHES=base-image/fedora-bootc-44|2fb91c05301eb3e91998512f6e841c8b17c906be4635160571836cf66fb91f57",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=quay.io/fedora/fedora-bootc:44"
             ],

@@ -6,6 +6,17 @@ source: tests/golden/harness.rs
         library, and declares it in `libraries` under the name a seeded
         repository reads it by
 
+  x `base-image/fedora-bootc-44` is in no collection the seed can name
+   ,-[tests/repos/broken-seed/components/example.kdl:5:9]
+ 4 |     base-image {
+ 5 |         fedora-bootc-44
+   :         ^^^^^^^|^^^^^^^
+   :                `-- `buildc-org` is not declared in `libraries`
+ 6 |     }
+   `----
+  help: a seed lists a component by name and nothing else, so one nothing can
+        import leaves a seeded repository unbuildable
+
   x `core/hello` is in no collection the seed can name
     ,-[tests/repos/broken-seed/components/example.kdl:9:9]
   8 |     core {

@@ -30,7 +30,7 @@ pub struct Graph<'a> {
     caps: BTreeMap<&'a str, Cap>,
     overrides: Vec<(&'a str, &'a str)>,
     imports: Vec<(&'a str, &'a str)>,
-    suppressed: Vec<(&'a str, Vec<&'a str>)>,
+    skipped: Vec<(&'a str, &'a [crate::model::image::Provided])>,
 }
 
 pub fn of(image: &Image) -> Graph<'_> {
@@ -40,7 +40,7 @@ pub fn of(image: &Image) -> Graph<'_> {
         caps: BTreeMap::new(),
         overrides: Vec::new(),
         imports: Vec::new(),
-        suppressed: Vec::new(),
+        skipped: Vec::new(),
     };
 
     if let Some(base) = &image.base {
@@ -103,12 +103,7 @@ pub fn of(image: &Image) -> Graph<'_> {
         graph.cap(name).provider = provider;
     }
 
-    let importers = image
-        .base
-        .iter()
-        .map(|base| (base.path.as_str(), &base.imports))
-        .chain(image.components().map(|m| (m.path.as_str(), &m.imports)));
-    for (by, imports) in importers {
+    for (by, imports) in image.components().map(|m| (m.path.as_str(), &m.imports)) {
         for import in imports {
             let edge = (import.path.as_str(), by);
             let built = image.entries.iter().any(|entry| entry.path == import.path);
@@ -118,15 +113,10 @@ pub fn of(image: &Image) -> Graph<'_> {
         }
     }
 
-    for component in image.suppressed.iter().filter_map(|e| e.component.as_ref()) {
-        graph.suppressed.push((
-            &component.path,
-            component
-                .provides
-                .iter()
-                .map(|decl| decl.name.as_str())
-                .collect(),
-        ));
+    for skipped in &image.skipped {
+        graph
+            .skipped
+            .push((skipped.entry.path.as_str(), skipped.by.as_slice()));
     }
 
     graph
@@ -150,11 +140,7 @@ impl<'a> Graph<'a> {
     }
 
     fn node(&mut self, component: &'a Component) -> usize {
-        if let Some(index) = self
-            .nodes
-            .iter()
-            .position(|n| n.id != BASE && n.name == component.path)
-        {
+        if let Some(index) = self.at(&component.path) {
             return index;
         }
         self.nodes.push(Node {
@@ -226,11 +212,11 @@ impl<'a> Graph<'a> {
                 })),
             ),
             (
-                "suppressed",
-                Json::array(self.suppressed.iter().map(|(component, provides)| {
+                "skipped",
+                Json::array(self.skipped.iter().map(|(component, by)| {
                     Json::object([
                         ("component", Json::string(*component)),
-                        ("provides", Json::strings(provides.iter().copied())),
+                        ("by", crate::emit::plan::present_from(by)),
                     ])
                 })),
             ),
@@ -287,15 +273,21 @@ impl<'a> Graph<'a> {
                     .collect(),
             }));
         }
-        if !self.suppressed.is_empty() {
+        if !self.skipped.is_empty() {
             tables.push(Part::Table(Table {
-                title: "Suppressed".to_string(),
-                header: &["Component", "Provides"],
+                title: "Skipped".to_string(),
+                header: &["Component", "Present from"],
                 rows: self
-                    .suppressed
+                    .skipped
                     .iter()
-                    .map(|(component, provides)| {
-                        (vec![(*component).to_string(), provides.join(", ")], false)
+                    .map(|(component, by)| {
+                        (
+                            vec![
+                                (*component).to_string(),
+                                present(by, |name| name.to_string()),
+                            ],
+                            false,
+                        )
                     })
                     .collect(),
             }));
@@ -377,16 +369,16 @@ impl<'a> Graph<'a> {
             }
         }
 
-        if !self.suppressed.is_empty() {
+        if !self.skipped.is_empty() {
             out.push_str(
-                "\n## Suppressed\n\n\
-                 The base already provides everything these declare, so nothing builds\n\
-                 them.\n\n\
-                 | Component | Provides |\n|---|---|\n",
+                "\n## Skipped\n\n\
+                 Each of these components marks its capabilities `replace=#false`. The base or\n\
+                 an earlier component provides every one of them. Nothing builds a skipped\n\
+                 component.\n\n\
+                 | Component | Present from |\n|---|---|\n",
             );
-            for (component, provides) in &self.suppressed {
-                let provides: Vec<String> = provides.iter().map(|name| code(name)).collect();
-                let _ = writeln!(out, "| {} | {} |", code(component), provides.join(", "));
+            for (component, by) in &self.skipped {
+                let _ = writeln!(out, "| {} | {} |", code(component), present(by, code));
             }
         }
 
@@ -462,4 +454,11 @@ fn kind(cap: &Cap) -> &'static str {
 
 fn code(text: &str) -> String {
     format!("`{text}`")
+}
+
+fn present(by: &[crate::model::image::Provided], show: impl Fn(&str) -> String) -> String {
+    by.iter()
+        .map(|held| format!("{} from {}", show(&held.capability), show(&held.provider)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

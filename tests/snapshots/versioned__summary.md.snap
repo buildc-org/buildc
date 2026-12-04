@@ -1,10 +1,11 @@
 ---
 source: tests/golden/harness.rs
 ---
-5 components.
+6 components.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image/pinned-base` |  |  |  |  |
 | `core/needs` |  |  |  |  |
 | `core/tools` |  |  |  |  |
 | `core/needs-build-tool` |  |  |  |  |

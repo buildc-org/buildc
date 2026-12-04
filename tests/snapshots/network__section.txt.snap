@@ -14,9 +14,18 @@ RUN if [ -L /usr/local ]; then mv /usr/local /usr/local.bak && \
     mkdir -p /usr/local/bin /usr/local/etc /usr/local/games /usr/local/include \
     /usr/local/lib /usr/local/lib64 /usr/local/libexec /usr/local/share /usr/local/src; fi
 
+# ---- base-image/fedora-bootc-44 ----
+RUN --network=none --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
+    --mount=type=bind,from=ctx,source=/generated/network/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
+    --mount=type=bind,from=ctx,source=/generated/network/components/base-image/fedora-bootc-44.sh,target=/generated/network/components/base-image/fedora-bootc-44.sh \
+    --mount=type=cache,target=/var/cache \
+    --mount=type=cache,target=/var/log \
+    --mount=type=tmpfs,target=/tmp \
+    bash /generated/network/components/base-image/fedora-bootc-44.sh
+
 # ---- core/tools ----
 RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/network/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/network/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/network/packages/core/tools.sh,target=/generated/network/packages/core/tools.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -25,7 +34,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
 
 RUN --network=none --mount=type=bind,from=ctx,source=/generated/network/components/core/tools,target=/ctx/components/core/tools \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/network/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/network/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/network/components/core/tools.sh,target=/generated/network/components/core/tools.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -35,7 +44,7 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/network/componen
 # ---- core/fetcher ----
 RUN --mount=type=bind,from=ctx,source=/generated/network/components/core/fetcher,target=/ctx/components/core/fetcher \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/network/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/network/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/network/components/core/fetcher.sh,target=/generated/network/components/core/fetcher.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -53,9 +62,6 @@ RUN true
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 
-# ---- base family ----
-ARG FAMILY=fedora
-
 # ---- image identity ----
 ARG IMAGE_ID="network"
 ARG IMAGE_REGISTRY=""
@@ -67,7 +73,7 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/network/finalize
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/network/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/network/finalize.sh
 
 
 COPY --from=ctx /generated/plan.json /usr/share/buildc/manifest.json

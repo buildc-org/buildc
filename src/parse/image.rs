@@ -56,47 +56,59 @@ pub(crate) const CONFORMS: Node = Node::new("conforms", "The benchmark profile t
         `audit { enforce #true }` is set."]);
 
 #[rustfmt::skip]
-pub(crate) const INSTALL: Node = Node::new("install", "What the installer lays down if the answer of the base family is not the one that the build wants.")
-    .about("The block answers the install questions that the base family leaves open. If \
-        neither the family nor a UKI seal settles an answer, then the build has no \
-        install media unless the block gives it.")
+pub(crate) const INSTALL_FILESYSTEM: Node = Node::new("filesystem", "The root filesystem that the installer formats.").example("\"btrfs\"")
+    .arg(Arg::One(FILESYSTEMS), Say::new("`{}` is not a filesystem the installer formats",
+        "not a filesystem",
+        "the installer auto-partitions `xfs`, `ext4` and `btrfs`"))
+    .once("")
+    .props(&[], Say::new("unknown filesystem property `{}`", "not part of the schema",
+        "`filesystem` takes only its filesystem name"));
+
+#[rustfmt::skip]
+pub(crate) const INSTALL_COMPOSEFS: Node = Node::new("composefs", "Whether the install seals the deployment.").example("#true")
+    .arg(Arg::Bool, Say::new("`composefs` needs #true or #false", "not a boolean",
+        "`composefs #true` passes `--composefs-backend`, which needs a \
+         filesystem with fs-verity"))
+    .once("");
+
+#[rustfmt::skip]
+pub(crate) const INSTALL_GENERIC_IMAGE: Node = Node::new("generic-image", "Whether the install skips the bootupd check.").example("#false")
+    .arg(Arg::Bool, Say::new("`generic-image` needs #true or #false", "not a boolean",
+        "`generic-image #true` passes `--generic-image`, which a base packaging \
+         no bootupd needs or the install aborts"))
+    .once("");
+
+#[rustfmt::skip]
+pub(crate) const INSTALL_ADMIN_GROUP: Node = Node::new("admin-group", "The group that the installer creates an administrator in.").example("\"wheel\"")
+    .arg(Arg::Str, Say::new("`admin-group` needs a group name", "no group given",
+        "`admin-group \"wheel\"`; `useradd` refuses the whole call when a listed \
+         group is missing on the target, so this names one"))
+    .once("");
+
+#[rustfmt::skip]
+pub(crate) const INSTALL: Node = Node::new("install", "What the installer lays down where the build's answer differs from the base's.")
+    .about("The block answers the install questions that the base leaves open, and its \
+        answers replace the base's. If neither the base nor a UKI seal settles an answer, \
+        then the build has no install media unless the block gives it.")
     .scaffolds(&["bootloader"])
     .arg(Arg::None, Say::new("`install` takes no argument", "the declarations belong in the block",
         "`install { filesystem \"btrfs\" }`"))
     .once("a build is installed one way")
     .empty(Say::new("`install` declares nothing", "empty block",
-        "omit the block to take the family's filesystem and no separate `/var`"))
+        "omit the block to take the base's answers"))
     .children(&[
-        Node::new("filesystem", "The root filesystem that the installer formats in place of the one that the base family settles.").example("\"btrfs\"")
-            .arg(Arg::One(FILESYSTEMS), Say::new("`{}` is not a filesystem the installer formats",
-                "not a filesystem",
-                "the installer auto-partitions `xfs`, `ext4` and `btrfs`"))
-            .once("")
-            .props(&[], Say::new("unknown filesystem property `{}`", "not part of the schema",
-                "`filesystem` takes only its filesystem name")),
-        Node::new("composefs", "Whether the install seals the deployment, which replaces the answer of the base family.").example("#true")
-            .arg(Arg::Bool, Say::new("`composefs` needs #true or #false", "not a boolean",
-                "`composefs #true` passes `--composefs-backend`, which needs a \
-                 filesystem with fs-verity"))
-            .once(""),
-        Node::new("generic-image", "Whether the install skips the bootupd check, which replaces the answer of the base family.").example("#false")
-            .arg(Arg::Bool, Say::new("`generic-image` needs #true or #false", "not a boolean",
-                "`generic-image #true` passes `--generic-image`, which a base packaging \
-                 no bootupd needs or the install aborts"))
-            .once(""),
-        Node::new("admin-group", "The group that the installer creates an administrator in, which replaces the group of the base family.").example("\"wheel\"")
-            .arg(Arg::Str, Say::new("`admin-group` needs a group name", "no group given",
-                "`admin-group \"wheel\"`; `useradd` refuses the whole call when a listed \
-                 group is missing on the target, so this names one"))
-            .once(""),
+        INSTALL_FILESYSTEM,
+        INSTALL_COMPOSEFS,
+        INSTALL_GENERIC_IMAGE,
+        INSTALL_ADMIN_GROUP,
         Node::new("bootloader", "The bootloader that the installer installs. The catalog entry of the base lists the bootloaders that the base carries.")
-            .about("No family answers this row, so the block declares a bootloader unless a \
-                UKI seal settles it as `systemd`.")
+            .about("The base lists the bootloaders that it can install. The block picks one \
+                unless a UKI seal settles it as `systemd`.")
             .example("\"grub2\"")
             .arg(Arg::One(BOOTLOADERS), Say::new("`{}` is not a bootloader the installer installs",
                 "not a bootloader",
-                "the installer writes `grub2` or `systemd`; no family answers this. \
-                 A build without it has no install media"))
+                "the installer writes `grub2` or `systemd`. A build without it has no \
+                 install media"))
             .once(""),
     ], Say::new("unknown node `{}` in install", "not part of the schema",
         "an install block accepts `filesystem`, `composefs`, `generic-image`, `admin-group` \
@@ -330,7 +342,8 @@ impl Image {
             layout: None,
             allows: Vec::new(),
             entries: Vec::new(),
-            suppressed: Vec::new(),
+            skipped: Vec::new(),
+            presence: std::collections::BTreeMap::new(),
             outside,
             span: Span::default(),
             fields: Vec::new(),
@@ -341,17 +354,18 @@ impl Image {
 
     pub(crate) fn check_layout(&self, issues: &mut Issues) {
         let (Some(layout), Some(base)) = (&self.layout, &self.base) else {
+            self.check_sealed_xfs(issues);
             return;
         };
         let src = &layout.src;
         let uki = self.seals_uki();
-        let missing = crate::emit::recipe::unanswered(&base.family, Some(layout), uki);
+        let missing = crate::emit::recipe::unanswered(self.base_install(), Some(layout), uki);
         if missing == ["bootloader"] {
             issues.push(
                 Issue::new(format!("`{}` names no bootloader", self.id), src)
                     .at(layout.span, "no bootloader")
                     .help(
-                        "no family answers the bootloader: `bootloader \"grub2\"` here, from those \
+                        "the build picks its bootloader: `bootloader \"grub2\"` here, from those \
                          the base component lists",
                     ),
             );
@@ -360,11 +374,12 @@ impl Image {
                 Issue::new(format!("`{}` declares half an install block", self.id), src)
                     .at(layout.span, format!("no {}", missing.join(", ")))
                     .help(format!(
-                        "nothing here has measured how `{}` installs, so this build answers for \
-                     itself: an `install` block naming all of `filesystem`, `composefs`, \
-                     `generic-image`, `admin-group` and `bootloader` builds install media, and no \
-                     `install` block builds none",
-                        base.family
+                        "the base `{}` leaves these open. Declare them here. The base component's \
+                     `base` block can answer each one except the bootloader. A build that \
+                     answers all of \
+                     `filesystem`, `composefs`, `generic-image`, `admin-group` and `bootloader` \
+                     builds install media",
+                        base.path
                     )),
             );
         }
@@ -397,21 +412,29 @@ impl Image {
                 .help(format!("a UKI chain settles {}, composefs, generic-image and systemd-boot; drop those install rows or make them agree", crate::emit::recipe::UKI_FILESYSTEM)),
             );
         }
-        if layout.filesystem == "xfs"
-            && !uki
-            && crate::emit::recipe::seals(&base.family, Some(layout), uki)
-        {
+        self.check_sealed_xfs(issues);
+    }
+
+    fn check_sealed_xfs(&self, issues: &mut Issues) {
+        let (base, own) = (self.base_install(), self.layout.as_ref());
+        let uki = self.seals_uki();
+        let xfs =
+            crate::emit::recipe::told(base, own, |declared| &declared.filesystem) == Some("xfs");
+        let Some(at) = own.or(base) else {
+            return;
+        };
+        if xfs && !uki && crate::emit::recipe::seals(base, own, uki) {
             issues.push(
                 Issue::new(
                     format!("`{}` installs a sealed deployment onto xfs", self.id),
-                    src,
+                    &at.src,
                 )
-                .at(layout.span, "xfs has no fs-verity")
-                .help(format!(
-                    "the `{}` family installs with the composefs backend, which needs fs-verity: \
-                     declare `ext4` or `btrfs`, or drop `filesystem` and take the family's own",
-                    base.family
-                )),
+                .at(at.span, "xfs has no fs-verity")
+                .help(
+                    "the composefs backend needs fs-verity. Declare `filesystem \"ext4\"` or \
+                     `filesystem \"btrfs\"` in the build's `install` block, or declare \
+                     `composefs #false`",
+                ),
             );
         }
     }
@@ -527,7 +550,7 @@ mod tests {
         let root = repository(
             "semantic",
             text,
-            &[("x", "base \"x\" { family \"fedora\"; }\n")],
+            &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         let issues = crate::load(&root).issues;
         let _ = std::fs::remove_dir_all(&root);
@@ -574,6 +597,35 @@ mod tests {
         assert!(block_close("component \"/fedora\" {\n    a\n}\n", &root_chain("")).is_none());
     }
 
+    #[test]
+    fn a_sealed_deployment_onto_xfs_is_refused_wherever_each_answer_comes_from() {
+        let refused = |case: &str, composefs: &str, install: Option<&str>| {
+            let root = repository(
+                case,
+                "component \"/\" {\n x\n}\n",
+                &[(
+                    "x",
+                    &format!("provides \"bootc\"\nbase \"x\" {{\n filesystem \"xfs\"\n composefs {composefs}\n generic-image #false\n admin-group \"wheel\"\n bootloader \"grub2\"\n}}\n"),
+                )],
+            );
+            if let Some(install) = install {
+                installs(&root, install);
+            }
+            let found = crate::load(&root).issues.findings();
+            let _ = std::fs::remove_dir_all(&root);
+            found
+                .iter()
+                .any(|message| message.contains("installs a sealed deployment onto xfs"))
+        };
+        assert!(refused(
+            "xfs-build-seals",
+            "#false",
+            Some("composefs #true")
+        ));
+        assert!(refused("xfs-base-seals", "#true", None));
+        assert!(!refused("xfs-unsealed", "#false", None));
+    }
+
     fn uki_conflicts(case: &str, install: &str) -> bool {
         let root = repository(
             case,
@@ -581,7 +633,7 @@ mod tests {
             &[
                 (
                     "x",
-                    "base \"x\" { family \"fedora\"; }\nprovides \"bootc\"\n",
+                    "base \"x\"\nprovides \"rpm\" \"fedora\"\nprovides \"bootc\"\n",
                 ),
                 ("uki", "fragment position=\"tail\"\n"),
             ],
@@ -620,7 +672,7 @@ mod tests {
     fn an_inline_base_at_an_organising_directory_builds_on_its_reference() {
         let root = repository(
             "inline-base",
-            "component \"/\" {\n base-image digest=\"sha256:abc\" {\n  base \"quay.io/fedora/fedora-bootc:44\" { family \"fedora\"; }\n }\n}\n",
+            "component \"/\" {\n base-image digest=\"sha256:abc\" {\n  base \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n }\n}\n",
             &[("base-image/fedora-bootc", "base \"quay.io/fedora/fedora-bootc:44\"\n")],
         );
         let (list, issues) = List::load(&root);
@@ -632,7 +684,6 @@ mod tests {
             .expect("the definition is a base");
         assert_eq!(base.path, "base-image");
         assert_eq!(base.image, "quay.io/fedora/fedora-bootc:44@sha256:abc");
-        assert_eq!(base.family, "fedora");
         assert!(base.answers(crate::parse::component::BASE_IMAGE));
     }
 
@@ -642,7 +693,7 @@ mod tests {
             "inline-clash",
             "component \"/\" {\n x\n tools {\n  packages \"vim\"\n }\n}\n",
             &[
-                ("x", "base \"x\" { family \"fedora\"; }\n"),
+                ("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n"),
                 ("tools", "packages \"vim\"\n"),
             ],
         );
@@ -679,7 +730,7 @@ mod tests {
         let root = repository(
             "labels",
             "oci-labels {\n    keywords \"desktop\" \"kde\"\n    logo-url \"https://example.org/l.svg\"\n}\ncomponent \"/\" { x; }\n",
-            &[("x", "base \"x\" { family \"fedora\"; }\n")],
+            &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         let (list, issues) = List::load(&root);
         let _ = std::fs::remove_dir_all(&root);
@@ -749,7 +800,7 @@ mod tests {
             .iter()
             .map(|entry| entry.path.as_str())
             .collect();
-        assert_eq!(paths, ["image", "hardware/nvidia", "hardware/audio"]);
+        assert_eq!(paths, ["image", "x", "hardware/nvidia", "hardware/audio"]);
     }
 
     #[test]
@@ -773,7 +824,7 @@ mod tests {
     }
 
     fn resolved(case: &str, image: &str, dirs: &[(&str, &str)]) -> Vec<String> {
-        let mut all = vec![("x", "base \"x\" { family \"fedora\"; }\n")];
+        let mut all = vec![("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")];
         all.extend_from_slice(dirs);
         let root = repository(case, image, &all);
         let found = crate::load(&root).issues.findings();
@@ -793,7 +844,7 @@ mod tests {
         let root = repository(
             "bootc-only",
             "component \"/\" { x; }\n",
-            &[("x", "base \"x\" { family \"fedora\"; }\n")],
+            &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         installs(&root, "bootloader \"grub2\"");
         let found = crate::load(&root).issues.findings();
@@ -848,7 +899,7 @@ mod tests {
         let root = repository(
             "verify",
             "component \"/\" { x signed=#true identity=\"https://github.com/owner/repo/.github/workflows/image-build.yml@refs/heads/main\" }\n",
-            &[("x", "base \"x\" { family \"fedora\"; }\n")],
+            &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         let loaded = crate::load(&root);
         let found = loaded.issues.findings();
@@ -925,7 +976,7 @@ mod tests {
         let root = repository(
             "seed-inline",
             "component \"/\" {\n x\n tools {\n  packages \"vim\"\n }\n}\n",
-            &[("x", "base \"x\" { family \"fedora\"; }\n")],
+            &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         std::fs::write(
             root.join("repo.kdl"),
@@ -944,15 +995,14 @@ mod tests {
     fn a_segment_argument_names_where_its_value_belongs() {
         let root = repository(
             "segment-help",
-            "component \"/\" {\n x\n id \"y\"\n name \"z\"\n family \"f\"\n}\n",
-            &[("x", "base \"x\" { family \"fedora\"; }\n")],
+            "component \"/\" {\n x\n id \"y\"\n name \"z\"\n}\n",
+            &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         let helps = crate::load(&root).issues.helps();
         let _ = std::fs::remove_dir_all(&root);
         for wanted in [
             "the build name in `repo.kdl` is the image's published name",
             "the os-release fields are options of the `os-release` component",
-            "`family` belongs in the `base` block",
         ] {
             assert!(
                 helps.iter().any(|help| help.contains(wanted)),
@@ -969,7 +1019,7 @@ mod tests {
             "seed-lists",
             "component \"/\" {\n x\n tools\n}\n",
             &[
-                ("x", "base \"x\" { family \"fedora\"; }\n"),
+                ("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n"),
                 ("tools", "description \"Tools\"\n"),
             ],
         );
@@ -983,14 +1033,27 @@ mod tests {
         let declares = repository(
             "seed-declares",
             "packages \"vim\"\ncomponent \"/\" {\n x\n}\n",
-            &[("x", "base \"x\" { family \"fedora\"; }\n")],
+            &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         std::fs::write(declares.join("repo.kdl"), seed)
             .expect("the temporary directory is writable");
         let declaring = List::load(&declares).1.findings();
         let _ = std::fs::remove_dir_all(&declares);
+        let ships = repository(
+            "seed-ships",
+            "component \"/\" {\n x\n}\n",
+            &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
+        );
+        std::fs::write(ships.join("repo.kdl"), seed).expect("the temporary directory is writable");
+        std::fs::create_dir_all(ships.join("components/image/files/etc"))
+            .expect("the temporary directory is writable");
+        std::fs::write(ships.join("components/image/files/etc/image"), "x\n")
+            .expect("the temporary directory is writable");
+        let shipping = List::load(&ships).1.findings();
+        let _ = std::fs::remove_dir_all(&ships);
         assert!(listing.is_empty(), "{listing:?}");
         holds(&declaring, refusal);
+        holds(&shipping, refusal);
     }
 
     #[test]

@@ -1,9 +1,0 @@
----
-source: tests/golden/harness.rs
----
-2 components.
-
-| Component | Description | Options | Satisfies | Refuses |
-| --- | --- | --- | --- | --- |
-| `apps/browser` | A flatpak application, which the base satisfies the runtime for |  |  |  |
-| `suppressed` |  |  |  |  |

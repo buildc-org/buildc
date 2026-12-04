@@ -4,7 +4,7 @@ description "Installs flatpak and enables the remotes an image asks for"
 
 targets "fedora"
 
-provides "flatpak" witness="/usr/bin/flatpak"
+provides "flatpak" witness="/usr/bin/flatpak" replace=#false
 
 option "remotes" type="list" {
     description "Remotes to enable"

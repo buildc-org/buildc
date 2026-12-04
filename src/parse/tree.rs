@@ -81,8 +81,7 @@ pub(crate) const SEGMENT: Node = Node::new("", "One part of a component path, wh
     .example("desktop-environment")
     .props(PROPS, Say::NONE)
     .notes(&[
-        "In a manifest, a segment inside an `on` block builds only on the families that the \
-         gate names.",
+        "In a manifest, a segment inside an `on` block builds only where the gate applies.",
         "A segment is read below the current context. At the top of a manifest the context is \
          the component's own path, and `component \"<path>\"` sets another.",
         "A component that another component defines inline must have no manifest file. \

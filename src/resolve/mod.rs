@@ -10,8 +10,11 @@ pub mod workflow;
 
 use collect::Collection;
 
-pub fn targets(declared: &[String], family: &str) -> bool {
-    family.is_empty() || declared.is_empty() || declared.iter().any(|has| has == family)
+pub fn targets(declared: &[String], present: &[impl AsRef<str>]) -> bool {
+    declared.is_empty()
+        || declared
+            .iter()
+            .any(|target| present.iter().any(|has| meets(has.as_ref(), target)))
 }
 
 pub fn meets(declared: &str, required: &str) -> bool {

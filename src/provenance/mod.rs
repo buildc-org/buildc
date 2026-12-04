@@ -5,6 +5,7 @@ pub mod origins;
 pub mod repo_lock;
 
 use crate::diag::Span;
+use crate::model::component::Phase;
 use common::json::Json;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -129,24 +130,6 @@ const FETCHES: [&str; 8] = [
     "go install",
 ];
 
-const SCRIPTS: [&str; 3] = [
-    crate::layout::SCRIPT,
-    crate::layout::PACKAGES_SCRIPT,
-    crate::layout::FINALIZE_SCRIPT,
-];
-
-fn scripts() -> Vec<String> {
-    SCRIPTS
-        .iter()
-        .map(|name| name.to_string())
-        .chain(
-            crate::layout::FAMILY_DIRS
-                .iter()
-                .flat_map(|(gated, _)| SCRIPTS.iter().map(move |name| format!("{gated}/{name}"))),
-        )
-        .collect()
-}
-
 pub fn check_fetch(
     component: &crate::model::component::Component,
     dir: &std::path::Path,
@@ -155,8 +138,11 @@ pub fn check_fetch(
     if !component.assets.is_empty() {
         return;
     }
-    for script in scripts() {
-        let Ok(text) = std::fs::read_to_string(dir.join(&script)) else {
+    let scripts = [Phase::Script, Phase::Packages, Phase::Finalize]
+        .into_iter()
+        .flat_map(|phase| component.paths(phase));
+    for script in scripts {
+        let Ok(text) = std::fs::read_to_string(dir.join(script)) else {
             continue;
         };
         let Some(verb) = FETCHES.into_iter().find(|verb| {
@@ -204,7 +190,6 @@ pub fn check_network(
              script step for"
         }
     };
-    let base_family = image.family();
     use crate::diag::Issue;
     for entry in &image.entries {
         let Some(component) = entry.component.as_ref() else {
@@ -276,7 +261,11 @@ pub fn check_network(
                     );
                 }
                 let dir = entry.dir(root);
-                if let Some((script, verb)) = installer(&dir, base_family) {
+                let scripts: Vec<&str> = component
+                    .paths(Phase::Script)
+                    .chain(component.paths(Phase::Finalize))
+                    .collect();
+                if let Some((script, verb)) = installer(&dir, &scripts) {
                     issues.push(
                         Issue::new(
                             format!(
@@ -320,27 +309,18 @@ const HELPERS: [&str; 6] = [
     "ensure_checkpolicy",
 ];
 
-fn installer(dir: &std::path::Path, base_family: &str) -> Option<(String, &'static str)> {
-    let roots = std::iter::once(String::new()).chain(
-        crate::layout::family_dirs(dir, base_family)
-            .into_iter()
-            .map(|gated| format!("{gated}/")),
-    );
-    let script_step = [crate::layout::SCRIPT, crate::layout::FINALIZE_SCRIPT];
-    for root in roots {
-        for name in script_step {
-            let script = format!("{root}{name}");
-            let Ok(text) = std::fs::read_to_string(dir.join(&script)) else {
-                continue;
-            };
-            let found = MANAGERS.into_iter().chain(HELPERS).find(|verb| {
-                text.lines()
-                    .map(str::trim_start)
-                    .any(|line| !line.starts_with('#') && reaches(line, verb))
-            });
-            if let Some(verb) = found {
-                return Some((script, verb));
-            }
+fn installer(dir: &std::path::Path, scripts: &[&str]) -> Option<(String, &'static str)> {
+    for script in scripts {
+        let Ok(text) = std::fs::read_to_string(dir.join(script)) else {
+            continue;
+        };
+        let found = MANAGERS.into_iter().chain(HELPERS).find(|verb| {
+            text.lines()
+                .map(str::trim_start)
+                .any(|line| !line.starts_with('#') && reaches(line, verb))
+        });
+        if let Some(verb) = found {
+            return Some(((*script).to_string(), verb));
         }
     }
     None
@@ -438,9 +418,10 @@ mod tests {
             "dnf5 install -y vim\n",
         )
         .unwrap();
-        let in_packages = installer(&dir, "fedora");
+        let scripts = [crate::layout::SCRIPT, crate::layout::FINALIZE_SCRIPT];
+        let in_packages = installer(&dir, &scripts);
         std::fs::write(dir.join(crate::layout::SCRIPT), "dnf5 install -y vim\n").unwrap();
-        let in_script = installer(&dir, "fedora");
+        let in_script = installer(&dir, &scripts);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(in_packages, None);
         assert_eq!(in_script, Some(("component.sh".to_string(), "dnf5 ")));

@@ -1,10 +1,11 @@
 ---
 source: tests/golden/harness.rs
 ---
-4 components.
+5 components.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image/fedora-bootc-44` |  |  |  |  |
 | `core/menu` | Assembles every contributed justfile fragment into one file |  |  |  |
 | `core/power` | Power recipes, contributed to the menu after the defaults |  |  |  |
 | `core/network` | Network recipes, contributed to the menu before the defaults |  |  |  |

@@ -1,5 +1,8 @@
 gschema-version 1
 base "example.invalid/fuzz:1" {
-    family "fedora"
+    filesystem "xfs"
+    composefs #false
+    generic-image #false
+    admin-group "wheel"
     bootloader "grub2"
 }

@@ -1,10 +1,12 @@
 use crate::layout;
 use std::path::PathBuf;
 
+pub const NAME: &str = "build-record.sh";
+
 pub fn path() -> PathBuf {
     PathBuf::from(layout::GENERATED)
         .join(layout::LIB)
-        .join("build-record.sh")
+        .join(NAME)
 }
 
 pub fn script() -> String {

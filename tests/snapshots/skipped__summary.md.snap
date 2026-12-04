@@ -1,0 +1,10 @@
+---
+source: tests/golden/harness.rs
+---
+3 components.
+
+| Component | Description | Options | Satisfies | Refuses |
+| --- | --- | --- | --- | --- |
+| `base-image/bazzite-stable` |  |  | `cis-fedora: 1.1.1.1, 4.1.3.1` |  |
+| `apps/browser` | A flatpak application whose runtime the base satisfies |  |  |  |
+| `skipped` |  |  |  |  |

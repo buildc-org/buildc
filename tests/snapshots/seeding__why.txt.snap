@@ -29,9 +29,9 @@ example
 
 ## What it declares to install
 
-| Family | Packages | Enabled repository |
-| --- | --- | --- |
-| `fedora` | `flatpak` | default |
+| Packages | Enabled repository |
+| --- | --- |
+| `flatpak` | default |
 
 ## What it claims
 
@@ -53,7 +53,7 @@ Nothing. It declares no `asset`.
 
 ## Third-party repositories
 
-None. It declares no `copr` and ships no `repo.sh` file.
+None. It ships no repository script.
 
 ==== json
 {
@@ -62,7 +62,8 @@ None. It declares no `copr` and ships no `repo.sh` file.
   "images": [
     "example"
   ],
-  "suppressed": [],
+  "skipped": [],
+  "base_of": [],
   "imported_by": [],
   "provides": [
     {
@@ -72,9 +73,9 @@ None. It declares no `copr` and ships no `repo.sh` file.
   ],
   "requires": [],
   "prefers": [],
+  "gates": [],
   "packages": [
     {
-      "family": "fedora",
       "names": [
         "flatpak"
       ],
@@ -82,7 +83,6 @@ None. It declares no `copr` and ships no `repo.sh` file.
     }
   ],
   "groups": [],
-  "coprs": [],
   "satisfies": [],
   "content": "2efca4872970d31a041abc336fff41cbd1d1249ba7846cc64d64df7a0d6a90bf",
   "built": null,
@@ -127,7 +127,7 @@ None. It declares no `copr` and ships no `repo.sh` file.
 }
 ==== unknown
   x `nosuch` is not a component this repository lists
-  help: components: example, fedora-family, flatpak, hello
+  help: components: fedora-bootc-44, example, fedora-family, flatpak, hello
 
 ==== from the baked manifest, with no repository
 # flatpak
@@ -146,9 +146,9 @@ example
 
 ## What it declares to install
 
-| Family | Packages | Enabled repository |
-| --- | --- | --- |
-| `fedora` | `flatpak` | default |
+| Packages | Enabled repository |
+| --- | --- |
+| `flatpak` | default |
 
 ## What it claims
 
@@ -170,10 +170,10 @@ Nothing. It declares no `asset`.
 
 ## Third-party repositories
 
-None. It declares no `copr` and ships no `repo.sh` file.
+None. It ships no repository script.
 
 ==== the names it knows
-example, fedora-family, flatpak, hello
+fedora-bootc-44, example, fedora-family, flatpak, hello
 ==== against a build record that disagrees
 
 

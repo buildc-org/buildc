@@ -1,5 +1,4 @@
 schema-version 1
 
-base "ghcr.io/someone/arch-bootc:latest" {
-    family "arch"
-}
+provides "arch"
+base "ghcr.io/someone/arch-bootc:latest"

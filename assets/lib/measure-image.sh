@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source /ctx/lib/version-helpers.sh
+source /ctx/lib/version.helper.sh
 
-: "${FAMILY:?measure-image: FAMILY is unset}"
 out=/usr/share/buildc/versions
 mkdir -p "${out%/*}"
 if [ "${RESET_VERSIONS:-}" = "1" ]; then
@@ -14,7 +13,7 @@ fi
 
 for entry in ${MEASURED:-}; do
     IFS='|' read -r component name package <<< "$entry"
-    version="$(query_installed "$FAMILY" "$package")" || {
+    version="$(query_installed "$package")" || {
         echo "buildc: \`$component\` provides \`$name\` from \`$package\`. The image has no such package." >&2
         exit 1
     }

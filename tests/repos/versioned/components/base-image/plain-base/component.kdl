@@ -2,6 +2,10 @@ schema-version 1
 
 requires "package-manager/dnf5" min="5.0"
 
+provides "rpm" "fedora"
 base "example.invalid/plain:1" {
-    family "fedora"
+    filesystem "xfs"
+    composefs #false
+    generic-image #false
+    admin-group "wheel"
 }

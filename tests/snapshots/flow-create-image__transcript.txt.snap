@@ -6,8 +6,8 @@ Buildc v{version}
 image name [example]
 Beta
 
-  1) quay.io/fedora/fedora-bootc:44 (upstream/base-image/fedora)  Fedora, as this collection describes it
-  2) example.invalid/collected:1 (upstream/base-image/collected)  A base only the collection knows about
+  1) example.invalid/collected:1 (upstream/base-image/collected)  A base only the collection knows about
+  2) quay.io/fedora/fedora-bootc:44 (upstream/base-image/fedora)  Fedora, as this collection describes it
 base image [1-2, 0 for none]: 2
 
 

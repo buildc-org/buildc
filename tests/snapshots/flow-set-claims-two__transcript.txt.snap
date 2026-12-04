@@ -1,6 +1,8 @@
 ---
 source: tests/golden/harness.rs
 ---
+Reading the rules from {crate}/tests/scap/datastream.xml.
+
   1) standard  Standard System Security Profile for Fedora
   2) ospp  Protection Profile for General Purpose Operating Systems
 SCAP profile [1-2, 0 for none]: standard

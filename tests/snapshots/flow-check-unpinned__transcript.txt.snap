@@ -5,5 +5,5 @@ Buildc v{version}
 
 buildc: `example` reads `base-image/fedora` from `buildc` at 111111111111, which repo.lock.kdl does not record; `buildc generate` records it
 buildc: `example` reads `fedora-family` from `buildc` at 111111111111, which repo.lock.kdl does not record; `buildc generate` records it
-buildc: 1 images, 2 components
+buildc: 1 images, 3 components
 ==== exit 0

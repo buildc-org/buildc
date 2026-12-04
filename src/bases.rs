@@ -14,9 +14,9 @@ pub fn catalog(root: &Path, sources: &[Collection]) -> Vec<BaseComponent> {
             ));
         }
     }
-    for (owner, tree) in trees {
-        for dir in crate::layout::member_dirs(&tree) {
-            let Ok(name) = dir.strip_prefix(&tree) else {
+    for (owner, tree) in &trees {
+        for dir in crate::layout::member_dirs(tree) {
+            let Ok(name) = dir.strip_prefix(tree) else {
                 continue;
             };
             let name = name.display().to_string();
@@ -28,7 +28,40 @@ pub fn catalog(root: &Path, sources: &[Collection]) -> Vec<BaseComponent> {
             }
         }
     }
+    for base in &mut bases {
+        for name in imported_provides(&trees, &base.imports) {
+            if !base.provides.contains(&name) {
+                base.provides.push(name);
+            }
+        }
+    }
     bases
+}
+
+fn imported_provides(
+    trees: &[(Option<String>, std::path::PathBuf)],
+    imports: &[String],
+) -> Vec<String> {
+    let mut todo = imports.to_vec();
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    while let Some(path) = todo.pop() {
+        if seen.contains(&path) {
+            continue;
+        }
+        seen.push(path.clone());
+        let Some(manifest) = trees
+            .iter()
+            .map(|(_, tree)| crate::layout::manifest_at(&tree.join(&path)))
+            .find(|manifest| manifest.is_file())
+        else {
+            continue;
+        };
+        let summary = crate::parse::component::summary(&manifest, &path);
+        out.extend(summary.provides);
+        todo.extend(summary.imports);
+    }
+    out
 }
 
 fn undigested(image: &str) -> &str {

@@ -166,11 +166,11 @@ impl Index {
             .collect()
     }
 
-    /// A provider that supplies `base-image` is a whole base and never fits as the component that adds one capability.
-    pub fn fitting(&self, capability: &str, family: &str) -> Vec<&Provider> {
+    pub fn fitting(&self, capability: &str, present: &[impl AsRef<str>]) -> Vec<&Provider> {
         self.of(capability)
             .into_iter()
-            .filter(|held| crate::resolve::targets(&held.declares.targets, family))
+            .filter(|held| crate::resolve::targets(&held.declares.targets, present))
+            // A base provides capabilities like any other component. An image holds one base. A base therefore never fits as the provider of a capability.
             .filter(|held| {
                 !held
                     .declares
@@ -181,8 +181,12 @@ impl Index {
             .collect()
     }
 
-    pub fn adapter(&self, capability: &str, family: &str) -> Option<&Provider> {
-        self.fitting(capability, family).into_iter().next()
+    pub fn first_fitting(
+        &self,
+        capability: &str,
+        present: &[impl AsRef<str>],
+    ) -> Option<&Provider> {
+        self.fitting(capability, present).into_iter().next()
     }
 
     pub fn declaring_key(&self, kind: &str) -> Vec<&Provider> {

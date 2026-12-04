@@ -37,16 +37,22 @@ source: tests/golden/harness.rs
         "path": "base-image/debian-forky",
         "defined": null,
         "image": "docker.io/library/debian:forky",
-        "family": "debian",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
-        "provides": [],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": []
+        "provides": [
+          "deb",
+          "debian"
+        ],
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "deb",
+        "debian",
+        "luks-initramfs"
+      ],
       "targets": [
         {
           "name": "deb",
@@ -58,6 +64,39 @@ source: tests/golden/harness.rs
           "default": true,
           "pr": true,
           "components": [
+            {
+              "path": "base-image/debian-forky",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "deb",
+                "debian",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "e9ea2a3877bab4db63d7d3f7b761a9f3b2862b15ed7fb7aef801ce7a3e4fa715",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "core/luks",
               "variant": null,
@@ -75,7 +114,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "21a6e25adeef2d1efa344af126df1d99848df546cb24396cf27ba7b815379304",
@@ -104,7 +143,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -119,7 +158,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -133,11 +172,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/deb/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "debian",
             "base": "docker.io/library/debian:forky",
             "args": [
               "TARGET=deb",
-              "COMPONENT_HASHES=core/luks|21a6e25adeef2d1efa344af126df1d99848df546cb24396cf27ba7b815379304",
+              "COMPONENT_HASHES=base-image/debian-forky|e9ea2a3877bab4db63d7d3f7b761a9f3b2862b15ed7fb7aef801ce7a3e4fa715 core/luks|21a6e25adeef2d1efa344af126df1d99848df546cb24396cf27ba7b815379304",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=docker.io/library/debian:forky"
             ],

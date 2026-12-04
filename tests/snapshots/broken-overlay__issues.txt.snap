@@ -74,6 +74,6 @@ source: tests/golden/harness.rs
  12 | mode "/etc/duplicate.conf" "0600"
  13 | mode "/etc/missing.conf" "0440"
     :      ^^^^^^^^^|^^^^^^^^^
-    :               `-- /etc/missing.conf is missing from every `files/`
+    :               `-- /etc/missing.conf is missing from every file tree
     `----
   help: shipping the overlay file is what makes its mode meaningful

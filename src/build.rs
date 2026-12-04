@@ -30,7 +30,6 @@ struct Prepared {
     containerfile: std::path::PathBuf,
     build_args: Vec<String>,
     validate: Vec<String>,
-    family: String,
     target: String,
     version: String,
     tags: Vec<String>,
@@ -50,7 +49,6 @@ pub fn run(root: &Path, opts: &Options) -> Result<Stopped, String> {
         containerfile,
         build_args,
         validate,
-        family,
         target,
         version,
         tags,
@@ -111,7 +109,6 @@ pub fn run(root: &Path, opts: &Options) -> Result<Stopped, String> {
                 containerfile: &containerfile,
                 build_args: &build_args,
                 validate: &validate,
-                family: &family,
                 target: &target,
                 tags: &tags,
                 labels: &labels,
@@ -286,7 +283,6 @@ fn prepare(root: &Path, opts: &Options) -> Result<Option<Prepared>, String> {
         containerfile: target.containerfile(),
         build_args,
         validate: target.validate(),
-        family: target.family(),
         target: target.name.clone(),
         version,
         tags,
@@ -405,7 +401,6 @@ struct Invocation<'a> {
     containerfile: &'a Path,
     build_args: &'a [String],
     validate: &'a [String],
-    family: &'a str,
     target: &'a str,
     tags: &'a [String],
     labels: &'a [String],
@@ -417,7 +412,6 @@ fn build_uki(root: &Path, invocation: &Invocation, secrets: &[Secret]) -> Result
         containerfile,
         build_args,
         validate,
-        family,
         target,
         tags,
         labels,
@@ -528,7 +522,7 @@ fn build_uki(root: &Path, invocation: &Invocation, secrets: &[Secret]) -> Result
                 "{sealed_tag} does not carry composefs={digest} on its UKI cmdline"
             ));
         }
-        validate_sealed(root, &sealed_tag, validate, family)
+        validate_sealed(root, &sealed_tag, validate)
     })();
     if let Err(err) = checked {
         remove_image(program, &sealed_tag);
@@ -573,7 +567,7 @@ pub fn validate(root: &Path, reference: &str, target: Option<&str>) -> Result<St
             tool.display()
         ));
     }
-    let argv = validate_argv(root, reference, &target.validate(), &target.family());
+    let argv = validate_argv(root, reference, &target.validate());
     let status = Command::new("podman")
         .args(&argv)
         .status()
@@ -584,13 +578,8 @@ pub fn validate(root: &Path, reference: &str, target: Option<&str>) -> Result<St
     Ok(Stopped::Built)
 }
 
-fn validate_sealed(
-    root: &Path,
-    tag: &str,
-    validate: &[String],
-    family: &str,
-) -> Result<(), String> {
-    let argv = validate_argv(root, tag, validate, family);
+fn validate_sealed(root: &Path, tag: &str, validate: &[String]) -> Result<(), String> {
+    let argv = validate_argv(root, tag, validate);
     let status = Command::new("podman")
         .args(&argv)
         .status()
@@ -601,7 +590,7 @@ fn validate_sealed(
     }
 }
 
-fn validate_argv(root: &Path, tag: &str, validate: &[String], family: &str) -> Vec<String> {
+fn validate_argv(root: &Path, tag: &str, validate: &[String]) -> Vec<String> {
     let tool = root.join(layout::MOUNTED);
     let mut argv: Vec<String> = vec![
         "run".to_string(),
@@ -618,7 +607,6 @@ fn validate_argv(root: &Path, tag: &str, validate: &[String], family: &str) -> V
     for pair in validate {
         argv.extend(["-e".to_string(), pair.clone()]);
     }
-    argv.extend(["-e".to_string(), format!("FAMILY={family}")]);
     argv.push(tag.to_string());
     argv.push("validate-image".to_string());
     argv
@@ -849,7 +837,6 @@ mod tests {
         let mut out = vec![
             prepared.backend.name().to_string(),
             prepared.containerfile.display().to_string(),
-            prepared.family,
             prepared.uki.to_string(),
         ];
         out.extend(prepared.build_args);
@@ -1127,7 +1114,7 @@ mod tests {
     #[test]
     fn the_seal_file_stops_at_the_tail() {
         let text = format!(
-            "ARG BASE\nFROM scratch AS rootfs\nRUN echo build\n{}\nARG FAMILY\nRUN /ctx/buildc validate-image\n",
+            "ARG BASE\nFROM scratch AS rootfs\nRUN echo build\n{}\nRUN /ctx/buildc validate-image\n",
             crate::emit::containerfile::TAIL_END
         );
         let seal = seal_containerfile(&text).expect("a tail section");
@@ -1139,17 +1126,11 @@ mod tests {
     #[test]
     fn validation_runs_the_sealed_image() {
         let root = Path::new("/repo");
-        let args = vec![
-            "FAMILY=fedora".to_string(),
-            "CONTRACT_FILES=a b".to_string(),
-        ];
-        let argv = validate_argv(root, "example:latest", &args, "fedora");
+        let args = vec!["CONTRACT_FILES=a b".to_string()];
+        let argv = validate_argv(root, "example:latest", &args);
         assert!(argv
             .windows(2)
             .any(|w| w[0] == "--entrypoint" && w[1] == "/ctx/buildc"));
-        assert!(argv
-            .windows(2)
-            .any(|w| w[0] == "-e" && w[1] == "FAMILY=fedora"));
         assert!(argv
             .windows(2)
             .any(|w| w[0] == "-e" && w[1] == "CONTRACT_FILES=a b"));

@@ -1,4 +1,3 @@
 My Editor
 A graphical editor
-fedora
 1 2

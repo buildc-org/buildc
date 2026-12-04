@@ -426,8 +426,8 @@ impl Conforms {
         };
         let image = &list.images[at];
 
-        let (content_name, family) = crate::scap::named_by(image.base.as_ref());
-        let path = crate::scap::content_path(content_name, family, datastream.as_deref())?;
+        let content_name = crate::scap::named_by(image.base.as_ref());
+        let path = crate::scap::content_path(content_name, datastream.as_deref())?;
         let content = crate::scap::content_of(&path)?;
         if content.profiles.is_empty() {
             return Err(format!(
@@ -626,6 +626,43 @@ impl Pin {
     }
 }
 
+fn content_of_builds(root: &Path, named: &str) -> Result<String, Error> {
+    let list = crate::load(root).list;
+    let read: BTreeSet<String> = list
+        .images
+        .iter()
+        .filter(|image| image.entries.iter().any(|entry| entry.path == named))
+        .map(|image| crate::scap::named_by(image.base.as_ref()).to_string())
+        .filter(|content| !content.is_empty())
+        .collect();
+    let (problem, candidates) = match read.len() {
+        1 => return Ok(read.into_iter().next().expect("one content")),
+        0 => (
+            format!("no build that reads SCAP content builds `{named}`"),
+            crate::bases::catalog(root, &list.libraries)
+                .into_iter()
+                .map(|base| base.scap_content)
+                .filter(|content| !content.is_empty())
+                .collect(),
+        ),
+        _ => (
+            format!("the builds of `{named}` read different SCAP content"),
+            read,
+        ),
+    };
+    let files: Vec<String> = candidates
+        .iter()
+        .map(|content| format!("`{}/{content}`", crate::scap::CONTENT))
+        .collect();
+    Err(Error::Invocation(match files.is_empty() {
+        true => format!("{problem}; give `--datastream <file>`"),
+        false => format!(
+            "{problem}; give `--datastream <file>` with one of {}",
+            files.join(", ")
+        ),
+    }))
+}
+
 pub const CLAIMS_BY_HAND: &str = "nothing can be asked here; write `satisfies { <benchmark> \
                                   \"<number>\" }` into the component, and `buildc scap content` \
                                   prints the datastream those numbers are read out of";
@@ -653,17 +690,11 @@ impl Claims {
             )));
         }
         let summary = parse::component::summary(&root.join(&file), named);
-        let family = match summary.targets.first() {
-            Some(family) => family.as_str(),
-            None if datastream.is_some() => "",
-            None => {
-                return Err(Error::Invocation(format!(
-                    "`{named}` declares no `targets` restriction, so it has no default SCAP \
-                     content; give `--datastream <file>`"
-                )))
-            }
+        let path = match datastream {
+            Some(path) => path,
+            None => crate::scap::content_path(&content_of_builds(root, named)?, None)?,
         };
-        let path = crate::scap::content_path("", family, datastream.as_deref())?;
+        say(&format!("Reading the rules from {}.\n\n", path.display()));
         let content = crate::scap::content_of(&path)?;
         if content.profiles.is_empty() {
             return Err(format!("{} carries no profile to claim against", path.display()).into());
@@ -1237,28 +1268,149 @@ mod tests {
         }
     }
 
-    #[test]
-    fn base_agnostic_claims_need_a_datastream() {
-        let root = std::env::temp_dir().join(format!("buildc-claims-any-{}", std::process::id()));
-        let component = root.join("components/editor");
-        std::fs::create_dir_all(&component).unwrap();
-        std::fs::write(
-            component.join(layout::MANIFEST_FILE),
-            "schema-version 1\n\npackages \"nano\"\n",
-        )
-        .unwrap();
-
-        let result = Claims::collect(&root, "editor", None, &Prompt::silent(), &mut |_| {});
-        let Err(err) = result else {
-            panic!("base-agnostic claims unexpectedly chose content");
+    fn claims_repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("buildc-claims-{name}-{}", std::process::id()));
+        let base = |image: &str, content: &str| {
+            format!(
+                "schema-version 1\n\nprovides \"rpm\"\nbase \"{image}\" {{\n    scap-content \"{content}\"\n}}\n"
+            )
         };
+        let fixed = [
+            (
+                "components/editor/component.kdl".to_string(),
+                "schema-version 1\n\npackages \"nano\"\n".to_string(),
+            ),
+            (
+                "components/base-image/fedora/component.kdl".to_string(),
+                base("quay.io/fedora/fedora-bootc:44", "ssg-fedora-ds.xml"),
+            ),
+            (
+                "components/base-image/alma/component.kdl".to_string(),
+                base(
+                    "quay.io/almalinuxorg/almalinux-bootc:10",
+                    "ssg-almalinux10-ds.xml",
+                ),
+            ),
+        ];
+        let given = files
+            .iter()
+            .map(|(path, text)| (path.to_string(), text.to_string()));
+        for (path, text) in fixed.into_iter().chain(given) {
+            crate::init::put(&root.join(path), &text).unwrap();
+        }
+        root
+    }
+
+    fn build_on(base: &str) -> String {
+        format!("schema-version 1\n\ncomponent \"/\" {{\n    base-image {{\n        {base}\n    }}\n    editor\n}}\n")
+    }
+
+    #[test]
+    fn claims_read_the_content_of_the_build_that_lists_the_component() {
+        let root = claims_repo(
+            "listed",
+            &[
+                ("repo.kdl", "schema-version 1\n\nbuilds {\n    one\n}\n"),
+                ("components/one.kdl", &build_on("fedora")),
+            ],
+        );
+        let read = content_of_builds(&root, "editor");
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            read.map_err(|err| err.message().to_string()).unwrap(),
+            "ssg-fedora-ds.xml"
+        );
+    }
+
+    #[test]
+    fn claims_skip_a_build_that_does_not_list_the_component() {
+        let root = claims_repo(
+            "other",
+            &[
+                ("repo.kdl", "schema-version 1\n\nbuilds {\n    one\n    two\n}\n"),
+                ("components/one.kdl", &build_on("fedora")),
+                (
+                    "components/two.kdl",
+                    "schema-version 1\n\ncomponent \"/\" {\n    base-image {\n        alma\n    }\n}\n",
+                ),
+            ],
+        );
+        let read = content_of_builds(&root, "editor");
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            read.map_err(|err| err.message().to_string()).unwrap(),
+            "ssg-fedora-ds.xml"
+        );
+    }
+
+    #[test]
+    fn claims_skip_a_build_where_the_component_yields() {
+        let root = claims_repo(
+            "yields",
+            &[
+                ("repo.kdl", "schema-version 1\n\nbuilds {\n    one\n    two\n}\n"),
+                ("components/one.kdl", &build_on("fedora")),
+                ("components/two.kdl", &build_on("alma")),
+                (
+                    "components/editor/component.kdl",
+                    "schema-version 1\n\nprovides \"extra\" replace=#false\npackages \"nano\"\n",
+                ),
+                (
+                    "components/base-image/alma/component.kdl",
+                    "schema-version 1\n\nprovides \"rpm\" \"extra\"\nbase \"quay.io/almalinuxorg/almalinux-bootc:10\" {\n    scap-content \"ssg-almalinux10-ds.xml\"\n}\n",
+                ),
+            ],
+        );
+        let read = content_of_builds(&root, "editor");
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            read.map_err(|err| err.message().to_string()).unwrap(),
+            "ssg-fedora-ds.xml"
+        );
+    }
+
+    #[test]
+    fn claims_refuse_a_component_that_no_build_builds_and_name_each_base_content() {
+        let root = claims_repo("unlisted", &[]);
+        let Err(err) = content_of_builds(&root, "editor") else {
+            panic!("an unlisted component unexpectedly read content");
+        };
+        std::fs::remove_dir_all(root).unwrap();
         assert!(
-            err.message().contains("has no default SCAP content")
-                && err.message().contains("--datastream <file>"),
+            err.message()
+                .contains("no build that reads SCAP content builds `editor`")
+                && err.message().contains("ssg-fedora-ds.xml")
+                && err.message().contains("ssg-almalinux10-ds.xml"),
             "{}",
             err.message()
         );
+    }
+
+    #[test]
+    fn claims_refuse_builds_that_read_different_content_and_name_both() {
+        let root = claims_repo(
+            "disagree",
+            &[
+                (
+                    "repo.kdl",
+                    "schema-version 1\n\nbuilds {\n    one\n    two\n}\n",
+                ),
+                ("components/one.kdl", &build_on("fedora")),
+                ("components/two.kdl", &build_on("alma")),
+            ],
+        );
+        let Err(err) = content_of_builds(&root, "editor") else {
+            panic!("disagreeing builds unexpectedly chose content");
+        };
         std::fs::remove_dir_all(root).unwrap();
+        assert!(
+            err.message().contains("read different SCAP content")
+                && err.message().contains("ssg-fedora-ds.xml")
+                && err.message().contains("ssg-almalinux10-ds.xml"),
+            "{}",
+            err.message()
+        );
     }
 
     #[test]

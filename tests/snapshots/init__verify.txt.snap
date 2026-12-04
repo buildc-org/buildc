@@ -2,7 +2,8 @@
 source: tests/golden/harness.rs
 ---
 ==== as generated
-  x `generated/example/components/fedora-family/lib/family.sh` is not there
+  x `generated/example/components/fedora-family/lib/packages.helper.sh` is not
+  | there
   help: run `buildc generate` and commit what it writes
 
 ==== edited by hand
@@ -16,7 +17,8 @@ source: tests/golden/harness.rs
    `----
   help: run `buildc generate` and commit what it writes
 
-  x `generated/example/components/fedora-family/lib/family.sh` is not there
+  x `generated/example/components/fedora-family/lib/packages.helper.sh` is not
+  | there
   help: run `buildc generate` and commit what it writes
 
 ==== gone, and one nobody claims
@@ -31,10 +33,10 @@ source: tests/golden/harness.rs
   x `generated/snapshot.json` is not what this repository generates
    ,-[generated/snapshot.json:2:1]
  1 | {
- 2 |   "root": "85969c4cf2a8b30154c9db6058a4aac1525c70beb2fb6c51e16c4b6374c44ec0",
+ 2 |   "root": "0ef1841531848aaac5be2cfd7a8b2b5cffa66f0ced996494fcda659d0d6193e9",
    : ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   :                                       `-- generated:   "root": "7efd698dcd84311702fbb9d045b9c8d641827ad42b444d3456ee4a3ba1e87ff5",
- 3 |   "files": 25
+   :                                       `-- generated:   "root": "13af228b1737449ceb8052f8edfea7ed6a8a217879573866751ab36b49b597fb",
+ 3 |   "files": 26
    `----
   help: run `buildc generate` and commit what it writes
 
@@ -51,6 +53,6 @@ source: tests/golden/harness.rs
 ==== and generated again
 smoke-test.yml is gone
 ==== never generated
-  x 25 generated files are not there
-  help: run `buildc generate` and commit what it writes; it writes all 25 of
+  x 26 generated files are not there
+  help: run `buildc generate` and commit what it writes; it writes all 26 of
         them

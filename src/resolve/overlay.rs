@@ -16,14 +16,16 @@ pub fn index(image: &Image) -> Index {
                 owners.push(index);
             }
         };
-        for path in &crate::parse::disk::shipped(&component.home) {
-            claim(path);
-        }
-        if let Some(variant) =
-            crate::layout::variant_home(&component.home, component.variant.as_deref())
-        {
-            for path in &crate::parse::disk::shipped(&variant) {
+        let variant = crate::layout::variant_home(&component.home, component.variant.as_deref());
+        for tree in component.paths(crate::model::component::Phase::Files) {
+            for path in &crate::parse::disk::shipped(&component.home.join(tree)) {
                 claim(path);
+            }
+            for path in variant
+                .iter()
+                .flat_map(|variant| crate::parse::disk::shipped(&variant.join(tree)))
+            {
+                claim(&path);
             }
         }
         for key in &component.keys {

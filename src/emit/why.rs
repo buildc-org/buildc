@@ -1,5 +1,4 @@
 use crate::emit::{Part, Table};
-use crate::layout;
 use crate::model::component::Component;
 use crate::model::image::{Image, List};
 use crate::provenance::Evidence;
@@ -36,10 +35,9 @@ impl Fetch {
     }
 }
 
-fn batches(declared: &[(String, Vec<String>, Option<String>)]) -> Json {
-    Json::array(declared.iter().map(|(family, names, repo)| {
+fn batches(declared: &[(Vec<String>, Option<String>)]) -> Json {
+    Json::array(declared.iter().map(|(names, repo)| {
         Json::object([
-            ("family", Json::string(family)),
             ("names", Json::strings(names.clone())),
             ("enablerepo", Json::optional(repo.clone())),
         ])
@@ -55,24 +53,64 @@ pub struct Why {
     pub provides: Vec<(String, Vec<String>)>,
     pub requires: Vec<(String, Option<String>)>,
     pub prefers: Vec<(String, String)>,
-    pub packages: Vec<(String, Vec<String>, Option<String>)>,
-    pub groups: Vec<(String, Vec<String>, Option<String>)>,
-    pub coprs: Vec<(String, String)>,
+    pub packages: Vec<(Vec<String>, Option<String>)>,
+    pub groups: Vec<(Vec<String>, Option<String>)>,
     pub satisfies: Vec<(String, Vec<String>)>,
+    pub gates: Vec<GateRow>,
     pub content: Option<String>,
     pub imported: Option<crate::provenance::origins::Origin>,
     pub modified: bool,
     pub built: Option<String>,
     pub fetches: Vec<Fetch>,
     pub repo: Option<Vec<String>>,
+    pub repo_scripts: Vec<String>,
     pub repo_read: bool,
-    pub suppressed: Vec<String>,
+    pub skipped: Vec<(String, Vec<crate::model::image::Provided>)>,
+    pub base_of: Vec<String>,
     pub scope: Scope,
     pub source: Option<(String, String)>,
     pub library: Option<String>,
     pub settings: Vec<Set>,
     pub variants: Vec<VariantSet>,
     pub image_fields: Vec<ImageFields>,
+}
+
+pub struct GateRow {
+    pub image: String,
+    pub gate: crate::model::component::Gate,
+    pub provider: Option<String>,
+}
+
+impl GateRow {
+    fn json(&self, image: bool) -> Json {
+        let mut fields = Vec::new();
+        if image {
+            fields.push(("image", Json::string(&self.image)));
+        }
+        fields.extend([
+            ("names", Json::strings(self.gate.names.clone())),
+            ("absent", Json::Bool(self.gate.absent)),
+            ("included", Json::Bool(self.gate.included)),
+            ("provider", Json::optional(self.provider.clone())),
+        ]);
+        Json::object(fields)
+    }
+}
+
+pub fn gate_rows(image: &Image, path: &str, component: &Component) -> Vec<GateRow> {
+    component
+        .gates
+        .iter()
+        .map(|gate| GateRow {
+            image: image.id.clone(),
+            gate: gate.clone(),
+            provider: image.settled_by(path, gate),
+        })
+        .collect()
+}
+
+pub fn gates_json(rows: &[GateRow]) -> Json {
+    Json::array(rows.iter().map(|row| row.json(false)))
 }
 
 pub struct VariantSet {
@@ -202,7 +240,7 @@ pub fn of(list: &List, path: &str) -> Option<Why> {
     let entry = list
         .images
         .iter()
-        .flat_map(|image| image.entries.iter().chain(&image.suppressed))
+        .flat_map(|image| image.listed())
         .find(|entry| entry.component.as_ref().is_some_and(|m| m.path == path))?;
     let component = entry.component.as_ref()?;
 
@@ -214,7 +252,12 @@ pub fn of(list: &List, path: &str) -> Option<Why> {
         modified: matches!((&component.imported, &component.content),
             (Some(copy), Some(content)) if copy.hash != *content),
         imported: component.imported.clone(),
-        repo: component.repo.then(|| repo_urls(&component.home)),
+        repo: component.repo.then(|| repo_urls(component)),
+        repo_scripts: component
+            .paths(crate::model::component::Phase::Repo)
+            .filter(|file| component.home.join(file).is_file())
+            .map(|file| format!("`components/{}/{file}`", component.path))
+            .collect(),
         repo_read: true,
         ..Why::default()
     };
@@ -228,7 +271,6 @@ pub fn of(list: &List, path: &str) -> Option<Why> {
     }
 
     for image in &list.images {
-        let family = image.family();
         let mut listed = false;
         for entry in &image.entries {
             if entry.path != path {
@@ -237,6 +279,7 @@ pub fn of(list: &List, path: &str) -> Option<Why> {
             listed = true;
             let built = image.id.clone();
             if let Some(component) = &entry.component {
+                why.gates.extend(gate_rows(image, path, component));
                 if let Some(variant) = &component.variant {
                     let set = VariantSet {
                         image: built.clone(),
@@ -273,31 +316,25 @@ pub fn of(list: &List, path: &str) -> Option<Why> {
         if image.component == path {
             why.image_fields.push(image_fields(image));
         }
-        let suppressed = image.suppressed.iter().any(|entry| entry.path == path);
-        if suppressed {
-            why.suppressed.push(image.id.clone());
+        if listed && image.is_base(path) {
+            why.base_of.push(image.id.clone());
         }
-        if listed || suppressed {
+        let skipped = image
+            .skipped
+            .iter()
+            .find(|skipped| skipped.entry.path == path);
+        if let Some(skipped) = skipped {
+            why.skipped.push((image.id.clone(), skipped.by.clone()));
+        }
+        if listed || skipped.is_some() {
             for (into, batches) in [
                 (&mut why.packages, &component.packages),
                 (&mut why.groups, &component.groups),
             ] {
-                for batch in batches.iter().filter(|batch| batch.family == family) {
-                    let declared = (
-                        batch.family.clone(),
-                        batch.packages.clone(),
-                        batch.enablerepo.clone(),
-                    );
+                for batch in batches {
+                    let declared = (batch.packages.clone(), batch.enablerepo.clone());
                     if !into.contains(&declared) {
                         into.push(declared);
-                    }
-                }
-            }
-            if family == "fedora" {
-                for copr in &component.coprs {
-                    let declared = (copr.name(), copr.url());
-                    if !why.coprs.contains(&declared) {
-                        why.coprs.push(declared);
                     }
                 }
             }
@@ -340,12 +377,10 @@ pub fn of(list: &List, path: &str) -> Option<Why> {
     Some(why)
 }
 
-fn repo_urls(at: &std::path::Path) -> Vec<String> {
-    let text: String = layout::FAMILY_DIRS
-        .iter()
-        .map(|(gated, _)| at.join(gated).join(crate::layout::REPO_SCRIPT))
-        .chain(std::iter::once(at.join(crate::layout::REPO_SCRIPT)))
-        .filter_map(|file| std::fs::read_to_string(file).ok())
+fn repo_urls(component: &Component) -> Vec<String> {
+    let text: String = component
+        .paths(crate::model::component::Phase::Repo)
+        .filter_map(|file| std::fs::read_to_string(component.home.join(file)).ok())
         .collect::<Vec<_>>()
         .join("\n");
     let mut out: Vec<String> = Vec::new();
@@ -365,7 +400,7 @@ pub fn known(list: &List) -> Vec<String> {
     let mut out: Vec<String> = list
         .images
         .iter()
-        .flat_map(|image| image.entries.iter().chain(&image.suppressed))
+        .flat_map(|image| image.listed())
         .map(|entry| entry.path.clone())
         .collect();
     out.sort();
@@ -392,18 +427,41 @@ impl Why {
         }
 
         out.push(Part::Heading("Where it is built".into()));
-        out.push(Part::Text(match self.suppressed.is_empty() {
+        out.push(Part::Text(match self.skipped.is_empty() {
             true => listed(&self.images),
             false => format!(
-                "{}. {} lists it and builds no layer for it: everything it provides, that base \
-                 already ships.",
+                "{}. {}",
                 match self.images.is_empty() {
                     true => "Nowhere".to_string(),
                     false => listed(&self.images),
                 },
-                listed(&self.suppressed),
+                self.skipped
+                    .iter()
+                    .map(|(image, by)| {
+                        let provided: Vec<String> = by
+                            .iter()
+                            .map(|held| {
+                                format!(
+                                    "`{}` already provides `{}`",
+                                    held.provider, held.capability
+                                )
+                            })
+                            .collect();
+                        format!(
+                            "{image} lists it and builds no layer for it because {}.",
+                            provided.join(" and ")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
             ),
         }));
+        if !self.base_of.is_empty() {
+            out.push(Part::Text(format!(
+                "It is the base of {}. Its layer builds first, right after the base image.",
+                listed(&self.base_of)
+            )));
+        }
         out.extend(
             self.imported_by
                 .iter()
@@ -530,6 +588,35 @@ impl Why {
             })),
         }
 
+        if !self.gates.is_empty() {
+            out.push(Part::Heading("What its gates include".into()));
+            out.push(Part::Table(Table {
+                title: String::new(),
+                header: &["Image", "Gate", "Included", "Settled by"],
+                rows: self
+                    .gates
+                    .iter()
+                    .map(|row| {
+                        (
+                            vec![
+                                format!("`{}`", row.image),
+                                format!("`{}`", row.gate.written()),
+                                match row.gate.included {
+                                    true => "yes".to_string(),
+                                    false => "no".to_string(),
+                                },
+                                match &row.provider {
+                                    Some(provider) => format!("`{provider}`"),
+                                    None => "nothing provides it".to_string(),
+                                },
+                            ],
+                            false,
+                        )
+                    })
+                    .collect(),
+            }));
+        }
+
         if !self.prefers.is_empty() {
             out.push(Part::Heading("What it prefers".into()));
             out.push(Part::Table(Table {
@@ -546,11 +633,8 @@ impl Why {
         if !self.packages.is_empty() || !self.groups.is_empty() {
             out.push(Part::Heading("What it declares to install".into()));
             for (header, declared) in [
-                (
-                    &["Family", "Packages", "Enabled repository"],
-                    &self.packages,
-                ),
-                (&["Family", "Groups", "Enabled repository"], &self.groups),
+                (&["Packages", "Enabled repository"], &self.packages),
+                (&["Groups", "Enabled repository"], &self.groups),
             ] {
                 if declared.is_empty() {
                     continue;
@@ -560,10 +644,9 @@ impl Why {
                     header: header.as_slice(),
                     rows: declared
                         .iter()
-                        .map(|(family, names, repo)| {
+                        .map(|(names, repo)| {
                             (
                                 vec![
-                                    format!("`{family}`"),
                                     names
                                         .iter()
                                         .map(|name| format!("`{name}`"))
@@ -670,30 +753,15 @@ impl Why {
         }
 
         out.push(Part::Heading("Third-party repositories".into()));
-        if !self.coprs.is_empty() {
-            out.push(Part::Text(
-                "It enables these COPR repositories, each disabled again so it is on for the install and not in the shipped image."
-                    .into(),
-            ));
-            out.push(Part::Table(Table {
-                title: String::new(),
-                header: &["COPR", "URL"],
-                rows: self
-                    .coprs
-                    .iter()
-                    .map(|(id, url)| (vec![id.clone(), url.clone()], false))
-                    .collect(),
-            }));
-        }
         match &self.repo {
-            None if self.coprs.is_empty() => out.push(Part::Text(
-                "None. It declares no `copr` and ships no `repo.sh` file.".into(),
-            )),
-            None => {}
+            None => out.push(Part::Text("None. It ships no repository script.".into())),
             Some(urls) => {
                 out.push(Part::Text(format!(
-                    "It enables one, in `components/{}/repo.sh`. There is no grammar for that file, so read it: it is shell calling the family's config manager.",
-                    self.path
+                    "It enables one or more in {}. No grammar covers a repository script. Read the script to see which repository it configures.",
+                    match self.repo_scripts.is_empty() {
+                        true => "a repository script".to_string(),
+                        false => crate::said(&self.repo_scripts),
+                    }
                 )));
                 match urls.is_empty() {
                     true => out.push(Part::Text(match self.repo_read {
@@ -742,7 +810,16 @@ impl Why {
             ("component", Json::string(&self.path)),
             ("description", Json::string(&self.description)),
             ("images", Json::strings(self.images.clone())),
-            ("suppressed", Json::strings(self.suppressed.clone())),
+            (
+                "skipped",
+                Json::array(self.skipped.iter().map(|(image, by)| {
+                    Json::object([
+                        ("image", Json::string(image)),
+                        ("by", crate::emit::plan::present_from(by)),
+                    ])
+                })),
+            ),
+            ("base_of", Json::strings(self.base_of.clone())),
             (
                 "imported_by",
                 Json::array(self.imported_by.iter().map(|imported| {
@@ -779,14 +856,12 @@ impl Why {
                     ])
                 })),
             ),
+            (
+                "gates",
+                Json::array(self.gates.iter().map(|row| row.json(true))),
+            ),
             ("packages", batches(&self.packages)),
             ("groups", batches(&self.groups)),
-            (
-                "coprs",
-                Json::array(self.coprs.iter().map(|(id, url)| {
-                    Json::object([("id", Json::string(id)), ("url", Json::string(url))])
-                })),
-            ),
             (
                 "satisfies",
                 Json::array(self.satisfies.iter().map(|(benchmark, rules)| {
@@ -994,6 +1069,11 @@ pub fn on_host(manifest: &Json, record: Option<&Json>, path: &str) -> Option<Why
         }
         if let Some(name) = text(target, "published").or_else(|| text(target, "name")) {
             let origin = field(component, "origin");
+            if origin.and_then(|origin| text(origin, "how")).as_deref() == Some("base")
+                && !why.base_of.contains(&name)
+            {
+                why.base_of.push(name.clone());
+            }
             if let Some(by) = origin.and_then(|origin| text(origin, "by")) {
                 let imported = Imported {
                     image: name.clone(),
@@ -1046,23 +1126,24 @@ pub fn on_host(manifest: &Json, record: Option<&Json>, path: &str) -> Option<Why
                 into.push((name, from));
             }
         }
+        let built = text(target, "published").or_else(|| text(target, "name"));
+        for gate in items(component, "gates") {
+            why.gates.push(GateRow {
+                image: built.clone().unwrap_or_default(),
+                gate: crate::model::component::Gate {
+                    names: strings(gate, "names"),
+                    absent: matches!(field(gate, "absent"), Some(Json::Bool(true))),
+                    included: matches!(field(gate, "included"), Some(Json::Bool(true))),
+                },
+                provider: text(gate, "provider"),
+            });
+        }
         for (into, field) in [(&mut why.packages, "packages"), (&mut why.groups, "groups")] {
             for batch in items(component, field) {
-                let Some(family) = text(batch, "family") else {
-                    continue;
-                };
-                let declared = (family, strings(batch, "names"), text(batch, "enablerepo"));
+                let declared = (strings(batch, "names"), text(batch, "enablerepo"));
                 if !into.contains(&declared) {
                     into.push(declared);
                 }
-            }
-        }
-        for copr in items(component, "coprs") {
-            let (Some(id), Some(url)) = (text(copr, "id"), text(copr, "url")) else {
-                continue;
-            };
-            if !why.coprs.iter().any(|(have, _)| *have == id) {
-                why.coprs.push((id, url));
             }
         }
         for claim in items(component, "satisfies") {
@@ -1314,6 +1395,24 @@ mod tests {
             }]
         );
         assert!(listed.imported_by.is_empty());
+    }
+
+    #[test]
+    fn a_host_answer_names_each_target_built_on_the_base_once() {
+        let manifest = common::json::Json::parse(
+            r#"{"images": [{"id": "desktop", "targets": [
+                {"name": "desktop", "image": "desktop", "published": "desktop", "components": [
+                    {"path": "base-image/fedora", "origin": {"how": "base"}}
+                ]},
+                {"name": "desktop/dx", "image": "desktop", "published": "desktop", "components": [
+                    {"path": "base-image/fedora", "origin": {"how": "base"}}
+                ]}
+            ]}]}"#,
+        )
+        .expect("the manifest is a document");
+
+        let why = on_host(&manifest, None, "base-image/fedora").expect("the manifest names it");
+        assert_eq!(why.base_of, ["desktop"]);
     }
 
     #[test]

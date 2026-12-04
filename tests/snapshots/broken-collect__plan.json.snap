@@ -34,19 +34,25 @@ source: tests/golden/harness.rs
         "path": "base-image/fedora-bootc-44",
         "defined": null,
         "image": "quay.io/fedora/fedora-bootc:44",
-        "family": "fedora",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
         "provides": [
+          "rpm",
+          "fedora",
           "rechunking",
           "bootc"
         ],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": []
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "bootc",
+        "fedora",
+        "rechunking",
+        "rpm"
+      ],
       "targets": [
         {
           "name": "broken-collect",
@@ -58,6 +64,41 @@ source: tests/golden/harness.rs
           "default": true,
           "pr": true,
           "components": [
+            {
+              "path": "base-image/fedora-bootc-44",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "rpm",
+                "fedora",
+                "rechunking",
+                "bootc",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "42519d466c7ed5134d171ea5c5858d8592767b8befd7e1e60afd190d8de98076",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "core/menu",
               "variant": null,
@@ -73,7 +114,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "965e0266a29ec55e9ef733499908d1e766d1d17199b39ec3299a38a777096c0b",
@@ -102,7 +143,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "b2e08f4d96659d2e6eeba872d0a29a3213167819c86759b316f14e24d065e0e2",
@@ -131,7 +172,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "45404736e1ae2223875f7f2bbb5be48031f38e805bdc56793c40215fc8d0e71a",
@@ -160,7 +201,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "fd66bf5bcefbd30d36ad99aa9d0192e039ebaff5422f71b1a1cf60eb0e2492ad",
@@ -189,7 +230,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -204,7 +245,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -218,11 +259,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/broken-collect/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "fedora",
             "base": "quay.io/fedora/fedora-bootc:44",
             "args": [
               "TARGET=broken-collect",
-              "COMPONENT_HASHES=core/menu|965e0266a29ec55e9ef733499908d1e766d1d17199b39ec3299a38a777096c0b core/absent|b2e08f4d96659d2e6eeba872d0a29a3213167819c86759b316f14e24d065e0e2 core/unclaimed|45404736e1ae2223875f7f2bbb5be48031f38e805bdc56793c40215fc8d0e71a core/shipper|fd66bf5bcefbd30d36ad99aa9d0192e039ebaff5422f71b1a1cf60eb0e2492ad",
+              "COMPONENT_HASHES=base-image/fedora-bootc-44|42519d466c7ed5134d171ea5c5858d8592767b8befd7e1e60afd190d8de98076 core/menu|965e0266a29ec55e9ef733499908d1e766d1d17199b39ec3299a38a777096c0b core/absent|b2e08f4d96659d2e6eeba872d0a29a3213167819c86759b316f14e24d065e0e2 core/unclaimed|45404736e1ae2223875f7f2bbb5be48031f38e805bdc56793c40215fc8d0e71a core/shipper|fd66bf5bcefbd30d36ad99aa9d0192e039ebaff5422f71b1a1cf60eb0e2492ad",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=quay.io/fedora/fedora-bootc:44"
             ],

@@ -82,7 +82,6 @@ source: tests/golden/harness.rs
         "path": "base-image/fedora",
         "defined": null,
         "image": "quay.io/fedora/fedora-bootc:44",
-        "family": "fedora",
         "scap_content": "ssg-fedora-ds.xml",
         "scap_pin": {
           "locator": "https://github.com/ComplianceAsCode/content/releases/download/v{version}/scap-security-guide-{version}.zip",
@@ -105,7 +104,9 @@ source: tests/golden/harness.rs
           "bootc",
           "bootupctl",
           "podman",
-          "crun"
+          "crun",
+          "rpm",
+          "fedora"
         ],
         "witnesses": {
           "bootc": [
@@ -129,10 +130,25 @@ source: tests/golden/harness.rs
           "ssh": [
             "/usr/sbin/sshd"
           ]
-        },
-        "requires": [],
-        "satisfies": []
+        }
       },
+      "capabilities": [
+        "base-image",
+        "bootc",
+        "bootupctl",
+        "build-environment",
+        "build-environment/enablerepo",
+        "build-environment/package-groups",
+        "crun",
+        "fedora",
+        "initramfs-generation",
+        "luks-initramfs",
+        "podman",
+        "rechunking",
+        "rpm",
+        "selinux-policy",
+        "ssh"
+      ],
       "targets": [
         {
           "name": "example",
@@ -145,13 +161,75 @@ source: tests/golden/harness.rs
           "pr": true,
           "components": [
             {
+              "path": "base-image/fedora",
+              "variant": null,
+              "variant-default": false,
+              "description": "Fedora, as this collection describes it",
+              "options": {
+                "OPT_VERSION": "44"
+              },
+              "provides": [
+                "rechunking",
+                "luks-initramfs",
+                "initramfs-generation",
+                "selinux-policy",
+                "ssh",
+                "bootc",
+                "bootupctl",
+                "podman",
+                "crun",
+                "rpm",
+                "fedora",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [
+                "/usr/bin/dracut",
+                "/usr/sbin/semodule",
+                "/usr/sbin/sshd",
+                "/usr/bin/bootc",
+                "/usr/bin/bootupctl",
+                "/usr/bin/podman",
+                "/usr/bin/crun"
+              ],
+              "removes": [],
+              "files": {
+                "initramfs-generation": "/usr/bin/dracut",
+                "selinux-policy": "/usr/sbin/semodule",
+                "ssh": "/usr/sbin/sshd",
+                "bootc": "/usr/bin/bootc",
+                "bootupctl": "/usr/bin/bootupctl",
+                "podman": "/usr/bin/podman",
+                "crun": "/usr/bin/crun"
+              },
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "4b0044dd500f55857b9e1742c4dd7a4fcbc7fbdf8a7b19ff570a27bbf71d748b",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
+            {
               "path": "fedora-family",
               "variant": null,
               "variant-default": false,
               "description": "dnf5 and its plugins, which every fedora build layer reaches for",
               "options": {},
               "provides": [
-                "build-environment"
+                "build-environment",
+                "build-environment/package-groups",
+                "build-environment/enablerepo"
               ],
               "requires": [],
               "prefers": {},
@@ -161,11 +239,11 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
-                "content": "16bb2a2c4e5e88c3ba3f17c0c6bf24dcb1e17a97a2a136881465489f13bd1e61",
-                "resolved": "5667fbcb4d6d83bfb0d2e15d84b1091e491a61163ae9763a8d8a5609de1227fd",
+                "content": "a0fad2978ef9bcba9bd0d249402a8046e3a62d2b57ced18bb88811570b6cb69b",
+                "resolved": "df55617525adb2121b71577bac951f4121f10015a91e714ad1ad79f39ba0bb65",
                 "repo": false,
                 "imported": null
               },
@@ -191,7 +269,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -206,7 +284,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [
             "/usr/bin/dracut",
@@ -228,11 +306,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/example/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "fedora",
             "base": "quay.io/fedora/fedora-bootc:44",
             "args": [
               "TARGET=example",
-              "COMPONENT_HASHES=fedora-family|16bb2a2c4e5e88c3ba3f17c0c6bf24dcb1e17a97a2a136881465489f13bd1e61",
+              "COMPONENT_HASHES=base-image/fedora|4b0044dd500f55857b9e1742c4dd7a4fcbc7fbdf8a7b19ff570a27bbf71d748b fedora-family|a0fad2978ef9bcba9bd0d249402a8046e3a62d2b57ced18bb88811570b6cb69b",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=quay.io/fedora/fedora-bootc:44"
             ],

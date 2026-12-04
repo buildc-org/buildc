@@ -2,25 +2,15 @@
 source: tests/golden/harness.rs
 ---
   x invalid capability name `boot policy`
-   ,-[tests/repos/broken-graph/components/base-image/fedora-bootc-44/component.kdl:6:31]
- 5 | }
- 6 | provides "rechunking" "bootc" "boot policy" "selinux-policy"
-   :                               ^^^^^^|^^^^^^
-   :                                     `-- lowercase, digits and dashes, starting with a letter
- 7 | requires "bootc-base"
-   `----
+    ,-[tests/repos/broken-graph/components/base-image/fedora-bootc-44/component.kdl:10:31]
+  9 | }
+ 10 | provides "rechunking" "bootc" "boot policy" "selinux-policy"
+    :                               ^^^^^^|^^^^^^
+    :                                     `-- lowercase, digits and dashes, starting with a letter
+ 11 | requires "bootc-base"
+    `----
   help: a name is one or more segments joined by `/`, such as `rpm/dnf5`, and
         each segment starts with a lowercase letter
-
-  x unknown base family `arch`
-   ,-[tests/repos/broken-graph/components/core/three/component.kdl:5:1]
- 4 | 
- 5 | targets "arch"
-   : ^^^|^^^
-   :    `-- not a family this repository builds on
- 6 | 
-   `----
-  help: known families: fedora, rhel, debian, ubuntu
 
   x two enabled components declare helper `shared.sh`
    ,-[tests/repos/broken-graph/components/core/two/component.kdl:7:1]
@@ -33,30 +23,17 @@ source: tests/golden/harness.rs
   help: also declared by `core/one`; helper basenames must be unique across an
         image
 
-  x `core/two` provides `rechunking`, which the base image already provides
-    ,-[tests/repos/broken-graph/components/core/two/component.kdl:9:5]
-  8 | provides {
-  9 |     "rechunking"
-    :     ^^^^^^|^^^^^
-    :           `-- already provided by the base
- 10 |     "shell-tools" exclusive=#true
-    `----
-  help: a component the base covers entirely is suppressed instead. This one
-        also provides `shell-tools`, so its layer still builds and would
-        provision `rechunking` a second time: split it, or drop the
-        declaration
-
-  x image `broken-graph` installs packages for `fedora`, but no enabled
-  | component provides `build-environment` for that family
+  x image `broken-graph` installs packages, but no enabled component provides
+  | `build-environment`
    ,-[tests/repos/broken-graph/components/broken-graph.kdl:1:1]
  1 | schema-version 1
    : ^
-   : `-- missing family adapter
+   : `-- no build environment
  2 | 
    `----
 
-  x `core/three` does not support the `fedora` base family
-  help: it declares support for: arch
+  x `core/three` targets nothing that is present before it
+  help: it targets arch
 
   x `shell-tools` is provided by more than one enabled component
     ,-[tests/repos/broken-graph/components/core/two/component.kdl:10:5]
@@ -69,14 +46,13 @@ source: tests/golden/harness.rs
   help: provided by: core/two, core/three. `core/two` declares it `exclusive`,
         so enable one provider
 
-  x `quay.io/fedora/fedora-bootc:44` requires `bootc-base`, which nothing
-  | enabled provides
-    ,-[tests/repos/broken-graph/components/broken-graph.kdl:14:11]
- 13 |         }
- 14 | ,->     core {
- 15 | |->         three
-    : `---- the base is not usable without it
- 16 |         }
+  x `base-image/fedora-bootc-44` requires `bootc-base`, which nothing enabled
+  | provides
+    ,-[tests/repos/broken-graph/components/base-image/fedora-bootc-44/component.kdl:11:10]
+ 10 | provides "rechunking" "bootc" "boot policy" "selinux-policy"
+ 11 | requires "bootc-base"
+    :          ^^^^^^|^^^^^
+    :                `-- unsatisfied
     `----
   help: no component in the repository declares `provides "bootc-base"`, and
         neither does the base `base-image/fedora-bootc-44`. repo.kdl declares

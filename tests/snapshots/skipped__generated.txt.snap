@@ -1,18 +1,18 @@
 ---
 source: tests/golden/harness.rs
 ---
-==== generated/lib/apparmor-helpers.sh
-==== generated/lib/dkms-helpers.sh
-==== generated/lib/fetch-helpers.sh
-==== generated/lib/kernel-helpers.sh
+==== generated/lib/apparmor.helper.sh
+==== generated/lib/dkms.helper.sh
+==== generated/lib/fetch.helper.sh
+==== generated/lib/kernel.helper.sh
 ==== generated/lib/media/90buildc-live/module-setup.sh
 ==== generated/lib/media/90buildc-live/parse-live.sh
 ==== generated/lib/media/90buildc-live/live-generator.sh
 ==== generated/lib/media/90buildc-live/live-root.sh
-==== generated/lib/selinux-helpers.sh
-==== generated/lib/sign-helpers.sh
-==== generated/lib/vm-helpers.sh
-==== generated/lib/wrap-helpers.sh
+==== generated/lib/selinux.helper.sh
+==== generated/lib/sign.helper.sh
+==== generated/lib/vm.helper.sh
+==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
 #!/usr/bin/env bash
@@ -309,7 +309,7 @@ RENDERER=/usr/libexec/grub-menu-from-bls
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "vm: $*" >&2
@@ -336,8 +336,8 @@ usage: generated/scripts/vm.sh <command> <qcow2|raw> [options]
   --ram <size>        memory for the virtual machine (default: 8G)
   --installer <which> what converts the image into a disk: `bib` for
                       bootc-image-builder, `bootc` for `bootc install to-disk`.
-                      `buildc vm` passes this off the target's base family; the
-                      default here is bib, which is fedora-only.
+                      `buildc vm` passes `bootc` for an image that does not
+                      provide `rpm`. The default here is `bib`.
 
 Environment:
   BIB_IMAGE           bootc-image-builder image
@@ -582,7 +582,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "media: $*" >&2
@@ -884,9 +884,9 @@ fi
 case "$command" in
     run) run_qemu ;;
 esac
-==== generated/suppressed/Containerfile
+==== generated/skipped/Containerfile
 # GENERATED FILE, do not edit. Produced by `buildc generate` from
-# scripts/Containerfile.skeleton and the suppressed image definition.
+# scripts/Containerfile.skeleton and the skipped image definition.
 
 ARG BASE
 FROM scratch AS ctx
@@ -907,27 +907,32 @@ RUN if [ -L /usr/local ]; then mv /usr/local /usr/local.bak && \
     mkdir -p /usr/local/bin /usr/local/etc /usr/local/games /usr/local/include \
     /usr/local/lib /usr/local/lib64 /usr/local/libexec /usr/local/share /usr/local/src; fi
 
+# ---- base-image/bazzite-stable ----
+RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
+    --mount=type=bind,from=ctx,source=/generated/skipped/components/base-image/bazzite-stable.sh,target=/generated/skipped/components/base-image/bazzite-stable.sh \
+    --mount=type=cache,target=/var/cache \
+    --mount=type=cache,target=/var/log \
+    --mount=type=tmpfs,target=/tmp \
+    bash /generated/skipped/components/base-image/bazzite-stable.sh
+
 # ---- image version ----
 ARG IMAGE_VERSION=dev
-
-# ---- base family ----
-ARG FAMILY=fedora
 
 # ---- claimed and refused rules ----
 ARG SCAP_CLAIMED=
 ARG SCAP_REFUSED=
 
 # ---- image identity ----
-ARG IMAGE_ID="suppressed"
+ARG IMAGE_ID="skipped"
 ARG IMAGE_REGISTRY=""
 
 # ---- finalize ----
-RUN --mount=type=bind,from=ctx,source=/generated/suppressed/finalize.sh,target=/generated/suppressed/finalize.sh \
+RUN --mount=type=bind,from=ctx,source=/generated/skipped/finalize.sh,target=/generated/skipped/finalize.sh \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" SCAP_CLAIMED="${SCAP_CLAIMED}" SCAP_REFUSED="${SCAP_REFUSED}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/suppressed/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" SCAP_CLAIMED="${SCAP_CLAIMED}" SCAP_REFUSED="${SCAP_REFUSED}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/skipped/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -976,7 +981,20 @@ RUN --mount=type=tmpfs,target=/run --network=none bootc container lint
 # ---- BEGIN GENERATED (validate) ----
 
 # ---- END GENERATED (validate) ----
-==== generated/suppressed/finalize.sh
+==== generated/skipped/components/base-image/bazzite-stable.sh
+#!/usr/bin/env bash
+# GENERATED FILE, do not edit.
+set -euxo pipefail
+
+COMPONENT_DIR=/ctx/components/base-image/bazzite-stable
+export COMPONENT_DIR
+
+# ---- witness for flatpak ----
+if [ ! -e '/usr/bin/flatpak' ]; then
+    echo "component base-image/bazzite-stable provides flatpak, and its witness /usr/bin/flatpak is missing" >&2
+    exit 1
+fi
+==== generated/skipped/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
 set -euxo pipefail
@@ -1117,8 +1135,8 @@ for ((i = ${#var_remove[@]} - 1; i >= 0; i--)); do
         rm -f "$path"
     fi
 done
-==== generated/suppressed/graph.md
-# `suppressed` capability graph
+==== generated/skipped/graph.md
+# `skipped` capability graph
 
 GENERATED FILE, do not edit.
 
@@ -1131,8 +1149,9 @@ A thick arrow points from a component to what it lists or imports.
 graph LR
     base["ghcr.io/ublue-os/bazzite:stable"]
     m0["apps/browser"]
-    m1["suppressed"]
+    m1["skipped"]
     base -->|"flatpak"| m0
+    m1 ==>|"lists"| base
     m1 ==>|"lists"| m0
 ```
 
@@ -1140,30 +1159,51 @@ graph LR
 
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 | `bootc` | capability | `base` |  |  |
+| `fedora` | capability | `base` |  |  |
 | `flatpak` | capability | `base` | `apps/browser` |  |
 | `rechunking` | capability | `base` |  |  |
+| `rpm` | capability | `base` |  |  |
 
-## Suppressed
+## Skipped
 
-The base already provides everything these declare, so nothing builds
-them.
+Each of these components marks its capabilities `replace=#false`. The base or
+an earlier component provides every one of them. Nothing builds a skipped
+component.
 
-| Component | Provides |
+| Component | Present from |
 |---|---|
-| `apps/flatpak` | `flatpak` |
+| `apps/flatpak` | `flatpak` from `base-image/bazzite-stable` |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
-| `apps/browser` | `suppressed` | lists |
-==== generated/suppressed/graph.json
+| `base-image/bazzite-stable` | `skipped` | lists |
+| `apps/browser` | `skipped` | lists |
+==== generated/skipped/graph.json
 {
-  "image": "suppressed",
+  "image": "skipped",
   "capabilities": [
     {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "bootc",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "fedora",
       "kind": "capability",
       "build_only": false,
       "provider": "base",
@@ -1187,21 +1227,37 @@ them.
       "provider": "base",
       "required_by": [],
       "after": []
+    },
+    {
+      "name": "rpm",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
     }
   ],
   "overrides": [],
   "imports": [
     {
+      "component": "base-image/bazzite-stable",
+      "by": "skipped",
+      "how": "lists"
+    },
+    {
       "component": "apps/browser",
-      "by": "suppressed",
+      "by": "skipped",
       "how": "lists"
     }
   ],
-  "suppressed": [
+  "skipped": [
     {
       "component": "apps/flatpak",
-      "provides": [
-        "flatpak"
+      "by": [
+        {
+          "capability": "flatpak",
+          "provider": "base-image/bazzite-stable"
+        }
       ]
     }
   ]
@@ -1209,6 +1265,6 @@ them.
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "67878d5fec4e5f739e26168e3deaadaf4378e2555d06cfcf77c1034bb9539932",
-  "files": 24
+  "root": "beb20d9bb85fe24a63aa73e179f021eacc43991236e4048585651afed9e87f22",
+  "files": 25
 }

@@ -1,18 +1,18 @@
 ---
 source: tests/golden/harness.rs
 ---
-==== generated/lib/apparmor-helpers.sh
-==== generated/lib/dkms-helpers.sh
-==== generated/lib/fetch-helpers.sh
-==== generated/lib/kernel-helpers.sh
+==== generated/lib/apparmor.helper.sh
+==== generated/lib/dkms.helper.sh
+==== generated/lib/fetch.helper.sh
+==== generated/lib/kernel.helper.sh
 ==== generated/lib/media/90buildc-live/module-setup.sh
 ==== generated/lib/media/90buildc-live/parse-live.sh
 ==== generated/lib/media/90buildc-live/live-generator.sh
 ==== generated/lib/media/90buildc-live/live-root.sh
-==== generated/lib/selinux-helpers.sh
-==== generated/lib/sign-helpers.sh
-==== generated/lib/vm-helpers.sh
-==== generated/lib/wrap-helpers.sh
+==== generated/lib/selinux.helper.sh
+==== generated/lib/sign.helper.sh
+==== generated/lib/vm.helper.sh
+==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
 #!/usr/bin/env bash
@@ -309,7 +309,7 @@ RENDERER=/usr/libexec/grub-menu-from-bls
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "vm: $*" >&2
@@ -336,8 +336,8 @@ usage: generated/scripts/vm.sh <command> <qcow2|raw> [options]
   --ram <size>        memory for the virtual machine (default: 8G)
   --installer <which> what converts the image into a disk: `bib` for
                       bootc-image-builder, `bootc` for `bootc install to-disk`.
-                      `buildc vm` passes this off the target's base family; the
-                      default here is bib, which is fedora-only.
+                      `buildc vm` passes `bootc` for an image that does not
+                      provide `rpm`. The default here is `bib`.
 
 Environment:
   BIB_IMAGE           bootc-image-builder image
@@ -582,7 +582,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "media: $*" >&2
@@ -931,9 +931,6 @@ RUN --mount=type=bind,from=ctx,source=/generated/broken-graph/components/core/tw
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 
-# ---- base family ----
-ARG FAMILY=fedora
-
 # ---- image identity ----
 ARG IMAGE_ID="broken-graph"
 ARG IMAGE_REGISTRY=""
@@ -944,7 +941,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/broken-graph/finalize.sh,target
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/broken-graph/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/broken-graph/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -1001,10 +998,9 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/core/one
 export COMPONENT_DIR
 
-source /ctx/lib/family.sh
+source /ctx/lib/packages.helper.sh
 
-dnf install -y 'fastfetch'
-stash_systemctl
+install_packages 'fastfetch'
 ==== generated/broken-graph/components/core/two.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
@@ -1013,7 +1009,7 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/core/two
 export COMPONENT_DIR
 
-source /ctx/lib/selinux-helpers.sh
+source /ctx/lib/selinux.helper.sh
 cp /ctx/components/core/two/selinux/two.te /tmp/two.te
 install_selinux_module /tmp/two.te
 ==== generated/broken-graph/finalize.sh
@@ -1175,6 +1171,7 @@ graph LR
     m2["core/three"]
     m3["broken-graph"]
     base -.->|"selinux-policy"| m1
+    m3 ==>|"lists"| base
     m3 ==>|"lists"| m0
     m3 ==>|"lists"| m1
     m3 ==>|"lists"| m2
@@ -1185,11 +1182,15 @@ graph LR
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
 | `apparmor-policy` | capability |  | `core/one` | `core/one`, `core/two` |
+| `base-image` | capability | `base` |  |  |
 | `boot policy` | capability | `base` |  |  |
 | `bootc` | capability | `base` |  |  |
+| `bootc-base` | capability |  | `base` |  |
+| `fedora` | capability | `base` |  |  |
 | `nothing` | capability |  | `core/one` |  |
 | `package-manager` | capability |  | `core/one` |  |
 | `rechunking` | capability | `base` |  |  |
+| `rpm` | capability | `base` |  |  |
 | `selinux-policy` | capability | `base` |  | `core/two` |
 | `shell-tools` | capability | `core/two` |  |  |
 
@@ -1197,6 +1198,7 @@ graph LR
 
 | Component | By | How |
 |---|---|---|
+| `base-image/fedora-bootc-44` | `broken-graph` | lists |
 | `core/one` | `broken-graph` | lists |
 | `core/two` | `broken-graph` | lists |
 | `core/three` | `broken-graph` | lists |
@@ -1218,6 +1220,14 @@ graph LR
       ]
     },
     {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "boot policy",
       "kind": "capability",
       "build_only": false,
@@ -1227,6 +1237,24 @@ graph LR
     },
     {
       "name": "bootc",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "bootc-base",
+      "kind": "capability",
+      "build_only": false,
+      "provider": null,
+      "required_by": [
+        "base"
+      ],
+      "after": []
+    },
+    {
+      "name": "fedora",
       "kind": "capability",
       "build_only": false,
       "provider": "base",
@@ -1262,6 +1290,14 @@ graph LR
       "after": []
     },
     {
+      "name": "rpm",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "selinux-policy",
       "kind": "capability",
       "build_only": false,
@@ -1283,6 +1319,11 @@ graph LR
   "overrides": [],
   "imports": [
     {
+      "component": "base-image/fedora-bootc-44",
+      "by": "broken-graph",
+      "how": "lists"
+    },
+    {
       "component": "core/one",
       "by": "broken-graph",
       "how": "lists"
@@ -1298,12 +1339,12 @@ graph LR
       "how": "lists"
     }
   ],
-  "suppressed": []
+  "skipped": []
 }
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "9d15d5f20b2cacc22689484f1226553ba3cbe74192c41273d43e3e6a6021db06",
+  "root": "a8fcebe1c0354b5cf45ad4c91d3b6af88caf808b42144c3c40f151152d15c105",
   "files": 29
 }
 ==== generated/broken-graph/components/core/one/lib/one/shared.sh

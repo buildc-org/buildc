@@ -1,9 +1,10 @@
 ---
 source: tests/golden/harness.rs
 ---
-2 components.
+3 components.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image/fedora-bootc-44` |  |  |  |  |
 | `core/hello` | A component no declared collection provides |  |  |  |
 | `example` |  |  |  |  |

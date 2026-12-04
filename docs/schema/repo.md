@@ -190,7 +190,7 @@ Accepts: optionally a *string*, then optionally {&nbsp;[fields](#builds-name-fie
 | Field | Accepts | Description |
 | --- | --- | --- |
 | [`publish`](#builds-name-publish) (optional) | *string* | The name the build publishes under, in place of its own name. |
-| [`install`](#builds-name-install) (optional) | {&nbsp;[fields](#builds-name-install-fields)&nbsp;} | What the installer lays down if the answer of the base family is not the one that the build wants. |
+| [`install`](#builds-name-install) (optional) | {&nbsp;[fields](#builds-name-install-fields)&nbsp;} | What the installer lays down where the build's answer differs from the base's. |
 
 <a id="builds-name-publish"></a>
 
@@ -212,7 +212,7 @@ Accepts: *string*
 
 #### `install` (optional)
 
-The block answers the install questions that the base family leaves open. If neither the family nor a UKI seal settles an answer, then the build has no install media unless the block gives it.
+The block answers the install questions that the base leaves open, and its answers replace the base's. If neither the base nor a UKI seal settles an answer, then the build has no install media unless the block gives it.
 
 ```kdl
 builds default="workstation" {
@@ -230,17 +230,17 @@ Accepts: {&nbsp;[fields](#builds-name-install-fields)&nbsp;}
 
 | Field | Accepts | Description |
 | --- | --- | --- |
-| [`filesystem`](#builds-name-install-filesystem) (optional) | `xfs` or `ext4` or `btrfs` | The root filesystem that the installer formats in place of the one that the base family settles. |
-| [`composefs`](#builds-name-install-composefs) (optional) | *boolean* | Whether the install seals the deployment, which replaces the answer of the base family. |
-| [`generic-image`](#builds-name-install-generic-image) (optional) | *boolean* | Whether the install skips the bootupd check, which replaces the answer of the base family. |
-| [`admin-group`](#builds-name-install-admin-group) (optional) | *string* | The group that the installer creates an administrator in, which replaces the group of the base family. |
+| [`filesystem`](#builds-name-install-filesystem) (optional) | `xfs` or `ext4` or `btrfs` | The root filesystem that the installer formats. |
+| [`composefs`](#builds-name-install-composefs) (optional) | *boolean* | Whether the install seals the deployment. |
+| [`generic-image`](#builds-name-install-generic-image) (optional) | *boolean* | Whether the install skips the bootupd check. |
+| [`admin-group`](#builds-name-install-admin-group) (optional) | *string* | The group that the installer creates an administrator in. |
 | [`bootloader`](#builds-name-install-bootloader) (optional) | `grub2` or `systemd` | The bootloader that the installer installs. The catalog entry of the base lists the bootloaders that the base carries. |
 
 <a id="builds-name-install-filesystem"></a>
 
 ##### `filesystem` (optional)
 
-The root filesystem that the installer formats in place of the one that the base family settles.
+The root filesystem that the installer formats.
 
 ```kdl
 builds default="workstation" {
@@ -258,7 +258,7 @@ Accepts: `xfs` or `ext4` or `btrfs`
 
 ##### `composefs` (optional)
 
-Whether the install seals the deployment, which replaces the answer of the base family.
+Whether the install seals the deployment.
 
 ```kdl
 builds default="workstation" {
@@ -276,7 +276,7 @@ Accepts: *boolean*
 
 ##### `generic-image` (optional)
 
-Whether the install skips the bootupd check, which replaces the answer of the base family.
+Whether the install skips the bootupd check.
 
 ```kdl
 builds default="workstation" {
@@ -294,7 +294,7 @@ Accepts: *boolean*
 
 ##### `admin-group` (optional)
 
-The group that the installer creates an administrator in, which replaces the group of the base family.
+The group that the installer creates an administrator in.
 
 ```kdl
 builds default="workstation" {
@@ -312,7 +312,7 @@ Accepts: *string*
 
 ##### `bootloader` (optional)
 
-No family answers this row, so the block declares a bootloader unless a UKI seal settles it as `systemd`.
+The base lists the bootloaders that it can install. The block picks one unless a UKI seal settles it as `systemd`.
 
 ```kdl
 builds default="workstation" {
@@ -968,7 +968,7 @@ Accepts: optionally `allow` or `strict`, then optionally {&nbsp;[fields](#securi
 
 A component layer runs two kinds of step:
 
-- A package step installs the repo files, the COPRs and the packages of the component.
+- A package step installs the repo files and the packages of the component.
 - A script step runs the `component.sh` of the component and its finalize hook.
 
 | Value | Effect |
@@ -1003,7 +1003,7 @@ Accepts: `allow` or `strict` or `deny`
 | Value | Effect |
 | --- | --- |
 | `allow` | Every package step reaches the network. |
-| `strict` | Every package step reaches the network, because a package step runs only where the component declares packages, a COPR or a repo file. |
+| `strict` | Every package step reaches the network, because a package step runs only where the component declares packages or a repo file. |
 | `deny` | Every package step runs under `--network=none`. |
 
 <a id="security-policy-network-scripts"></a>

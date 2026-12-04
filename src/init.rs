@@ -408,14 +408,14 @@ mod tests {
         let _ = fs::remove_dir_all(&at);
         let from = at.join("library/browser");
         put(&from.join("component.kdl"), "").unwrap();
-        put(&from.join("lib/family.sh"), "true\n").unwrap();
+        put(&from.join("lib/packages.helper.sh"), "true\n").unwrap();
         fs::create_dir_all(from.join("files/etc")).unwrap();
         std::os::unix::fs::symlink("/dev/null", from.join("files/etc/masked.service")).unwrap();
         std::os::unix::fs::symlink("lib", from.join("tools")).unwrap();
         copy_component_tree(&from, &at.join("to")).unwrap();
         let masked = fs::read_link(at.join("to/files/etc/masked.service")).ok();
         let tools = fs::symlink_metadata(at.join("to/tools")).map(|meta| meta.is_dir());
-        let script = fs::read_to_string(at.join("to/tools/family.sh")).ok();
+        let script = fs::read_to_string(at.join("to/tools/packages.helper.sh")).ok();
         fs::remove_dir_all(at).unwrap();
         assert_eq!(masked, Some(PathBuf::from("/dev/null")));
         assert!(matches!(tools, Ok(true)));

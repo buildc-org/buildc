@@ -1,10 +1,11 @@
 ---
 source: tests/golden/harness.rs
 ---
-4 components.
+5 components.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image/fedora-bootc-44` |  |  |  |  |
 | `core/nameless` |  |  | `cis-fedora: ` `stig: R1` `stig: R2` |  |
 | `core/missing` |  |  |  |  |
 | `core/latin` |  |  |  |  |

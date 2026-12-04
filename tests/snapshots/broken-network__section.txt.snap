@@ -17,7 +17,7 @@ RUN if [ -L /usr/local ]; then mv /usr/local /usr/local.bak && \
 # ---- core/tools ----
 RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/tools,target=/ctx/components/core/tools \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/tools.sh,target=/generated/broken-network/components/core/tools.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -27,7 +27,7 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/c
 # ---- core/fetcher ----
 RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/fetcher,target=/ctx/components/core/fetcher \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/fetcher.sh,target=/generated/broken-network/components/core/fetcher.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -37,7 +37,7 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/c
 # ---- core/asset-only ----
 RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/asset-only,target=/ctx/components/core/asset-only \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/asset-only.sh,target=/generated/broken-network/components/core/asset-only.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -51,7 +51,7 @@ RUN true
 # ---- core/installer ----
 RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/installer,target=/ctx/components/core/installer \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/installer.sh,target=/generated/broken-network/components/core/installer.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -60,9 +60,6 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/c
 
 # ---- image version ----
 ARG IMAGE_VERSION=dev
-
-# ---- base family ----
-ARG FAMILY=fedora
 
 # ---- image identity ----
 ARG IMAGE_ID="broken-network"
@@ -75,7 +72,7 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/f
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/broken-network/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/broken-network/finalize.sh
 
 
 COPY --from=ctx /generated/plan.json /usr/share/buildc/manifest.json

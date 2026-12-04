@@ -48,7 +48,6 @@ source: tests/golden/harness.rs
         "path": "base-image/fedora-bootc-44",
         "defined": null,
         "image": "quay.io/fedora/fedora-bootc:44",
-        "family": "fedora",
         "scap_content": "ssg-fedora-ds.xml",
         "scap_pin": {
           "locator": "components/base-image/fedora-bootc-44/ssg-fedora-ds.xml",
@@ -63,20 +62,20 @@ source: tests/golden/harness.rs
         "signed": false,
         "verify": null,
         "provides": [
+          "rpm",
+          "fedora",
           "rechunking",
           "bootc"
         ],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": [
-          {
-            "benchmark": "stig",
-            "rules": [
-              "RHEL-09-232010"
-            ]
-          }
-        ]
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image",
+        "bootc",
+        "fedora",
+        "rechunking",
+        "rpm"
+      ],
       "targets": [
         {
           "name": "refused",
@@ -98,6 +97,48 @@ source: tests/golden/harness.rs
           "pr": true,
           "components": [
             {
+              "path": "base-image/fedora-bootc-44",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "rpm",
+                "fedora",
+                "rechunking",
+                "bootc",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "5c40f7abfbed775848821dfc16a9f3fa24175e16442d5c069f9273b513b0f59d",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [
+                {
+                  "benchmark": "stig",
+                  "rules": [
+                    "RHEL-09-232010"
+                  ]
+                }
+              ],
+              "refuses": []
+            },
+            {
               "path": "one/contradicts",
               "variant": null,
               "variant-default": false,
@@ -112,7 +153,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "c4ed1f56820ead3322659387524afee3a6564192eb0c7acfbb6b9c5fdd281f1b",
@@ -153,7 +194,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "8890f5ff4d41f4a2e4e75c644ca87257c2ab569ce68069fe8ceadb9edd55cf80",
@@ -198,7 +239,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -213,7 +254,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -227,11 +268,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/refused/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "fedora",
             "base": "quay.io/fedora/fedora-bootc:44",
             "args": [
               "TARGET=refused",
-              "COMPONENT_HASHES=one/contradicts|c4ed1f56820ead3322659387524afee3a6564192eb0c7acfbb6b9c5fdd281f1b one/typo|8890f5ff4d41f4a2e4e75c644ca87257c2ab569ce68069fe8ceadb9edd55cf80",
+              "COMPONENT_HASHES=base-image/fedora-bootc-44|5c40f7abfbed775848821dfc16a9f3fa24175e16442d5c069f9273b513b0f59d one/contradicts|c4ed1f56820ead3322659387524afee3a6564192eb0c7acfbb6b9c5fdd281f1b one/typo|8890f5ff4d41f4a2e4e75c644ca87257c2ab569ce68069fe8ceadb9edd55cf80",
               "ASSET_RESOLUTIONS=",
               "CONFORMS=standard",
               "SCAP_CONTENT=",

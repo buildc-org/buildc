@@ -112,7 +112,6 @@ fn image(root: &Path, list: &List, image: &Image, resolved: &Resolved) -> Json {
                         },
                     ),
                     ("image", Json::string(&base.image)),
-                    ("family", Json::string(&base.family)),
                     ("scap_content", Json::string(&base.scap_content)),
                     (
                         "scap_pin",
@@ -136,21 +135,17 @@ fn image(root: &Path, list: &List, image: &Image, resolved: &Resolved) -> Json {
                         Json::strings(base.shipped().map(|decl| decl.name.clone())),
                     ),
                     ("witnesses", witnesses(image)),
-                    (
-                        "requires",
-                        Json::strings(base.requires.iter().map(|d| d.name.clone())),
-                    ),
-                    (
-                        "satisfies",
-                        Json::array(base.satisfies.iter().map(|coverage| {
-                            Json::object([
-                                ("benchmark", Json::string(&coverage.benchmark)),
-                                ("rules", Json::strings(&coverage.rules)),
-                            ])
-                        })),
-                    ),
                 ]),
             },
+        ),
+        (
+            "capabilities",
+            Json::strings(
+                image
+                    .capabilities()
+                    .map(str::to_string)
+                    .collect::<std::collections::BTreeSet<String>>(),
+            ),
         ),
         (
             "targets",
@@ -165,7 +160,6 @@ fn image(root: &Path, list: &List, image: &Image, resolved: &Resolved) -> Json {
 }
 
 fn target(root: &Path, list: &List, image: &Image, resolved: &Resolved, target: &Target) -> Json {
-    let family = image.family();
     let entries: Vec<&Entry> = image.entries.iter().collect();
     let components: Vec<&Component> = entries
         .iter()
@@ -198,17 +192,17 @@ fn target(root: &Path, list: &List, image: &Image, resolved: &Resolved, target: 
             Json::array(
                 entries
                     .iter()
-                    .map(|entry| self::component(root, entry, family, image, &entries, resolved)),
+                    .map(|entry| self::component(root, entry, image, &entries, resolved)),
             ),
         ),
         (
-            "suppressed",
-            Json::array(
-                image
-                    .suppressed
-                    .iter()
-                    .map(|entry| self::component(root, entry, family, image, &entries, resolved)),
-            ),
+            "skipped",
+            Json::array(image.skipped.iter().map(|skipped| {
+                Json::object([
+                    ("path", Json::string(&skipped.entry.path)),
+                    ("by", present_from(&skipped.by)),
+                ])
+            })),
         ),
         (
             "secrets",
@@ -216,10 +210,7 @@ fn target(root: &Path, list: &List, image: &Image, resolved: &Resolved, target: 
                 m.secrets.iter().map(|d| d.name.clone()).collect()
             }),
         ),
-        (
-            "contract_files",
-            Json::strings(contract_files(image, &components)),
-        ),
+        ("contract_files", Json::strings(contract_files(&components))),
         (
             "verify_exceptions",
             Json::array(
@@ -340,7 +331,7 @@ fn build_facts(
     }
 
     let mut validate = Vec::new();
-    let contracts = contract_files(image, &components);
+    let contracts = contract_files(&components);
     if !contracts.is_empty() {
         validate.push(format!("CONTRACT_FILES={}", contracts.join(" ")));
     }
@@ -361,12 +352,13 @@ fn build_facts(
     if !image.is_bootc() {
         validate.push("BOOTC=false".to_string());
     }
-    let versioned = crate::emit::measure::versioned(&components);
+    let layered: Vec<&Component> = image.layered().collect();
+    let versioned = crate::emit::measure::versioned(&layered);
     if !versioned.is_empty() {
         validate.push(format!("VERSIONED={}", versioned.join(" ")));
     }
-    let offered = crate::emit::measure::provided(&components);
-    let floors = crate::emit::measure::required(image, &components, &offered);
+    let offered = crate::emit::measure::provided(&layered);
+    let floors = crate::emit::measure::required(&components, &offered);
     if !floors.is_empty() {
         validate.push(format!("FLOORS={}", floors.join(" ")));
     }
@@ -382,7 +374,6 @@ fn build_facts(
         ),
         ("uki", Json::Bool(image.seals_uki())),
         ("backend", Json::string(list.backend.name())),
-        ("family", Json::string(image.family())),
         (
             "base",
             Json::optional(image.base.as_ref().map(|base| base.image.clone())),
@@ -447,7 +438,6 @@ fn met_by(entry: &Entry, image: &Image, entries: &[&Entry]) -> Json {
 fn component(
     root: &Path,
     entry: &Entry,
-    family: &str,
     image: &Image,
     entries: &[&Entry],
     resolved: &Resolved,
@@ -534,17 +524,22 @@ fn component(
         ),
         (
             "packages",
-            batches(component.map(|m| m.packages.as_slice()), family),
+            batches(component.map(|m| m.packages.as_slice())),
         ),
+        ("groups", batches(component.map(|m| m.groups.as_slice()))),
         (
-            "groups",
-            batches(component.map(|m| m.groups.as_slice()), family),
+            "gates",
+            crate::emit::why::gates_json(
+                &component
+                    .map(|m| crate::emit::why::gate_rows(image, &entry.path, m))
+                    .unwrap_or_default(),
+            ),
         ),
-        ("coprs", coprs(component, family)),
         ("provenance", provenance(root, entry, resolved)),
         (
             "origin",
             match &entry.imported_by {
+                _ if image.is_base(&entry.path) => Json::object([("how", Json::string("base"))]),
                 None => Json::object([("how", Json::string("listed"))]),
                 Some(by) => {
                     Json::object([("how", Json::string("imported")), ("by", Json::string(by))])
@@ -582,38 +577,13 @@ fn refusals(declared: &[crate::model::component::Refusal]) -> Json {
     }))
 }
 
-fn batches(declared: Option<&[crate::model::component::PackageGroup]>, family: &str) -> Json {
-    Json::array(
-        declared
-            .unwrap_or_default()
-            .iter()
-            .filter(|batch| batch.family == family)
-            .map(|batch| {
-                Json::object([
-                    ("family", Json::string(&batch.family)),
-                    ("names", Json::strings(batch.packages.iter().cloned())),
-                    ("enablerepo", Json::optional(batch.enablerepo.clone())),
-                ])
-            }),
-    )
-}
-
-fn coprs(component: Option<&Component>, family: &str) -> Json {
-    if family != "fedora" {
-        return Json::array(std::iter::empty());
-    }
-    Json::array(
-        component
-            .map(|m| m.coprs.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .map(|copr| {
-                Json::object([
-                    ("id", Json::string(copr.name())),
-                    ("url", Json::string(copr.url())),
-                ])
-            }),
-    )
+fn batches(declared: Option<&[crate::model::component::PackageGroup]>) -> Json {
+    Json::array(declared.unwrap_or_default().iter().map(|batch| {
+        Json::object([
+            ("names", Json::strings(batch.packages.iter().cloned())),
+            ("enablerepo", Json::optional(batch.enablerepo.clone())),
+        ])
+    }))
 }
 
 fn decls(component: Option<&Component>, of: impl Fn(&Component) -> Vec<String>) -> Vec<String> {
@@ -661,7 +631,16 @@ fn provenance(root: &Path, entry: &Entry, resolved: &Resolved) -> Json {
     ])
 }
 
-pub(crate) fn contract_files(image: &Image, components: &[&Component]) -> Vec<String> {
+pub(crate) fn present_from(by: &[crate::model::image::Provided]) -> Json {
+    Json::array(by.iter().map(|held| {
+        Json::object([
+            ("capability", Json::string(&held.capability)),
+            ("provider", Json::string(&held.provider)),
+        ])
+    }))
+}
+
+pub(crate) fn contract_files(components: &[&Component]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut add = |paths: Vec<String>, removed: bool| {
         let token = match removed {
@@ -673,8 +652,7 @@ pub(crate) fn contract_files(image: &Image, components: &[&Component]) -> Vec<St
         }
     };
     let removed = |name: &str| components.iter().any(|component| component.withdraws(name));
-    let base = image.base.iter().flat_map(|base| &base.files);
-    for file in base.chain(components.iter().flat_map(|component| &component.files)) {
+    for file in components.iter().flat_map(|component| &component.files) {
         if !file.build_only {
             add(vec![file.file.clone()], removed(&file.name));
         }
@@ -698,7 +676,7 @@ fn witnesses(image: &Image) -> Json {
     let brought = brought(image);
     let stands_in = |component: &&crate::model::component::Component| {
         brought.contains(component.path.as_str())
-            || image.base.iter().any(|base| {
+            || image.base_component().is_some_and(|base| {
                 base.requires.iter().any(|decl| {
                     crate::resolve::answers(
                         &component.path,
@@ -709,16 +687,10 @@ fn witnesses(image: &Image) -> Json {
             })
     };
     let components = image
-        .entries
-        .iter()
-        .chain(&image.suppressed)
+        .listed()
         .filter_map(|entry| entry.component.as_ref())
         .filter(|component| !stands_in(component));
-    let files = image
-        .base
-        .iter()
-        .flat_map(|base| &base.files)
-        .chain(components.flat_map(|component| &component.files));
+    let files = components.flat_map(|component| &component.files);
     let mut paths: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
     for file in files {
         if file.build_only {
@@ -739,7 +711,7 @@ fn witnesses(image: &Image) -> Json {
 fn brought(image: &Image) -> std::collections::BTreeSet<&str> {
     let mut held = std::collections::BTreeSet::new();
     let mut todo: Vec<&str> = image
-        .base
+        .base_component()
         .iter()
         .flat_map(|base| &base.imports)
         .map(|import| import.path.as_str())
@@ -749,9 +721,7 @@ fn brought(image: &Image) -> std::collections::BTreeSet<&str> {
             continue;
         }
         let component = image
-            .entries
-            .iter()
-            .chain(&image.suppressed)
+            .listed()
             .find(|entry| entry.path == path)
             .and_then(|entry| entry.component.as_ref());
         if let Some(component) = component {

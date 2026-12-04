@@ -3,13 +3,13 @@ source: tests/golden/harness.rs
 ---
 {
   "schema_version": 1,
-  "default_image": "suppressed",
-  "pr_image": "suppressed",
-  "default_target": "suppressed",
-  "default_published": "suppressed",
-  "pr_target": "suppressed",
-  "pr_published": "suppressed",
-  "cache_image": "suppressed-cache",
+  "default_image": "skipped",
+  "pr_image": "skipped",
+  "default_target": "skipped",
+  "default_published": "skipped",
+  "pr_target": "skipped",
+  "pr_published": "skipped",
+  "cache_image": "skipped-cache",
   "backend": "buildah",
   "manifest_label": false,
   "workflows": {},
@@ -19,9 +19,9 @@ source: tests/golden/harness.rs
   "assets": [],
   "images": [
     {
-      "id": "suppressed",
-      "file": "./components/suppressed.kdl",
-      "component": "suppressed",
+      "id": "skipped",
+      "file": "./components/skipped.kdl",
+      "component": "skipped",
       "description": "",
       "keywords": [],
       "logo_url": "",
@@ -34,12 +34,13 @@ source: tests/golden/harness.rs
         "path": "base-image/bazzite-stable",
         "defined": null,
         "image": "ghcr.io/ublue-os/bazzite:stable",
-        "family": "fedora",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
         "provides": [
+          "rpm",
+          "fedora",
           "bootc",
           "rechunking",
           "flatpak"
@@ -48,23 +49,21 @@ source: tests/golden/harness.rs
           "flatpak": [
             "/usr/bin/flatpak"
           ]
-        },
-        "requires": [],
-        "satisfies": [
-          {
-            "benchmark": "cis-fedora",
-            "rules": [
-              "1.1.1.1",
-              "4.1.3.1"
-            ]
-          }
-        ]
+        }
       },
+      "capabilities": [
+        "base-image",
+        "bootc",
+        "fedora",
+        "flatpak",
+        "rechunking",
+        "rpm"
+      ],
       "targets": [
         {
-          "name": "suppressed",
-          "image": "suppressed",
-          "published": "suppressed",
+          "name": "skipped",
+          "image": "skipped",
+          "published": "skipped",
           "reference": null,
           "conforms": "",
           "allows": [],
@@ -72,10 +71,58 @@ source: tests/golden/harness.rs
           "pr": true,
           "components": [
             {
+              "path": "base-image/bazzite-stable",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "rpm",
+                "fedora",
+                "bootc",
+                "rechunking",
+                "flatpak",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [
+                "/usr/bin/flatpak"
+              ],
+              "removes": [],
+              "files": {
+                "flatpak": "/usr/bin/flatpak"
+              },
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "83779e91f60595944e9eb197584ebb156c972e35dfec7b423761448eee973df4",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [
+                {
+                  "benchmark": "cis-fedora",
+                  "rules": [
+                    "1.1.1.1",
+                    "4.1.3.1"
+                  ]
+                }
+              ],
+              "refuses": []
+            },
+            {
               "path": "apps/browser",
               "variant": null,
               "variant-default": false,
-              "description": "A flatpak application, which the base satisfies the runtime for",
+              "description": "A flatpak application whose runtime the base satisfies",
               "options": {},
               "provides": [],
               "requires": [
@@ -92,10 +139,10 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
-                "content": "71f059db043bdb303ee757c28772d4ccb7cadf126ba55915de2ce70607ef9366",
+                "content": "0ef3d525317519aab2f38a8c55bac4b1d60c2aabbd67f26a677c28416bf5a252",
                 "resolved": null,
                 "repo": false,
                 "imported": null
@@ -107,7 +154,7 @@ source: tests/golden/harness.rs
               "refuses": []
             },
             {
-              "path": "suppressed",
+              "path": "skipped",
               "variant": null,
               "variant-default": false,
               "description": "",
@@ -121,7 +168,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -136,59 +183,15 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [
+          "skipped": [
             {
               "path": "apps/flatpak",
-              "variant": "beta",
-              "variant-default": false,
-              "description": "Installs flatpak and enables the remotes an image asks for",
-              "options": {
-                "OPT_REMOTES": "flathub flathub-beta",
-                "OPT_SYSTEM_WIDE": "0"
-              },
-              "provides": [
-                "flatpak"
-              ],
-              "requires": [],
-              "prefers": {},
-              "met_by": {},
-              "witnessed": [
-                "/usr/bin/flatpak"
-              ],
-              "removes": [],
-              "files": {
-                "flatpak": "/usr/bin/flatpak"
-              },
-              "packages": [
+              "by": [
                 {
-                  "family": "fedora",
-                  "names": [
-                    "flatpak"
-                  ],
-                  "enablerepo": null
+                  "capability": "flatpak",
+                  "provider": "base-image/bazzite-stable"
                 }
-              ],
-              "groups": [],
-              "coprs": [],
-              "provenance": {
-                "defined": null,
-                "content": "9e56d97f0dfcb562688123d30e588de8e86ca7e2c21b1a0a179f11968799046b",
-                "resolved": null,
-                "repo": false,
-                "imported": null
-              },
-              "origin": {
-                "how": "listed"
-              },
-              "satisfies": [
-                {
-                  "benchmark": "cis-fedora",
-                  "rules": [
-                    "9.9.9.9"
-                  ]
-                }
-              ],
-              "refuses": []
+              ]
             }
           ],
           "secrets": [],
@@ -203,14 +206,13 @@ source: tests/golden/harness.rs
           "collect_destinations": [],
           "datastream": null,
           "build": {
-            "containerfile": "generated/suppressed/Containerfile",
+            "containerfile": "generated/skipped/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "fedora",
             "base": "ghcr.io/ublue-os/bazzite:stable",
             "args": [
-              "TARGET=suppressed",
-              "COMPONENT_HASHES=apps/browser|71f059db043bdb303ee757c28772d4ccb7cadf126ba55915de2ce70607ef9366",
+              "TARGET=skipped",
+              "COMPONENT_HASHES=base-image/bazzite-stable|83779e91f60595944e9eb197584ebb156c972e35dfec7b423761448eee973df4 apps/browser|0ef3d525317519aab2f38a8c55bac4b1d60c2aabbd67f26a677c28416bf5a252",
               "ASSET_RESOLUTIONS=",
               "SCAP_CLAIMED=",
               "SCAP_REFUSED=",

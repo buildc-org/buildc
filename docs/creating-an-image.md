@@ -4,7 +4,7 @@ This page teaches how a buildc repository and its schema work. You build two wor
 
 You start from what you already know from building container images: a script that runs during the build and a file tree copied into the image. workstation-1 is written by hand. Its one component of its own is a shell script and a file tree, exactly as a Containerfile would do it.
 
-workstation-2 builds the same desktop from a component library and the buildc commands instead. The library components add family-aware package installs and checked dependencies.
+workstation-2 builds the same desktop from a component library and the buildc commands instead. The library components add checked dependencies and package installs that fit the base.
 
 The last part of the page builds an image locally and sets up CI that publishes a signed image.
 
@@ -73,13 +73,11 @@ Write this into `workstation-1.kdl`:
 schema-version 1
 
 base-image {
-    base "quay.io/fedora/fedora-bootc:44" {
-        family "fedora"
-    }
+    base "quay.io/fedora/fedora-bootc:44"
 }
 ```
 
-Each node in an image file names a component by its path, one path segment per node. A segment that holds component properties defines that component inline, so it needs no directory of its own. In the file above, `base-image` is a component defined inline. Its `base` makes it the base: it names the bootc image reference that the build starts from. `family` tells components which package manager and package names the base has.
+Each node in an image file names a component by its path. Each node holds one segment of that path. A segment that holds component properties defines that component inline. An inline component needs no directory of its own. In the file above, `base-image` is a component defined inline. Its `base` node makes it the base. The `base` node names the bootc image reference that the build starts from.
 
 An image holds one base, and every layer builds on it.
 
@@ -140,9 +138,7 @@ List `kde` in `workstation-1.kdl`:
 schema-version 1
 
 base-image {
-    base "quay.io/fedora/fedora-bootc:44" {
-        family "fedora"
-    }
+    base "quay.io/fedora/fedora-bootc:44"
 }
 kde
 ```
@@ -156,16 +152,16 @@ buildc check
 ```
 
 ```text
-buildc: 1 images, 2 components
+buildc: 1 images, 3 components
 ```
 
-The image checks with one image and two components, the base and `kde`. `kde` needs no manifest. A script and a file tree are enough for a component.
+`buildc check` reports one image and three components. The image file is a component too. The three components are therefore `workstation-1`, its base and `kde`. `kde` needs no manifest. A script and a file tree are enough for a component.
 
 The [component directory layouts](https://buildc-org.github.io/buildc/schema/components/) page lists every file and directory a component can use.
 
 ## Declare a library
 
-A library is a Git repository of base components and feature components. A base component in a library holds the facts about a base image: what it ships, the components every image on it needs, its family and its bootloader.
+A library is a Git repository of base components and feature components. A base component in a library holds the facts about a base image: what it ships, the components every image on it needs, its installer answers and its bootloader.
 
 The default `buildc` library holds base components for Fedora, CentOS Stream, RHEL, AlmaLinux, Rocky Linux, Debian and Ubuntu under `base-image/`, and feature components for many uses. The Universal Blue bases come from the community library instead.
 
@@ -257,6 +253,9 @@ This is the library's base component, shortened where the comment says:
 <!-- kdl-fragment -->
 ```kdl
 provides {
+    "rpm"
+    "distro/fedora"
+    "lineage/fedora"
     "rechunking"
     "luks-initramfs"
     "initramfs-generation" witness="/usr/bin/dracut"
@@ -266,12 +265,13 @@ provides {
     // and the rest of what the base image ships
 }
 
-on "fedora" "rhel" {
-    component "/build-environment/dnf"
-}
+component "/build-environment/dnf"
 
 base "quay.io/fedora/fedora-bootc:{version}" {
-    family "fedora"
+    filesystem "xfs"
+    composefs #false
+    generic-image #false
+    admin-group "wheel"
     bootloader "grub2"
     scap-content "ssg-fedora-ds.xml" {
         pin {
@@ -288,9 +288,11 @@ option "version" type="string" {
 }
 ```
 
-`provides` lists capabilities that the base image already ships, one per line, so components that need them are satisfied. A short list can go on one line, such as `provides "rechunking" "luks-initramfs"`. A `witness` names a path that proves the capability is there, and the build checks the finished image for it.
+`provides` lists capabilities that the base image already ships, one per line. Components that need those capabilities are satisfied by the base. `distro/fedora` names the package archive and `lineage/fedora` names the distribution that the system layout comes from. buildc gives these two names no meaning of its own. The base states what differs between distributions, and components gate on these names. A short list can go on one line, such as `provides "rechunking" "luks-initramfs"`. A `witness` names a path that proves the capability is there. The build checks the finished image for that path.
 
-The `on "fedora" "rhel"` block lists `build-environment/dnf` from the library root for a base of either family. This base is `fedora`, so every image on it builds with the dnf build environment. `workstation-2.kdl` does not need to list it.
+`component "/build-environment/dnf"` lists the dnf build environment from the library root. Every image on this base therefore builds with the dnf build environment. `workstation-2.kdl` does not need to list it.
+
+`filesystem`, `composefs`, `generic-image` and `admin-group` answer the questions that the installer asks of the base. A build's own `install` block replaces them.
 
 `scap-content` names the benchmark content that remediates the image and that a compliance scan reads. Its `pin` says where `buildc generate` fetches the file and the hash it must match.
 
@@ -301,10 +303,10 @@ The `on "fedora" "rhel"` block lists `build-environment/dnf` from the library ro
 Run `buildc check`:
 
 ```text
-buildc: `workstation-2` reads `base-image/fedora-bootc` from `buildc` at b0739ad02733, which repo.lock.kdl does not record; `buildc generate` records it
-buildc: `workstation-2` reads `build-environment/dnf` from `buildc` at b0739ad02733, which repo.lock.kdl does not record; `buildc generate` records it
-buildc: `workstation-2` reads `os-release` from `buildc` at b0739ad02733, which repo.lock.kdl does not record; `buildc generate` records it
-buildc: 2 images, 5 components
+buildc: `workstation-2` reads `base-image/fedora-bootc` from `buildc` at b400fcd09c4f, which repo.lock.kdl does not record; `buildc generate` records it
+buildc: `workstation-2` reads `build-environment/dnf` from `buildc` at b400fcd09c4f, which repo.lock.kdl does not record; `buildc generate` records it
+buildc: `workstation-2` reads `os-release` from `buildc` at b400fcd09c4f, which repo.lock.kdl does not record; `buildc generate` records it
+buildc: 2 images, 7 components
 ```
 
 The commit in your own output will differ.
@@ -321,7 +323,7 @@ Run:
 buildc create component browser --build workstation-2
 ```
 
-`--build workstation-2` lists the new component in that build's image file. Without arguments, `buildc create component` asks for the name, an optional description, optional base families and the builds that list it.
+`--build workstation-2` lists the new component in that build's image file. Without arguments, `buildc create component` asks for the name, an optional description and the builds that list it.
 
 The component gets a `component.kdl` with no packages. `buildc create component` asks nothing about packages.
 
@@ -375,9 +377,9 @@ Run `buildc check`:
         it; list one of them in this image
 
 buildc: 1 problem in ./components/browser/component.kdl; none in ./repo.kdl, ./workstation-1.kdl, ./workstation-2.kdl
-buildc: `workstation-2` reads `base-image/fedora-bootc` from `buildc` at b0739ad02733, which repo.lock.kdl does not record; `buildc generate` records it
-buildc: `workstation-2` reads `build-environment/dnf` from `buildc` at b0739ad02733, which repo.lock.kdl does not record; `buildc generate` records it
-buildc: `workstation-2` reads `os-release` from `buildc` at b0739ad02733, which repo.lock.kdl does not record; `buildc generate` records it
+buildc: `workstation-2` reads `base-image/fedora-bootc` from `buildc` at b400fcd09c4f, which repo.lock.kdl does not record; `buildc generate` records it
+buildc: `workstation-2` reads `build-environment/dnf` from `buildc` at b400fcd09c4f, which repo.lock.kdl does not record; `buildc generate` records it
+buildc: `workstation-2` reads `os-release` from `buildc` at b400fcd09c4f, which repo.lock.kdl does not record; `buildc generate` records it
 ```
 
 Nothing in workstation-2 provides `graphical-session` yet. The help names the two library components that provide it, `buildc/desktop/gnome` and `buildc/desktop/kde-plasma`. It tells you to list one of them.
@@ -421,7 +423,7 @@ This is part of the library manifest of `desktop/kde-plasma`:
 
 <!-- kdl-fragment -->
 ```kdl
-targets "fedora" "debian" "ubuntu"
+targets "distro/fedora" "lineage/debian"
 
 provides {
     "graphical-session"
@@ -442,14 +444,14 @@ packages {
     // and the rest of the Plasma application set
 }
 
-on "fedora" {
+on "distro/fedora" {
     packages "plasma-login-manager" "kcm-plasmalogin" "kwin" "kscreenlocker"
 }
 ```
 
-`targets` restricts a component to the base families it lists. `provides` and `requires` name capabilities that a component supplies or needs. A graphical app requires `graphical-session`, and a desktop provides it. `exclusive=#true` means a second provider conflicts, and `buildc check` refuses a build that would hold two display managers.
+`targets` restricts a component to images where one of the capabilities that `targets` lists is present before the component builds. KDE Plasma builds on Fedora and on every distribution of the Debian lineage. `provides` and `requires` name capabilities that a component supplies or needs. A graphical app requires `graphical-session` and a desktop provides it. `exclusive=#true` means a second provider conflicts and `buildc check` refuses a build that would hold two display managers.
 
-`packages` installs through the base's package manager, which the `build-environment` component supplies for each family. A short list goes on one line. A long one goes in a block with one name per line. Each `packages` node installs as one batch. `on "fedora"` gates the declarations inside it to the named families, so one component handles the differences between families.
+`packages` installs through the `install_packages` helper that the `build-environment` component defines. On this base that component is `build-environment/dnf`. The packages therefore install with dnf. A short list goes on one line. A long one goes in a block with one name per line. Each `packages` node installs as one batch. `on "distro/fedora"` applies the declarations inside it where the named capability is present. One component therefore handles the differences between distributions.
 
 The manifest is opt-in. workstation-1's `kde` builds without one, and its author owns its compatibility with the base.
 
@@ -522,7 +524,7 @@ requires "flatpak"
 
 collects "flatpaks.list" into="/usr/share/flatpak-defaults/apps.list" priority=500
 
-helpers "lib/write-list.sh"
+helpers "lib/flatpak.helper.sh"
 
 option "flatpaks" type="list" {
     description "Flatpak IDs that the first boot installs from Flathub"
@@ -582,7 +584,7 @@ com.bitwarden.desktop
 
 `flatpak/install` collects it, so the first boot also installs Bitwarden. The Bitwarden component requires `flatpak` and `graphical-session`, and the image already provides both.
 
-Components can also share files with each other. A component's `helpers` node shares files with every other component's layer. `build-environment/dnf` shares `lib/family.sh`, which installs packages with the right command for the family.
+Components can also share files with each other. A component's `helpers` node shares files with every other component's layer. `build-environment/dnf` shares `lib/packages.helper.sh`. That file defines `install_packages` with dnf.
 
 ## Check and generate
 
@@ -624,13 +626,21 @@ graph LR
     base["quay.io/fedora/fedora-bootc:44"]
     m0["kde"]
     m1["workstation-1"]
+    m1 ==>|"lists"| base
     m1 ==>|"lists"| m0
 ```
+
+## Capabilities
+
+| Name | Kind | Provided by | Required by | After |
+|---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image` | `workstation-1` | lists |
 | `kde` | `workstation-1` | lists |
 ````
 
@@ -645,10 +655,11 @@ buildc summary
 
 <!-- transcript-output: buildc summary -->
 ```markdown
-2 components.
+3 components.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image` |  |  |  |  |
 | `kde` |  |  |  |  |
 | `workstation-1` |  |  |  |  |
 ```
@@ -678,9 +689,9 @@ workstation-2
 
 ## What it declares to install
 
-| Family | Packages | Enabled repository |
-| --- | --- | --- |
-| `fedora` | `firefox` | default |
+| Packages | Enabled repository |
+| --- | --- |
+| `firefox` | default |
 
 ## What it claims
 
@@ -700,7 +711,7 @@ Nothing. It declares no `asset`.
 
 ## Third-party repositories
 
-None. It declares no `copr` and ships no `repo.sh` file.
+None. It ships no repository script.
 ```
 
 This shows where the browser is built, what it exchanges with other components, what it installs and where it came from.
@@ -732,12 +743,20 @@ workstation-2
 | provides | `display-manager` | nothing |
 | requires | `build-environment` | build-environment/dnf |
 
+## What its gates include
+
+| Image | Gate | Included | Settled by |
+| --- | --- | --- | --- |
+| `workstation-2` | `on "distro/fedora"` | yes | `base-image/fedora-bootc` |
+| `workstation-2` | `on "distro/ubuntu"` | no | nothing provides it |
+| `workstation-2` | `on "lineage/debian"` | no | nothing provides it |
+
 ## What it declares to install
 
-| Family | Packages | Enabled repository |
-| --- | --- | --- |
-| `fedora` | `plasma-desktop`, `plasma-workspace`, `plasma-workspace-wallpapers`, `kscreen`, `breeze-icon-theme`, `xdg-desktop-portal-kde`, `plasma-nm`, `plasma-pa`, `plasma-systemmonitor`, `bluedevil`, `plasma-browser-integration`, `plasma-firewall`, `dolphin`, `konsole`, `ark`, `kate`, `ksystemlog`, `kamera`, `gvfs`, `gvfs-fuse`, `firewalld`, `accountsservice`, `tuned`, `tuned-ppd`, `thermald`, `switcheroo-control`, `udisks2`, `upower`, `xdg-user-dirs`, `pipewire`, `wireplumber`, `bluez`, `pinentry-qt` | default |
-| `fedora` | `plasma-login-manager`, `kcm-plasmalogin`, `plasma-setup`, `kwin`, `kscreenlocker`, `plasma-breeze`, `kde-gtk-config`, `kde-settings-plasmalogin`, `kde-settings-pulseaudio`, `polkit-kde`, `pam-kwallet`, `kwalletmanager5`, `plasma-print-manager`, `plasma-firewall-firewalld`, `spectacle`, `kate-plugins`, `kate-krunner-plugin`, `gvfs-client`, `input-remapper`, `systemd-oomd-defaults`, `pipewire-pulseaudio`, `NetworkManager-wifi`, `NetworkManager-bluetooth`, `wpa_supplicant` | default |
+| Packages | Enabled repository |
+| --- | --- |
+| `plasma-desktop`, `plasma-workspace`, `plasma-workspace-wallpapers`, `kscreen`, `breeze-icon-theme`, `xdg-desktop-portal-kde`, `plasma-nm`, `plasma-pa`, `plasma-systemmonitor`, `bluedevil`, `plasma-browser-integration`, `plasma-firewall`, `dolphin`, `konsole`, `ark`, `kate`, `ksystemlog`, `kamera`, `gvfs`, `gvfs-fuse`, `firewalld`, `accountsservice`, `tuned`, `tuned-ppd`, `thermald`, `switcheroo-control`, `udisks2`, `upower`, `xdg-user-dirs`, `pipewire`, `wireplumber`, `bluez`, `pinentry-qt` | default |
+| `plasma-login-manager`, `kcm-plasmalogin`, `plasma-setup`, `kwin`, `kscreenlocker`, `plasma-breeze`, `kde-gtk-config`, `kde-settings-plasmalogin`, `kde-settings-pulseaudio`, `polkit-kde`, `pam-kwallet`, `kwalletmanager5`, `plasma-print-manager`, `plasma-firewall-firewalld`, `spectacle`, `kate-plugins`, `kate-krunner-plugin`, `gvfs-client`, `input-remapper`, `systemd-oomd-defaults`, `pipewire-pulseaudio`, `NetworkManager-wifi`, `NetworkManager-bluetooth`, `wpa_supplicant` | default |
 
 ## What it claims
 
@@ -747,7 +766,7 @@ Nothing. It declares no `satisfies`.
 
 | Content | Hash |
 | --- | --- |
-| declared | `55be86627eb410b076b74f749e9c425eab1f666d1a1e9f99923c366cf11f7a8d` |
+| declared | `c5c11e1c4ab0f9f4b9f9640fa128546b8be65ef4a554a5da58d1595e4792d8ee` |
 
 It is read from library `buildc`. The repository that builds it holds no copy.
 
@@ -757,7 +776,7 @@ Nothing. It declares no `asset`.
 
 ## Third-party repositories
 
-None. It declares no `copr` and ships no `repo.sh` file.
+None. It ships no repository script.
 ```
 
 The line below the `Where it came from` table names library `buildc` and says the repository that builds the image holds no copy. A copy's `components/origins.kdl` entry records the commit and content hash it came from instead. `buildc why` names that commit and reports an edit against the recorded hash.

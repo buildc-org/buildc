@@ -5,5 +5,6 @@ description "dnf5 and its plugins, which every fedora build layer reaches for"
 targets "fedora"
 
 provides "build-environment"
+provides "build-environment/package-groups" "build-environment/enablerepo"
 
-helpers "lib/family.sh"
+helpers "lib/packages.helper.sh"

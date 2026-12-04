@@ -51,7 +51,6 @@ pub fn resolve_collects(
     out.destinations.sort();
     out.destinations.dedup();
 
-    let family = image.family();
     for component in image.components() {
         let mut dirs = Vec::new();
         if let Some(variant) = layout::variant_home(&component.home, component.variant.as_deref()) {
@@ -59,9 +58,9 @@ pub fn resolve_collects(
         }
         dirs.push(component.home.clone());
         for (file, collector) in collectors {
-            let Some((_, shipped)) = layout::shipped_across(&dirs, family, file) else {
+            if !dirs.iter().any(|dir| dir.join(file).is_file()) {
                 continue;
-            };
+            }
             match by_file.get(file.as_str()) {
                 Some(enabled) => {
                     let declared = enabled.collects.iter().find(|c| &c.file == file);
@@ -92,7 +91,7 @@ pub fn resolve_collects(
                         .entry(component.path.clone())
                         .or_default()
                         .push(Collected {
-                            file: shipped,
+                            file: file.clone(),
                             staged: staged(&into, priority, &component.path),
                             into,
                         });

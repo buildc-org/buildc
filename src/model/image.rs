@@ -1,7 +1,5 @@
 use crate::diag::{Issue, Source, Span};
-use crate::model::component::{
-    Access, Capability, Component, Coverage, Refusal, Requirement, TrustRoot,
-};
+use crate::model::component::{Access, Capability, Component, Refusal, TrustRoot};
 use crate::model::options::Setting;
 use crate::model::remote::Collection;
 
@@ -95,7 +93,9 @@ pub struct Image {
     pub layout: Option<Layout>,
     pub allows: Vec<Refusal>,
     pub entries: Vec<Entry>,
-    pub suppressed: Vec<Entry>,
+    pub skipped: Vec<Skipped>,
+    /// The capabilities present before each component builds, keyed by the component path.
+    pub presence: std::collections::BTreeMap<String, Vec<Provided>>,
     pub outside: bool,
     pub span: Span,
     pub fields: Vec<FieldSource>,
@@ -127,20 +127,6 @@ impl Image {
 }
 
 impl Base {
-    pub fn image_requirements<'a>(
-        &'a self,
-        components: impl IntoIterator<Item = &'a Component> + 'a,
-    ) -> impl Iterator<Item = (Option<&'a Component>, &'a Requirement)> + 'a {
-        let own = self.requires.iter().map(|requirement| (None, requirement));
-        let components = components.into_iter().flat_map(|component| {
-            component
-                .requires
-                .iter()
-                .map(move |requirement| (Some(component), requirement))
-        });
-        own.chain(components)
-    }
-
     pub fn shipped(&self) -> impl Iterator<Item = &Capability> {
         self.provides
             .iter()
@@ -151,14 +137,6 @@ impl Base {
         self.provides
             .iter()
             .any(|decl| crate::resolve::meets(&decl.name, required))
-    }
-
-    /// An empty capability set is not covered.
-    /// A component that declares no capability then never counts as one that the base supplies.
-    pub fn covers<'a>(&self, provides: impl IntoIterator<Item = &'a str>) -> bool {
-        let mut provides = provides.into_iter().peekable();
-        provides.peek().is_some()
-            && provides.all(|name| self.provides.iter().any(|decl| decl.name == name))
     }
 
     pub fn packages<'a>(&'a self, required: &'a str) -> impl Iterator<Item = &'a str> + 'a {
@@ -180,16 +158,11 @@ pub struct Base {
     pub path: String,
     pub library: Option<String>,
     pub image: String,
-    pub family: String,
     pub provides: Vec<Capability>,
-    pub requires: Vec<Requirement>,
-    pub imports: Vec<crate::model::component::Import>,
-    pub src: Source,
-    pub satisfies: Vec<Coverage>,
     pub signed: bool,
     pub verify: Option<TrustRoot>,
     pub bootloaders: Vec<String>,
-    pub files: Vec<crate::model::component::Located>,
+    pub install: Option<Layout>,
     pub tracker: Option<crate::model::options::VersionTracker>,
     pub scap_content: String,
     pub scap_pin: Option<crate::provenance::Evidence>,
@@ -262,8 +235,9 @@ pub struct Layer {
     pub settings: Vec<Setting>,
 }
 
+#[derive(Clone)]
 pub struct Setter {
-    /// `None` marks the component that the build names.
+    /// The component that lists the entry. `None` means the build's own component lists it.
     pub by: Option<String>,
     pub variant: Option<String>,
     pub pin: Option<String>,
@@ -279,6 +253,17 @@ impl Setter {
             settings: self.settings.clone(),
         }
     }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Provided {
+    pub capability: String,
+    pub provider: String,
+}
+
+pub struct Skipped {
+    pub entry: Entry,
+    pub by: Vec<Provided>,
 }
 
 #[derive(Default)]
@@ -301,6 +286,31 @@ pub struct Entry {
     pub inline: Option<Inline>,
     pub held: Option<Held>,
     pub home: Option<std::path::PathBuf>,
+}
+
+impl Entry {
+    pub fn without_component(&self) -> Self {
+        Self {
+            path: self.path.clone(),
+            variant: self.variant.clone(),
+            variant_at: self.variant_at,
+            pin: self.pin.clone(),
+            digest: self.digest.clone(),
+            signed: self.signed,
+            key: self.key.clone(),
+            key_sha256: self.key_sha256.clone(),
+            identity: self.identity.clone(),
+            issuer: self.issuer.clone(),
+            options: self.options.clone(),
+            setters: self.setters.clone(),
+            span: self.span,
+            component: None,
+            imported_by: self.imported_by.clone(),
+            inline: self.inline.clone(),
+            held: self.held.clone(),
+            home: self.home.clone(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -463,12 +473,84 @@ impl Network {
 }
 
 impl Image {
-    pub fn family(&self) -> &str {
-        self.base.as_ref().map_or("", |base| base.family.as_str())
+    pub fn base_install(&self) -> Option<&Layout> {
+        self.base.as_ref().and_then(|base| base.install.as_ref())
+    }
+
+    pub fn capabilities(&self) -> impl Iterator<Item = &str> {
+        self.base
+            .iter()
+            .flat_map(|base| &base.provides)
+            .chain(self.components().flat_map(|component| &component.provides))
+            .map(|decl| decl.name.as_str())
+            .filter(|name| self.remover(name).is_none())
+    }
+
+    pub fn provides(&self, capability: &str) -> bool {
+        self.capabilities()
+            .any(|name| crate::resolve::meets(name, capability))
+    }
+
+    pub fn settled_by(&self, path: &str, gate: &crate::model::component::Gate) -> Option<String> {
+        self.held_before(path)
+            .into_iter()
+            .find(|held| {
+                gate.names
+                    .iter()
+                    .any(|wanted| crate::resolve::meets(&held.capability, wanted))
+            })
+            .map(|held| held.provider)
     }
 
     pub fn components(&self) -> impl Iterator<Item = &Component> {
         self.entries.iter().filter_map(|e| e.component.as_ref())
+    }
+
+    pub fn present_before(&self, path: &str) -> Vec<String> {
+        self.held_before(path)
+            .into_iter()
+            .map(|held| held.capability)
+            .collect()
+    }
+
+    fn held_before(&self, path: &str) -> Vec<Provided> {
+        match self.presence.get(path) {
+            Some(held) => held.clone(),
+            // A component that no presence walk has reached sees only the base's capabilities.
+            None => self.base_held(),
+        }
+    }
+
+    pub fn base_held(&self) -> Vec<Provided> {
+        self.base
+            .iter()
+            .flat_map(|base| {
+                base.provides.iter().map(|decl| Provided {
+                    capability: decl.name.clone(),
+                    provider: base.path.clone(),
+                })
+            })
+            .collect()
+    }
+
+    pub fn listed(&self) -> impl Iterator<Item = &Entry> {
+        self.entries
+            .iter()
+            .chain(self.skipped.iter().map(|skipped| &skipped.entry))
+    }
+
+    pub fn is_base(&self, path: &str) -> bool {
+        self.base.as_ref().is_some_and(|base| base.path == path)
+    }
+
+    pub fn base_component(&self) -> Option<&Component> {
+        self.components()
+            .find(|component| self.is_base(&component.path))
+    }
+
+    pub fn layered(&self) -> impl Iterator<Item = &Component> {
+        self.components()
+            .filter(|component| !self.is_base(&component.path))
     }
 
     pub fn base_answers(&self, required: &str) -> bool {
@@ -477,26 +559,15 @@ impl Image {
             .is_some_and(|base| base.answers(required))
     }
 
+    /// A requirement can name a component path as well as a capability.
     pub fn answers(&self, required: &str) -> bool {
-        let kept = |name: &str| self.remover(name).is_none();
-        self.base.as_ref().is_some_and(|base| {
-            base.provides
-                .iter()
-                .any(|decl| crate::resolve::meets(&decl.name, required) && kept(&decl.name))
-        }) || self.components().any(|component| {
-            crate::resolve::answers(
-                &component.path,
-                component
-                    .provides
-                    .iter()
-                    .map(|decl| decl.name.as_str())
-                    .filter(|name| kept(name)),
-                required,
-            )
-        })
+        self.provides(required)
+            || self
+                .components()
+                .any(|component| component.path == required)
     }
 
-    /// A fragment that reads `${SPLIT_BASE}` takes part in the two-pass seal of a UKI.
+    /// A component fragment that reads `${SPLIT_BASE}` makes the build a two-pass UKI seal.
     pub fn seals_uki(&self) -> bool {
         self.components().any(|component| {
             component

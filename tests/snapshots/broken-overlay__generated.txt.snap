@@ -1,18 +1,18 @@
 ---
 source: tests/golden/harness.rs
 ---
-==== generated/lib/apparmor-helpers.sh
-==== generated/lib/dkms-helpers.sh
-==== generated/lib/fetch-helpers.sh
-==== generated/lib/kernel-helpers.sh
+==== generated/lib/apparmor.helper.sh
+==== generated/lib/dkms.helper.sh
+==== generated/lib/fetch.helper.sh
+==== generated/lib/kernel.helper.sh
 ==== generated/lib/media/90buildc-live/module-setup.sh
 ==== generated/lib/media/90buildc-live/parse-live.sh
 ==== generated/lib/media/90buildc-live/live-generator.sh
 ==== generated/lib/media/90buildc-live/live-root.sh
-==== generated/lib/selinux-helpers.sh
-==== generated/lib/sign-helpers.sh
-==== generated/lib/vm-helpers.sh
-==== generated/lib/wrap-helpers.sh
+==== generated/lib/selinux.helper.sh
+==== generated/lib/sign.helper.sh
+==== generated/lib/vm.helper.sh
+==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
 #!/usr/bin/env bash
@@ -309,7 +309,7 @@ RENDERER=/usr/libexec/grub-menu-from-bls
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "vm: $*" >&2
@@ -336,8 +336,8 @@ usage: generated/scripts/vm.sh <command> <qcow2|raw> [options]
   --ram <size>        memory for the virtual machine (default: 8G)
   --installer <which> what converts the image into a disk: `bib` for
                       bootc-image-builder, `bootc` for `bootc install to-disk`.
-                      `buildc vm` passes this off the target's base family; the
-                      default here is bib, which is fedora-only.
+                      `buildc vm` passes `bootc` for an image that does not
+                      provide `rpm`. The default here is `bib`.
 
 Environment:
   BIB_IMAGE           bootc-image-builder image
@@ -582,7 +582,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "media: $*" >&2
@@ -932,9 +932,6 @@ RUN --mount=type=bind,from=ctx,source=/generated/broken-overlay/components/core/
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 
-# ---- base family ----
-ARG FAMILY=fedora
-
 # ---- image identity ----
 ARG IMAGE_ID="broken-overlay"
 ARG IMAGE_REGISTRY=""
@@ -945,7 +942,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/broken-overlay/finalize.sh,targ
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/broken-overlay/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/broken-overlay/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -1175,6 +1172,7 @@ graph LR
     m1["core/second"]
     m2["core/third"]
     m3["broken-overlay"]
+    m3 ==>|"lists"| base
     m3 ==>|"lists"| m0
     m3 ==>|"lists"| m1
     m3 ==>|"lists"| m2
@@ -1184,13 +1182,17 @@ graph LR
 
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 | `bootc` | capability | `base` |  |  |
+| `fedora` | capability | `base` |  |  |
 | `rechunking` | capability | `base` |  |  |
+| `rpm` | capability | `base` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image/fedora-bootc-44` | `broken-overlay` | lists |
 | `core/first` | `broken-overlay` | lists |
 | `core/second` | `broken-overlay` | lists |
 | `core/third` | `broken-overlay` | lists |
@@ -1205,6 +1207,14 @@ graph LR
   "image": "broken-overlay",
   "capabilities": [
     {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "bootc",
       "kind": "capability",
       "build_only": false,
@@ -1213,7 +1223,23 @@ graph LR
       "after": []
     },
     {
+      "name": "fedora",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "rechunking",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "rpm",
       "kind": "capability",
       "build_only": false,
       "provider": "base",
@@ -1228,6 +1254,11 @@ graph LR
     }
   ],
   "imports": [
+    {
+      "component": "base-image/fedora-bootc-44",
+      "by": "broken-overlay",
+      "how": "lists"
+    },
     {
       "component": "core/first",
       "by": "broken-overlay",
@@ -1244,15 +1275,15 @@ graph LR
       "how": "lists"
     }
   ],
-  "suppressed": []
+  "skipped": []
 }
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "b001febac91f0d81c9e0a5c565b49c5c01b8ddf3e108b0378aa032a1bc4c9964",
+  "root": "ac23adbf299898635d3794bf0b413b1fe416fd9116d4f5e422ef011d3a469310",
   "files": 30
 }
 ==== generated/broken-overlay/components/core/first/files/etc/sudoers.d/99-hardening
 ==== generated/broken-overlay/components/core/second/files/etc/sudoers.d/99-hardening
-==== generated/broken-overlay/components/core/third/component.sh
 ==== generated/broken-overlay/components/core/third/repo.sh
+==== generated/broken-overlay/components/core/third/component.sh

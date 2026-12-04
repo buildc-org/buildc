@@ -1,7 +1,11 @@
 schema-version 1
 
+provides "rpm" "fedora"
 base "quay.io/fedora/fedora-bootc:44" {
-    family "fedora"
+    filesystem "xfs"
+    composefs #false
+    generic-image #false
+    admin-group "wheel"
     scap-content "ssg-fedora-ds.xml" {
         pin {
             manual "a fixture"

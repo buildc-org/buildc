@@ -9,7 +9,7 @@ sudoif() {
     fi
 }
 
-# The disk builders run rootful and read root's store, so a rootless build's image is copied across when the image IDs differ.
+# The disk builders run rootful and read root's store. A rootless build's image is therefore copied across when the image IDs differ.
 load_rootful() {
     if [ "${UID}" -eq 0 ] || [ -n "${SUDO_USER:-}" ]; then
         return 0
@@ -31,7 +31,7 @@ load_rootful() {
 
 login_credentials() {
     vm_user="${VM_USER:-buildc}"
-    # The name reaches a systemd credential key and a sysusers line, so it is held to the Linux account-name alphabet.
+    # The name reaches a systemd credential key and a sysusers line. The name is therefore held to the Linux account-name alphabet.
     if ! [[ "$vm_user" =~ ^[a-z_][a-z0-9_-]*$ ]] || [ "${#vm_user}" -gt 31 ]; then
         die "VM_USER must be a Linux user name of at most 31 characters"
     fi
@@ -49,7 +49,7 @@ login_credentials() {
         vm_password_hash="$(printf '%s\n' "$vm_password" | openssl passwd -6 -stdin)"
         unset vm_password repeated
     fi
-    # The run path passes the hash in a space-separated string, so whitespace would split the credential.
+    # The run path passes the hash in a space-separated string. Whitespace in the hash would split the credential.
     [[ "$vm_password_hash" != *[[:space:]]* ]] \
         || die "VM_PASSWORD_HASH must not contain whitespace"
     sysusers="u ${vm_user} - \"VM user\" /var/home/${vm_user} /bin/bash"

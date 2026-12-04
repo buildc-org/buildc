@@ -1,18 +1,18 @@
 ---
 source: tests/golden/harness.rs
 ---
-==== generated/lib/apparmor-helpers.sh
-==== generated/lib/dkms-helpers.sh
-==== generated/lib/fetch-helpers.sh
-==== generated/lib/kernel-helpers.sh
+==== generated/lib/apparmor.helper.sh
+==== generated/lib/dkms.helper.sh
+==== generated/lib/fetch.helper.sh
+==== generated/lib/kernel.helper.sh
 ==== generated/lib/media/90buildc-live/module-setup.sh
 ==== generated/lib/media/90buildc-live/parse-live.sh
 ==== generated/lib/media/90buildc-live/live-generator.sh
 ==== generated/lib/media/90buildc-live/live-root.sh
-==== generated/lib/selinux-helpers.sh
-==== generated/lib/sign-helpers.sh
-==== generated/lib/vm-helpers.sh
-==== generated/lib/wrap-helpers.sh
+==== generated/lib/selinux.helper.sh
+==== generated/lib/sign.helper.sh
+==== generated/lib/vm.helper.sh
+==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
 #!/usr/bin/env bash
@@ -309,7 +309,7 @@ RENDERER=/usr/libexec/grub-menu-from-bls
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "vm: $*" >&2
@@ -336,8 +336,8 @@ usage: generated/scripts/vm.sh <command> <qcow2|raw> [options]
   --ram <size>        memory for the virtual machine (default: 8G)
   --installer <which> what converts the image into a disk: `bib` for
                       bootc-image-builder, `bootc` for `bootc install to-disk`.
-                      `buildc vm` passes this off the target's base family; the
-                      default here is bib, which is fedora-only.
+                      `buildc vm` passes `bootc` for an image that does not
+                      provide `rpm`. The default here is `bib`.
 
 Environment:
   BIB_IMAGE           bootc-image-builder image
@@ -582,7 +582,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "media: $*" >&2
@@ -909,7 +909,7 @@ RUN if [ -L /usr/local ]; then mv /usr/local /usr/local.bak && \
 
 # ---- hello ----
 RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/example/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/example/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/example/components/hello.sh,target=/generated/example/components/hello.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -918,7 +918,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
 
 # ---- flatpak ----
 RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/example/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/example/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/example/components/flatpak.sh,target=/generated/example/components/flatpak.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -927,9 +927,6 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
 
 # ---- image version ----
 ARG IMAGE_VERSION=dev
-
-# ---- base family ----
-ARG FAMILY=fedora
 
 # ---- image identity ----
 ARG IMAGE_ID="example"
@@ -941,7 +938,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/example/finalize.sh,target=/gen
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/example/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/example/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -998,10 +995,9 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/hello
 export COMPONENT_DIR
 
-source /ctx/lib/family.sh
+source /ctx/lib/packages.helper.sh
 
-dnf install -y 'fastfetch'
-stash_systemctl
+install_packages 'fastfetch'
 ==== generated/example/components/flatpak.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
@@ -1013,10 +1009,9 @@ export COMPONENT_DIR
 OPT_REMOTES=(flathub flathub-beta)
 export OPT_SYSTEM_WIDE="0"
 
-source /ctx/lib/family.sh
+source /ctx/lib/packages.helper.sh
 
-dnf install -y 'flatpak'
-stash_systemctl
+install_packages 'flatpak'
 
 # ---- witness for flatpak ----
 if [ ! -e '/usr/bin/flatpak' ]; then
@@ -1181,6 +1176,7 @@ graph LR
     m1["hello"]
     m2["flatpak"]
     m3["example"]
+    m3 ==>|"lists"| base
     m3 ==>|"lists"| m0
     m3 ==>|"lists"| m1
     m3 ==>|"lists"| m2
@@ -1190,15 +1186,21 @@ graph LR
 
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 | `bootc` | capability | `base` |  |  |
 | `build-environment` | capability | `fedora-family` |  |  |
+| `build-environment/enablerepo` | capability | `fedora-family` |  |  |
+| `build-environment/package-groups` | capability | `fedora-family` |  |  |
+| `fedora` | capability | `base` |  |  |
 | `flatpak` | file | `flatpak` |  |  |
 | `rechunking` | capability | `base` |  |  |
+| `rpm` | capability | `base` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image/fedora-bootc-44` | `example` | lists |
 | `fedora-family` | `example` | lists |
 | `hello` | `example` | lists |
 | `flatpak` | `example` | lists |
@@ -1206,6 +1208,14 @@ graph LR
 {
   "image": "example",
   "capabilities": [
+    {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
     {
       "name": "bootc",
       "kind": "capability",
@@ -1219,6 +1229,30 @@ graph LR
       "kind": "capability",
       "build_only": false,
       "provider": "fedora-family",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "build-environment/enablerepo",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "fedora-family",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "build-environment/package-groups",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "fedora-family",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "fedora",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
       "required_by": [],
       "after": []
     },
@@ -1237,10 +1271,23 @@ graph LR
       "provider": "base",
       "required_by": [],
       "after": []
+    },
+    {
+      "name": "rpm",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
     }
   ],
   "overrides": [],
   "imports": [
+    {
+      "component": "base-image/fedora-bootc-44",
+      "by": "example",
+      "how": "lists"
+    },
     {
       "component": "fedora-family",
       "by": "example",
@@ -1257,7 +1304,7 @@ graph LR
       "how": "lists"
     }
   ],
-  "suppressed": []
+  "skipped": []
 }
 ==== generated/seed.kdl
 // GENERATED FILE, do not edit. Produced by `buildc generate` from the
@@ -1282,7 +1329,7 @@ component "buildc-org/flatpak" variant="beta"
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "877751bb7f843c56be887cd900b3faa771b8382977fbc418f05132d73483aabf",
+  "root": "47ecc0b9e27c2af0891bee5917db703b520e73c51521800ebd960a925fa9b92f",
   "files": 28
 }
-==== generated/example/components/fedora-family/lib/family.sh
+==== generated/example/components/fedora-family/lib/packages.helper.sh

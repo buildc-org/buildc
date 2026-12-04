@@ -49,7 +49,7 @@ impl Problems {
 pub struct Counts {
     pub images: usize,
     pub components: usize,
-    pub suppressed: usize,
+    pub skipped: usize,
 }
 
 pub struct Reading {
@@ -176,7 +176,7 @@ pub(crate) fn run_loaded(
     let counts = Counts {
         images: list.images.len(),
         components: list.images.iter().map(|i| i.components().count()).sum(),
-        suppressed: list.images.iter().map(|i| i.suppressed.len()).sum(),
+        skipped: list.images.iter().map(|i| i.skipped.len()).sum(),
     };
     Run {
         report,

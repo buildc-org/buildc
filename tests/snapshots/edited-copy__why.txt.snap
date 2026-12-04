@@ -16,9 +16,9 @@ Nothing: it neither provides nor requires.
 
 ## What it declares to install
 
-| Family | Packages | Enabled repository |
-| --- | --- | --- |
-| `fedora` | `fastfetch` | default |
+| Packages | Enabled repository |
+| --- | --- |
+| `fastfetch` | default |
 
 ## What it claims
 
@@ -40,7 +40,7 @@ Nothing. It declares no `asset`.
 
 ## Third-party repositories
 
-None. It declares no `copr` and ships no `repo.sh` file.
+None. It ships no repository script.
 
 ==== json
 {
@@ -49,14 +49,15 @@ None. It declares no `copr` and ships no `repo.sh` file.
   "images": [
     "edited-copy"
   ],
-  "suppressed": [],
+  "skipped": [],
+  "base_of": [],
   "imported_by": [],
   "provides": [],
   "requires": [],
   "prefers": [],
+  "gates": [],
   "packages": [
     {
-      "family": "fedora",
       "names": [
         "fastfetch"
       ],
@@ -64,7 +65,6 @@ None. It declares no `copr` and ships no `repo.sh` file.
     }
   ],
   "groups": [],
-  "coprs": [],
   "satisfies": [],
   "content": "e8f71115d9603fd86269a03b3fcc25e0e5d1ca249c9f841553a70e06daacba41",
   "built": null,
@@ -83,7 +83,7 @@ None. It declares no `copr` and ships no `repo.sh` file.
 }
 ==== unknown
   x `nosuch` is not a component this repository lists
-  help: components: edited, owned, edited-copy, fedora-family
+  help: components: fedora-bootc-44, edited, owned, edited-copy, fedora-family
 
 ==== from the baked manifest, with no repository
 # core/edited
@@ -100,9 +100,9 @@ Nothing: it neither provides nor requires.
 
 ## What it declares to install
 
-| Family | Packages | Enabled repository |
-| --- | --- | --- |
-| `fedora` | `fastfetch` | default |
+| Packages | Enabled repository |
+| --- | --- |
+| `fastfetch` | default |
 
 ## What it claims
 
@@ -124,10 +124,10 @@ Nothing. It declares no `asset`.
 
 ## Third-party repositories
 
-None. It declares no `copr` and ships no `repo.sh` file.
+None. It ships no repository script.
 
 ==== the names it knows
-edited, owned, edited-copy, fedora-family
+fedora-bootc-44, edited, owned, edited-copy, fedora-family
 ==== against a build record that disagrees
 
 

@@ -1,7 +1,6 @@
 use crate::diag::{Issue, Issues};
 use crate::layout;
 use crate::model::image::{Backend, List, On};
-use crate::parse::component::rpm;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -167,7 +166,7 @@ impl Basis {
             selinux: list
                 .images
                 .iter()
-                .any(|image| image.base.as_ref().is_some_and(|base| rpm(&base.family))),
+                .any(|image| image.provides(crate::layout::SELINUX.capability)),
             kernel: list.images.iter().any(|image| {
                 image
                     .components()
@@ -176,9 +175,11 @@ impl Basis {
         }
     }
 
-    pub fn scaffolding(family: &str) -> Self {
+    pub fn scaffolding(provides: &[String]) -> Self {
         Self {
-            selinux: rpm(family),
+            selinux: provides
+                .iter()
+                .any(|name| crate::resolve::meets(name, crate::layout::SELINUX.capability)),
             kernel: false,
         }
     }
@@ -451,10 +452,7 @@ mod tests {
         };
         let met = |stem: &str| find(stem).expect(stem).met(&deb);
         assert!(met(IMAGE_BUILD));
-        assert!(
-            met("smoke-test"),
-            "it installs out of the image, not a family"
-        );
+        assert!(met("smoke-test"), "it installs out of the image");
         assert!(!met("build-disk"), "the builder relabels with SELinux");
     }
 

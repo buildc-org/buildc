@@ -482,8 +482,8 @@ fn a_base_with_no_family_imports_a_component_that_names_one() {
     );
     let base = root.join("components/base-image/example/component.kdl");
     let text = std::fs::read_to_string(&base).expect("the test repository is readable");
-    assert!(text.contains(" { family \"fedora\"; }"), "{text}");
-    std::fs::write(&base, text.replace(" { family \"fedora\"; }", ""))
+    assert!(text.contains("\nprovides \"rpm\" \"fedora\""), "{text}");
+    std::fs::write(&base, text.replace("\nprovides \"rpm\" \"fedora\"", ""))
         .expect("the test repository is writable");
     let plan = buildc::run(Command::Plan, None, &root).report.stdout;
     let issues = buildc::run(Command::Check, None, &root)
@@ -495,23 +495,388 @@ fn a_base_with_no_family_imports_a_component_that_names_one() {
     assert!(!issues.contains("requires `tool`"), "{issues}");
 }
 
+fn skipped(root: &std::path::Path) -> Vec<String> {
+    let plan = common::json::Json::parse(&buildc::run(Command::Plan, None, root).report.stdout)
+        .expect("the plan is a document");
+    let image = &common::json::items(&plan, "images")[0];
+    let target = &common::json::items(image, "targets")[0];
+    common::json::items(target, "skipped")
+        .iter()
+        .filter_map(|skipped| common::json::text(skipped, "path"))
+        .collect()
+}
+
 #[test]
-fn a_component_required_by_its_path_is_not_suppressed() {
+fn a_component_that_marks_nothing_builds_over_the_base() {
     let root = written_on(
-        "suppress-by-path",
+        "skip-unmarked",
         "; provides \"flatpak\"",
-        "        consumer\n        helper",
+        "        helper",
+        &[("helper", "provides \"flatpak\"")],
+    );
+    let skipped = skipped(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(skipped.is_empty(), "{skipped:?}");
+}
+
+#[test]
+fn a_component_skips_only_when_every_capability_it_yields_is_present() {
+    let root = written_on(
+        "skip-partial",
+        "; provides \"flatpak\"",
+        "        whole\n        partial",
         &[
-            ("consumer", "requires \"helper\""),
-            ("helper", "provides \"flatpak\""),
+            ("whole", "provides \"flatpak\" replace=#false"),
+            (
+                "partial",
+                "provides \"flatpak\" replace=#false\nprovides \"remotes\" replace=#false",
+            ),
+        ],
+    );
+    let skipped = skipped(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(skipped, ["whole"]);
+}
+
+#[test]
+fn a_removed_capability_is_absent_from_its_remover_onward() {
+    let plan = planned(
+        "gate-removed",
+        "; provides \"flatpak\"",
+        "        strip\n        reader",
+        &[
+            ("strip", "removes \"flatpak\""),
+            (
+                "reader",
+                "on absent=\"flatpak\" { packages \"gated-tool\" }",
+            ),
+        ],
+    );
+    assert!(squashed(&plan).contains("gated-tool"), "{plan}");
+}
+
+#[test]
+fn the_plan_lists_an_image_capability_without_the_removed_names() {
+    let plan = planned(
+        "plan-capabilities",
+        "; provides \"selinux-policy\" \"flatpak\"",
+        "        strip",
+        &[("strip", "removes \"selinux-policy\"")],
+    );
+    let squashed = squashed(&plan);
+    assert!(
+        squashed.contains(r#""capabilities":["base-image","fedora","flatpak","rpm"]"#),
+        "{plan}"
+    );
+}
+
+#[test]
+fn a_capability_is_present_only_from_its_provider_onward() {
+    let root = written(
+        "skip-order",
+        "        early\n        later\n        repeat",
+        &[
+            ("early", "provides \"tool\" replace=#false"),
+            ("later", "provides \"tool\""),
+            ("repeat", "provides \"tool\" replace=#false"),
+        ],
+    );
+    let skipped = skipped(&root);
+    let graphed: Vec<String> = buildc::run(Command::Graph, None, &root)
+        .report
+        .parts
+        .into_iter()
+        .filter_map(|part| match part {
+            buildc::emit::Part::Table(table) if table.title == "Skipped" => Some(table.rows),
+            _ => None,
+        })
+        .flatten()
+        .map(|(cells, _)| cells[0].clone())
+        .collect();
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(skipped, ["repeat"]);
+    assert_eq!(graphed, ["repeat"]);
+}
+
+#[test]
+fn a_gate_reads_a_provider_that_another_listed_component_imports() {
+    let plan = planned(
+        "gate-nested-provider",
+        "",
+        "        group\n        reader",
+        &[
+            ("group", "component \"/kde\""),
+            ("kde", "provides \"graphical-session\""),
+            (
+                "reader",
+                "on \"graphical-session\" { packages \"gated-tool\" }",
+            ),
+        ],
+    );
+    assert!(squashed(&plan).contains("gated-tool"), "{plan}");
+}
+
+#[test]
+fn the_base_is_present_for_the_component_that_lists_it() {
+    let root = written(
+        "gate-derived-base",
+        "",
+        &[(
+            "ws",
+            "component \"/base-image/example\"\non \"fedora\" { packages \"gated-tool\" }",
+        )],
+    );
+    write_image(
+        &root,
+        "checked",
+        "schema-version 1\n\ncomponent \"/\" {\nws\n}\n",
+    );
+    let plan = squashed(&buildc::run(Command::Plan, None, &root).report.stdout);
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    let _ = std::fs::remove_dir_all(root);
+    assert!(plan.contains("gated-tool"), "{plan}");
+    assert!(
+        !unwrapped(&issues).contains("builds before the component that provides"),
+        "{issues}"
+    );
+}
+
+#[test]
+fn a_component_that_the_base_imports_is_present_for_the_component_that_lists_the_base() {
+    let root = written_on(
+        "gate-base-import",
+        "; component \"/stack\"",
+        "",
+        &[
+            ("stack", "provides \"selinux-policy\""),
+            (
+                "ws",
+                "component \"/base-image/example\"\non \"selinux-policy\" { packages \"gated-tool\" }",
+            ),
+        ],
+    );
+    write_image(
+        &root,
+        "checked",
+        "schema-version 1\n\ncomponent \"/\" {\nws\n}\n",
+    );
+    let plan = squashed(&buildc::run(Command::Plan, None, &root).report.stdout);
+    let why = buildc::run(Command::Why, Some("ws"), &root).report.stdout;
+    let _ = std::fs::remove_dir_all(root);
+    assert!(plan.contains("gated-tool"), "{plan}");
+    assert!(
+        why.contains("| `checked` | `on \"selinux-policy\"` | yes | `stack` |"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_gate_in_the_base_reads_the_base_capabilities() {
+    let plan = planned(
+        "gate-in-base",
+        "; on \"fedora\" { component \"/tool\" }",
+        "",
+        &[("tool", "provides \"tool\"")],
+    );
+    assert!(squashed(&plan).contains(r#""path":"tool""#), "{plan}");
+}
+
+#[test]
+fn a_removed_name_settles_no_gate() {
+    let root = written(
+        "gate-why-removed",
+        "        early\n        strip\n        later",
+        &[
+            ("early", "provides \"docker\""),
+            ("strip", "removes \"docker\""),
+            (
+                "later",
+                "on \"docker\" { after \"one\"; }\non absent=\"docker\" { after \"two\"; }",
+            ),
+        ],
+    );
+    let why = buildc::run(Command::Why, Some("later"), &root)
+        .report
+        .stdout;
+    let _ = std::fs::remove_dir_all(root);
+    for row in [
+        "| `checked` | `on \"docker\"` | no | nothing provides it |",
+        "| `checked` | `on absent=\"docker\"` | yes | nothing provides it |",
+    ] {
+        assert!(why.contains(row), "{row}\n{why}");
+    }
+}
+
+#[test]
+fn a_gate_never_reads_a_provider_that_its_imports_add_however_deep() {
+    let root = written(
+        "gate-nested-import",
+        "        later",
+        &[
+            ("later", "on absent=\"docker\" { component \"/mid\" }"),
+            ("mid", "component \"/early\""),
+            ("early", "provides \"docker\""),
+        ],
+    );
+    let why = buildc::run(Command::Why, Some("later"), &root)
+        .report
+        .stdout;
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        why.contains("| `checked` | `on absent=\"docker\"` | yes | nothing provides it |"),
+        "{why}"
+    );
+    assert!(!issues.contains("do not settle"), "{issues}");
+}
+
+fn builds_helper(name: &str, components: &str, gated: &str) -> bool {
+    let plan = planned(
+        name,
+        "",
+        components,
+        &[
+            ("early", "provides \"docker\""),
+            ("later", gated),
+            ("helper", ""),
+        ],
+    );
+    squashed(&plan).contains(r#""path":"helper""#)
+}
+
+#[test]
+fn a_gate_applies_from_the_provider_of_its_capability_onward() {
+    let gated = "on \"docker\" { component \"/helper\" }";
+    assert!(builds_helper(
+        "gate-after",
+        "        early\n        later",
+        gated
+    ));
+    assert!(!builds_helper(
+        "gate-before",
+        "        later\n        early",
+        gated
+    ));
+}
+
+#[test]
+fn an_absent_gate_applies_until_the_provider_of_its_capability() {
+    let gated = "on absent=\"docker\" { component \"/helper\" }";
+    assert!(!builds_helper(
+        "absent-after",
+        "        early\n        later",
+        gated
+    ));
+    assert!(builds_helper(
+        "absent-before",
+        "        later\n        early",
+        gated
+    ));
+}
+
+#[test]
+fn why_names_the_component_that_settled_each_gate() {
+    let root = written(
+        "gate-why",
+        "        early\n        later",
+        &[
+            ("early", "provides \"docker\""),
+            (
+                "later",
+                "on \"docker\" { after \"one\"; }\non absent=\"docker\" { after \"two\"; }\non \"flatpak\" { after \"three\"; }",
+            ),
+        ],
+    );
+    let why = buildc::run(Command::Why, Some("later"), &root)
+        .report
+        .stdout;
+    let why_json = buildc::run(Command::WhyJson, Some("later"), &root)
+        .report
+        .stdout;
+    let plan = buildc::run(Command::Plan, None, &root).report.stdout;
+    let _ = std::fs::remove_dir_all(root);
+    for row in [
+        "| `checked` | `on \"docker\"` | yes | `early` |",
+        "| `checked` | `on absent=\"docker\"` | no | `early` |",
+        "| `checked` | `on \"flatpak\"` | no | nothing provides it |",
+    ] {
+        assert!(why.contains(row), "{row}\n{why}");
+    }
+    assert!(
+        squashed(&why_json).contains(
+            r#"{"image":"checked","names":["docker"],"absent":false,"included":true,"provider":"early"}"#
+        ),
+        "{why_json}"
+    );
+    assert!(
+        squashed(&plan)
+            .contains(r#"{"names":["docker"],"absent":true,"included":false,"provider":"early"}"#),
+        "{plan}"
+    );
+}
+
+#[test]
+fn a_gate_never_reads_a_provider_that_it_adds() {
+    // `after "docker"` places `early` before `later`. Without the import rule, the docker that `early` provides would then close the gate that imports `early`.
+    let root = written(
+        "gate-adds",
+        "        later",
+        &[
+            (
+                "later",
+                "after \"docker\"\non absent=\"docker\" { component \"/early\" }",
+            ),
+            ("early", "provides \"docker\""),
         ],
     );
     let issues = buildc::run(Command::Check, None, &root)
         .problems
         .issues
         .plain();
+    let plan = buildc::run(Command::Plan, None, &root).report.stdout;
     let _ = std::fs::remove_dir_all(root);
-    assert!(!issues.contains("requires `helper`"), "{issues}");
+    assert!(!issues.contains("do not settle"), "{issues}");
+    assert!(squashed(&plan).contains(r#""path":"early""#), "{plan}");
+    assert!(
+        squashed(&plan)
+            .contains(r#"{"names":["docker"],"absent":true,"included":true,"provider":null}"#),
+        "{plan}"
+    );
+}
+
+#[test]
+fn a_requirement_never_keeps_a_skipped_component() {
+    let root = written_on(
+        "skip-by-path",
+        "; provides \"flatpak\"",
+        "        consumer\n        helper",
+        &[
+            ("consumer", "requires \"helper\""),
+            ("helper", "provides \"flatpak\" replace=#false"),
+        ],
+    );
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    let plan = buildc::run(Command::Plan, None, &root).report.stdout;
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        issues.contains("`consumer` requires `helper`, which nothing enabled provides"),
+        "{issues}"
+    );
+    assert!(
+        squashed(&plan).contains(
+            r#""skipped":[{"path":"helper","by":[{"capability":"flatpak","provider":"base-image/example"}]}]"#
+        ),
+        "{plan}"
+    );
 }
 
 #[test]
@@ -529,23 +894,24 @@ fn a_component_meets_a_requirement_for_its_own_path() {
 
 #[test]
 fn a_declared_name_meets_its_ancestor_and_a_component_path_does_not() {
+    // The test base provides `rpm`. The hierarchy uses `pkg` because no other component provides it.
     let declared = checked(
         "hierarchy-declared",
         "        consumer\n        manager",
         &[
-            ("consumer", "requires \"rpm\""),
-            ("manager", "provides \"rpm/dnf5\""),
+            ("consumer", "requires \"pkg\""),
+            ("manager", "provides \"pkg/dnf5\""),
         ],
     );
-    assert!(!declared.contains("requires `rpm`"), "{declared}");
+    assert!(!declared.contains("requires `pkg`"), "{declared}");
 
     let pathed = checked(
         "hierarchy-path",
-        "        consumer\n        rpm {\n            dnf5\n        }",
-        &[("consumer", "requires \"rpm\""), ("rpm/dnf5", "")],
+        "        consumer\n        pkg {\n            dnf5\n        }",
+        &[("consumer", "requires \"pkg\""), ("pkg/dnf5", "")],
     );
     assert!(
-        pathed.contains("`consumer` requires `rpm`, which nothing enabled provides"),
+        pathed.contains("`consumer` requires `pkg`, which nothing enabled provides"),
         "{pathed}"
     );
 }
@@ -1037,34 +1403,31 @@ fn a_variant_that_adds_files_reaches_the_image() {
 }
 
 #[test]
-fn a_family_content_beats_a_broader_root_content_across_a_variant() {
+fn a_variant_ships_a_declared_path_in_place_of_the_component() {
     let root = written(
-        "variant-family-order",
+        "variant-declared",
         "        runtime",
-        &[("runtime", "variant \"lean\" { }\ndefault-variant \"lean\"")],
+        &[(
+            "runtime",
+            "script \"rpm/component.sh\"\nfiles \"rpm/files\"\nvariant \"lean\" { }\ndefault-variant \"lean\"",
+        )],
     );
     for (dir, file, text) in [
-        ("components/runtime/rpm/files/etc", "example.conf", "broad"),
-        ("components/runtime/rpm", "component.sh", "echo broad\n"),
         (
-            "components/runtime/variants/lean/fedora/files/etc",
+            "components/runtime/rpm/files/etc",
             "example.conf",
-            "specific",
+            "component",
         ),
+        ("components/runtime/rpm", "component.sh", "echo component\n"),
         (
-            "components/runtime/variants/lean/fedora",
-            "component.sh",
-            "echo specific\n",
+            "components/runtime/variants/lean/rpm/files/etc",
+            "example.conf",
+            "variant",
         ),
         (
             "components/runtime/variants/lean/rpm",
-            "repo.sh",
-            "echo variant broad\n",
-        ),
-        (
-            "components/runtime/fedora",
-            "repo.sh",
-            "echo root specific\n",
+            "component.sh",
+            "echo variant\n",
         ),
     ] {
         let at = root.join(dir);
@@ -1072,30 +1435,32 @@ fn a_family_content_beats_a_broader_root_content_across_a_variant() {
         std::fs::write(at.join(file), text).expect("the test repository is writable");
     }
     let run = buildc::run(Command::Generate, None, &root);
-    let containerfile = files_named(&run, "Containerfile");
     let script = files_named(&run, "components/runtime.sh");
+    let containerfile = files_named(&run, "Containerfile");
+    let copied = |ending: &str| {
+        run.copies
+            .iter()
+            .find(|copy| copy.path.ends_with(ending))
+            .map(|copy| String::from_utf8_lossy(&copy.bytes).into_owned())
+            .unwrap_or_else(|| panic!("{ending} is not copied"))
+    };
+    let (conf, sourced) = (
+        copied("components/runtime/rpm/files/etc/example.conf"),
+        copied("components/runtime/rpm/component.sh"),
+    );
     let _ = std::fs::remove_dir_all(root);
-    let broad = containerfile
-        .find("COPY --from=ctx /generated/checked/components/runtime/rpm/files/ /")
-        .expect("the broad overlay is copied");
-    let specific = containerfile
-        .find("COPY --from=ctx /generated/checked/components/runtime/fedora/files/ /")
-        .expect("the specific overlay is copied");
-    assert!(broad < specific, "{containerfile}");
-    let broad = script
-        .find("source /ctx/components/runtime/rpm/component.sh")
-        .expect("the broad script is sourced");
-    let specific = script
-        .find("source /ctx/components/runtime/fedora/component.sh")
-        .expect("the specific script is sourced");
-    assert!(broad < specific, "{script}");
     assert!(
-        script.contains("source /ctx/components/runtime/fedora/repo.sh"),
+        script.contains("source /ctx/components/runtime/rpm/component.sh"),
         "{script}"
     );
     assert!(
-        !script.contains("source /ctx/components/runtime/rpm/repo.sh"),
-        "{script}"
+        containerfile
+            .contains("COPY --from=ctx /generated/checked/components/runtime/rpm/files/ /"),
+        "{containerfile}"
+    );
+    assert_eq!(
+        (conf.as_str(), sourced.as_str()),
+        ("variant", "echo variant\n")
     );
 }
 
@@ -1194,27 +1559,21 @@ fn a_variant_that_adds_a_collected_file_collects_it() {
 }
 
 #[test]
-fn a_specific_collected_file_beats_a_variant_s_broad_one() {
+fn a_variant_ships_a_collected_file_at_its_root() {
     let root = written(
-        "variant-collected-family",
+        "variant-collected",
         "        runtime",
         &[(
             "runtime",
             "collects \"justfile.inc\" into=\"/usr/share/justfile\" priority=500\nvariant \"lean\" { }\ndefault-variant \"lean\"",
         )],
     );
-    for (dir, text) in [
-        ("components/runtime/fedora", "specific"),
-        ("components/runtime/variants/lean/rpm", "broad"),
-    ] {
-        let at = root.join(dir);
-        std::fs::create_dir_all(&at).expect("the test repository is writable");
-        std::fs::write(at.join("justfile.inc"), text).expect("the test repository is writable");
-    }
+    let at = root.join("components/runtime/variants/lean");
+    std::fs::create_dir_all(&at).expect("the test repository is writable");
+    std::fs::write(at.join("justfile.inc"), "variant").expect("the test repository is writable");
     let plan = buildc::run(Command::Plan, None, &root).report.stdout;
     let _ = std::fs::remove_dir_all(root);
-    assert!(plan.contains("\"file\": \"fedora/justfile.inc\""), "{plan}");
-    assert!(!plan.contains("\"file\": \"rpm/justfile.inc\""), "{plan}");
+    assert!(plan.contains("\"file\": \"justfile.inc\""), "{plan}");
 }
 
 #[test]
@@ -1343,7 +1702,7 @@ fn a_segment_that_declares_no_signature_wins_over_the_base_node() {
     );
     std::fs::write(
         root.join("components/base-image/example/component.kdl"),
-        "schema-version 1\nbase \"example.invalid/base:1\" signed=#true key=\"keys/base.pub\" { family \"fedora\"; }\n",
+        "schema-version 1\nbase \"example.invalid/base:1\" signed=#true key=\"keys/base.pub\"\nprovides \"rpm\" \"fedora\"\n",
     )
     .expect("the test repository is writable");
     let plan = buildc::run(Command::Plan, None, &root).report.stdout;
@@ -1384,7 +1743,7 @@ fn a_source_composed_base_records_the_trust_root_on_its_base_node() {
     );
     std::fs::write(
         root.join("components/base-image/example/component.kdl"),
-        "schema-version 1\nbase \"example.invalid/base:1\" signed=#true key=\"keys/base.pub\" { family \"fedora\"; }\n",
+        "schema-version 1\nbase \"example.invalid/base:1\" signed=#true key=\"keys/base.pub\"\nprovides \"rpm\" \"fedora\"\n",
     )
     .expect("the test repository is writable");
     let plan = buildc::run(Command::Plan, None, &root).report.stdout;
@@ -1421,7 +1780,7 @@ fn a_base_reached_through_a_pinned_intermediate_reads_the_pinned_revision() {
         std::fs::write(
             dir.join("component.kdl"),
             format!(
-                "schema-version 1\nbase \"example.invalid/{image}:1\" {{ family \"fedora\"; }}\n"
+                "schema-version 1\nbase \"example.invalid/{image}:1\"\nprovides \"rpm\" \"fedora\"\n"
             ),
         )
         .expect("the test cache is writable");
@@ -1441,7 +1800,7 @@ fn a_base_derived_component_records_its_trust_root() {
     let root = with_libraries(
         "base-derived-trust",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\n",
-        "base \"example.invalid/base:1\" signed=#true key=\"keys/base.pub\" key-sha256=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" { family \"fedora\"; }\noci-labels { keywords \"owned\" }\n",
+        "base \"example.invalid/base:1\" signed=#true key=\"keys/base.pub\" key-sha256=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\nprovides \"rpm\" \"fedora\"\noci-labels { keywords \"owned\" }\n",
         &[],
     );
     let issues = problems(&root);
@@ -1632,7 +1991,7 @@ fn a_component_with_its_own_base_builds_in_it() {
     .expect("the test repository is writable");
     std::fs::write(
         root.join("components/derived/component.kdl"),
-        rooted("schema-version 1\n\nbase \"example\" { family \"fedora\"; }\nhello\n"),
+        rooted("schema-version 1\n\nbase \"example\"\nprovides \"rpm\" \"fedora\"\nhello\n"),
     )
     .expect("the test repository is writable");
     std::fs::create_dir_all(root.join("components/hello"))
@@ -2319,6 +2678,103 @@ fn a_digest_off_the_base_is_refused() {
     );
 }
 
+fn rewritten(root: &std::path::Path, component: &str, manifest: &str) {
+    std::fs::write(
+        root.join("components")
+            .join(component)
+            .join("component.kdl"),
+        rooted(&format!(
+            "schema-version 1\n\ndescription \"Checked\"\n{manifest}\n"
+        )),
+    )
+    .expect("the test repository is writable");
+}
+
+fn issues_of(root: PathBuf) -> String {
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    let _ = std::fs::remove_dir_all(root);
+    unwrapped(&issues)
+}
+
+#[test]
+fn a_package_feature_is_refused_where_the_build_environment_lacks_it() {
+    let root = written(
+        "dnf-only-on-deb",
+        "        adapter\n        tools",
+        &[("adapter", ""), ("tools", "")],
+    );
+    write_base(&root, "debian", "");
+    rewritten(&root, "adapter", "provides \"build-environment\"");
+    // The `on "rpm"` gate does not apply on a Debian base. Its `package-groups` must add no second refusal.
+    rewritten(
+        &root,
+        "tools",
+        "package-groups \"kde\"\npackages \"vim\" enablerepo=\"extra\"\non \"rpm\" { package-groups \"gnome\"; }",
+    );
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    for node in ["package-groups", "enablerepo"] {
+        let refusal = format!("`tools` declares `{node}` and no enabled component provides");
+        assert_eq!(issues.matches(&refusal).count(), 1, "{node}: {issues}");
+    }
+
+    rewritten(
+        &root,
+        "adapter",
+        "provides \"build-environment\" \"build-environment/package-groups\" \"build-environment/enablerepo\"",
+    );
+    let issues = issues_of(root);
+    assert!(!issues.contains("`tools` declares"), "{issues}");
+}
+
+#[test]
+fn packages_are_refused_where_nothing_provides_a_build_environment() {
+    let root = written("no-package-manager", "        tools", &[("tools", "")]);
+    std::fs::write(
+        root.join("components/base-image/example/component.kdl"),
+        rooted("schema-version 1\n\nbase \"example\"\nprovides \"arch\"\n"),
+    )
+    .expect("the test repository is writable");
+    rewritten(&root, "tools", "packages \"vim\"");
+    let issues = issues_of(root);
+    assert!(
+        issues.contains("installs packages, but no enabled component provides `build-environment`"),
+        "{issues}"
+    );
+}
+
+#[test]
+fn a_component_that_builds_before_the_provider_of_its_target_is_refused() {
+    let root = written(
+        "target-later",
+        "        early\n        late",
+        &[("early", ""), ("late", "")],
+    );
+    rewritten(&root, "early", "targets \"desktop\"");
+    rewritten(&root, "late", "provides \"desktop\"\nafter \"early\"");
+    let issues = issues_of(root);
+    assert!(
+        issues.contains("`early` builds before the component that provides `desktop`"),
+        "{issues}"
+    );
+
+    let root = written(
+        "target-earlier",
+        "        early\n        late",
+        &[("early", ""), ("late", "")],
+    );
+    rewritten(&root, "early", "provides \"desktop\"");
+    rewritten(&root, "late", "targets \"desktop\"\nafter \"early\"");
+    let issues = issues_of(root);
+    assert!(!issues.contains("`late` builds before"), "{issues}");
+    assert!(!issues.contains("`late` targets nothing"), "{issues}");
+}
+
 #[test]
 fn an_imported_component_off_the_family_names_its_importer() {
     let root = written(
@@ -2339,7 +2795,7 @@ fn an_imported_component_off_the_family_names_its_importer() {
         .plain();
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        issues.contains("`deb-only` does not support the `fedora` base family"),
+        issues.contains("`deb-only` targets nothing that is present before it"),
         "{issues}"
     );
     assert!(issues.contains("`consumer` imports it"), "{issues}");
@@ -2388,16 +2844,16 @@ fn the_graph_names_the_path_or_descendant_that_meets_a_requirement() {
         "graph-meets",
         "        consumer\n        helper\n        manager",
         &[
-            ("consumer", "requires \"helper\"\nrequires \"rpm\""),
+            ("consumer", "requires \"helper\"\nrequires \"pkg\""),
             ("helper", ""),
-            ("manager", "provides \"rpm/dnf5\""),
+            ("manager", "provides \"pkg/dnf5\""),
         ],
     );
     let helper = capability_row(&root, "helper").0;
-    let rpm = capability_row(&root, "rpm").0;
+    let pkg = capability_row(&root, "pkg").0;
     let _ = std::fs::remove_dir_all(root);
     assert_eq!(helper[2], "helper");
-    assert_eq!(rpm[2], "manager");
+    assert_eq!(pkg[2], "manager");
 }
 
 #[test]
@@ -2456,7 +2912,7 @@ fn an_image_entry_version_reaches_the_package_line() {
         .map(|(_, text)| text.as_str())
         .unwrap_or_else(|| panic!("{}", run.problems.issues.plain()));
     assert!(
-        script.contains("dnf install -y 'firefox-130.0'"),
+        script.contains("install_packages 'firefox=130.0'"),
         "{script}"
     );
 }
@@ -2559,12 +3015,16 @@ fn a_removed_base_name_is_no_longer_claimed() {
 }
 
 fn write_base(root: &std::path::Path, family: &str, extra: &str) {
+    let manager = match family {
+        "debian" | "ubuntu" => "deb",
+        _ => "rpm",
+    };
     let dir = root.join("components/base-image/example");
     std::fs::create_dir_all(&dir).expect("the test repository is writable");
     std::fs::write(
         dir.join("component.kdl"),
         rooted(&format!(
-            "schema-version 1\n\nbase \"example\" {{ family \"{family}\"; }}\n{extra}\n"
+            "schema-version 1\n\nbase \"example\"\nprovides \"{manager}\" \"{family}\"\n{extra}\n"
         )),
     )
     .expect("the test repository is writable");
@@ -2588,6 +3048,14 @@ fn bare_component(name: &str, files: &[&str]) -> PathBuf {
         made.expect("the test repository is writable");
     }
     root
+}
+
+fn unwrapped(report: &str) -> String {
+    report
+        .replace('|', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn generated(root: &std::path::Path) -> String {
@@ -2657,7 +3125,7 @@ fn a_component_with_one_script_and_no_manifest_builds() {
         ("repo.sh", "source /ctx/components/bare/repo.sh"),
         (
             "packages.sh",
-            "source /ctx/lib/family.sh\n\nsource /ctx/components/bare/packages.sh",
+            "source /ctx/lib/packages.helper.sh\n\nsource /ctx/components/bare/packages.sh",
         ),
         ("component.sh", "source /ctx/components/bare/component.sh"),
         ("finalize.sh", "source /ctx/components/bare/finalize.sh"),
@@ -2933,7 +3401,7 @@ fn a_tail_fragment_witness_is_checked_in_its_own_layer() {
 }
 
 #[test]
-fn a_fragment_component_carries_only_its_family() {
+fn a_fragment_component_carries_its_whole_directory() {
     let root = written(
         "fragment-family",
         "        inc",
@@ -2975,7 +3443,7 @@ fn a_fragment_component_carries_only_its_family() {
         "{names:?}"
     );
     assert!(
-        !names.iter().any(|path| path.ends_with("/inc/debian/other")),
+        names.iter().any(|path| path.ends_with("/inc/debian/other")),
         "{names:?}"
     );
 }
@@ -3040,36 +3508,270 @@ fn a_fragment_witness_gets_its_own_step() {
 }
 
 #[test]
-fn packages_sh_runs_after_the_declared_packages_from_broad_to_specific() {
+fn declared_packages_scripts_run_after_the_root_one_in_manifest_order() {
     let root = bare_component(
         "packages-sh-order",
-        &[
-            "packages.sh",
-            "rpm/packages.sh",
-            "fedora/packages.sh",
-            "debian/packages.sh",
-        ],
+        &["packages.sh", "more/packages.sh", "extra/packages.sh"],
     );
     std::fs::write(
         root.join("components/bare/component.kdl"),
-        "schema-version 1
-
-packages \"tool\"\n",
+        "schema-version 1\n\npackages \"tool\"\npackages-script \"more/packages.sh\"\npackages-script \"extra/packages.sh\"\n",
     )
     .unwrap();
     let out = generated(&root);
     let _ = std::fs::remove_dir_all(&root);
     let at = |line: &str| out.find(line).unwrap_or_else(|| panic!("{line}: {out}"));
-    assert!(at("dnf install -y 'tool'") < at("source /ctx/components/bare/packages.sh"));
+    assert!(at("install_packages 'tool'") < at("source /ctx/components/bare/packages.sh"));
     assert!(
         at("source /ctx/components/bare/packages.sh")
-            < at("source /ctx/components/bare/rpm/packages.sh")
+            < at("source /ctx/components/bare/more/packages.sh")
     );
     assert!(
-        at("source /ctx/components/bare/rpm/packages.sh")
-            < at("source /ctx/components/bare/fedora/packages.sh")
+        at("source /ctx/components/bare/more/packages.sh")
+            < at("source /ctx/components/bare/extra/packages.sh")
     );
-    assert!(!out.contains("debian/packages.sh"), "{out}");
+}
+
+#[test]
+fn a_script_that_two_declarations_name_runs_once() {
+    let root = bare_component("declared-twice", &["component.sh", "shared/x.sh"]);
+    // The test base provides both `fedora` and `rpm`. Both gates apply and both name `shared/x.sh`.
+    std::fs::write(
+        root.join("components/bare/component.kdl"),
+        "schema-version 1\n\nscript \"component.sh\"\non \"fedora\" { script \"shared/x.sh\" }\non \"rpm\" { script \"shared/x.sh\" }\n",
+    )
+    .unwrap();
+    let out = generated(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        out.matches("source /ctx/components/bare/component.sh")
+            .count(),
+        1,
+        "{out}"
+    );
+    assert_eq!(
+        out.matches("source /ctx/components/bare/shared/x.sh")
+            .count(),
+        1,
+        "{out}"
+    );
+}
+
+#[test]
+fn a_declared_script_runs_only_where_its_gate_applies() {
+    let root = bare_component(
+        "gated-script",
+        &["fedora/component.sh", "debian/component.sh"],
+    );
+    std::fs::write(
+        root.join("components/bare/component.kdl"),
+        "schema-version 1\n\non \"fedora\" { script \"fedora/component.sh\" }\non \"debian\" { script \"debian/component.sh\" }\n",
+    )
+    .unwrap();
+    let out = generated(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        out.contains("source /ctx/components/bare/fedora/component.sh"),
+        "{out}"
+    );
+    assert!(!out.contains("debian/component.sh"), "{out}");
+}
+
+#[test]
+fn a_declared_path_with_a_space_is_refused() {
+    let root = bare_component("declared-space", &["component.sh", "my dir/component.sh"]);
+    std::fs::write(
+        root.join("components/bare/component.kdl"),
+        "schema-version 1\n\nscript \"my dir/component.sh\"\n",
+    )
+    .unwrap();
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        issues.contains("`my dir/component.sh` has a character that a declared path cannot hold"),
+        "{issues}"
+    );
+}
+
+#[test]
+fn a_script_outside_the_root_that_nothing_declares_is_reported() {
+    let root = bare_component("undeclared-script", &["component.sh", "rpm/component.sh"]);
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        issues.contains("`bare` ships `rpm/component.sh` and no declaration names it"),
+        "{issues}"
+    );
+}
+
+#[test]
+fn a_declared_script_and_a_held_component_script_are_not_reported() {
+    let root = bare_component(
+        "declared-script",
+        &["fedora/component.sh", "held/component.sh"],
+    );
+    std::fs::write(
+        root.join("components/bare/component.kdl"),
+        "schema-version 1\n\non \"fedora\" { script \"fedora/component.sh\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("components/bare/held/component.kdl"),
+        "schema-version 1\n",
+    )
+    .unwrap();
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        !unwrapped(&issues).contains("and no declaration names it"),
+        "{issues}"
+    );
+}
+
+#[test]
+fn a_declared_path_that_leaves_the_component_is_refused() {
+    let root = bare_component("declared-parent", &["component.sh"]);
+    std::fs::write(
+        root.join("components/bare/component.kdl"),
+        "schema-version 1\n\nscript \"../component.sh\"\n",
+    )
+    .unwrap();
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        issues.contains("`../component.sh` is not a path inside this component"),
+        "{issues}"
+    );
+    assert!(issues.contains("such as `rpm/component.sh`"), "{issues}");
+}
+
+#[test]
+fn a_declared_path_that_the_component_does_not_ship_is_refused() {
+    let root = bare_component("declared-missing", &["component.sh"]);
+    std::fs::write(
+        root.join("components/bare/component.kdl"),
+        "schema-version 1\n\nscript \"rpm/component.sh\"\n",
+    )
+    .unwrap();
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        issues.contains("`bare` declares `rpm/component.sh` but does not ship it"),
+        "{issues}"
+    );
+}
+
+#[test]
+fn a_link_in_a_declared_tree_reaches_the_image_as_a_link() {
+    let root = bare_component("declared-tree-link", &["extra/tree/etc/keep"]);
+    std::os::unix::fs::symlink(
+        "/dev/null",
+        root.join("components/bare/extra/tree/etc/masked.service"),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("components/bare/component.kdl"),
+        "schema-version 1\n\nfiles \"extra/tree\"\n",
+    )
+    .unwrap();
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(issues.is_empty(), "{issues}");
+}
+
+#[test]
+fn a_mode_on_a_tree_that_the_image_does_not_take_is_kept_out_of_the_layer() {
+    let root = bare_component(
+        "mode-gated-tree",
+        &[
+            "component.sh",
+            "deb/files/etc/x.conf",
+            "files/etc/kept.conf",
+        ],
+    );
+    std::fs::write(
+        root.join("components/bare/component.kdl"),
+        "schema-version 1\n\non \"debian\" { files \"deb/files\" }\nmode \"/etc/x.conf\" \"0600\"\nmode \"/etc/kept.conf\" \"0600\"\n",
+    )
+    .unwrap();
+    let out = generated(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(out.contains("chmod '0600' -- '/etc/kept.conf'"), "{out}");
+    assert!(!out.contains("/etc/x.conf"), "{out}");
+}
+
+#[test]
+fn a_file_in_a_file_tree_named_like_a_script_is_not_reported() {
+    let root = bare_component(
+        "tree-script",
+        &[
+            "files/usr/libexec/tool/finalize.sh",
+            "extra/tree/usr/libexec/tool/component.sh",
+        ],
+    );
+    std::fs::write(
+        root.join("components/bare/component.kdl"),
+        "schema-version 1\n\nfiles \"extra/tree\"\n",
+    )
+    .unwrap();
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        !unwrapped(&issues).contains("and no declaration names it"),
+        "{issues}"
+    );
+}
+
+#[test]
+fn why_reads_the_urls_of_a_declared_repo_script() {
+    let root = bare_component("declared-repo", &["deb/repo.sh"]);
+    std::fs::write(
+        root.join("components/bare/deb/repo.sh"),
+        "curl -o /etc/apt/keyrings/x.asc https://example.org/key.asc\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("components/bare/component.kdl"),
+        "schema-version 1\n\nrepo-script \"deb/repo.sh\"\n",
+    )
+    .unwrap();
+    let out = buildc::run(Command::Why, Some("bare"), &root).report.stdout;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(out.contains("https://example.org/key.asc"), "{out}");
+}
+
+#[test]
+fn a_listed_component_that_lists_the_base_is_refused() {
+    let issues = checked(
+        "lists-base",
+        "        tools",
+        &[("tools", "component \"/base-image/example\"")],
+    );
+    assert!(
+        issues.contains("`tools` lists the base `base-image/example`"),
+        "{issues}"
+    );
 }
 
 #[test]
@@ -3124,7 +3826,7 @@ fn a_base_component_resolves_its_reference_from_the_entry() {
     let root = written("base-component", "", &[]);
     std::fs::write(
         root.join("components/base-image/example/component.kdl"),
-        "schema-version 1\n\nprovides \"bootc\"\nbase \"quay.io/fedora/fedora-bootc:{version}\" { family \"fedora\"; }\noption \"version\" type=\"string\" { default \"44\"; }\n",
+        "schema-version 1\n\nprovides \"bootc\"\nbase \"quay.io/fedora/fedora-bootc:{version}\"\nprovides \"rpm\" \"fedora\"\noption \"version\" type=\"string\" { default \"44\"; }\n",
     )
     .expect("the test repository is writable");
     std::fs::write(
@@ -3161,19 +3863,6 @@ fn an_image_that_lists_no_component_declaring_base_fails() {
         .plain();
     let _ = std::fs::remove_dir_all(&root);
     assert!(issues.contains("`checked` lists no base"), "{issues}");
-}
-
-#[test]
-fn a_family_outside_a_base_block_points_at_the_base() {
-    let issues = checked(
-        "family-not-a-base",
-        "        plain",
-        &[("plain", "family \"fedora\"")],
-    );
-    assert!(
-        issues.contains("`family` belongs in the `base` block"),
-        "{issues}"
-    );
 }
 
 #[test]
@@ -3342,7 +4031,7 @@ fn a_base_entry_option_reads_the_repository_url() {
     .expect("the test repository is writable");
     std::fs::write(
         root.join("components/base-image/example/component.kdl"),
-        "schema-version 1\n\nbase \"example\" {\n    family \"fedora\"\n}\noption \"tag\" type=\"string\" {\n    default \"latest\"\n}\n",
+        "schema-version 1\n\nbase \"example\"\nprovides \"rpm\" \"fedora\"\noption \"tag\" type=\"string\" {\n    default \"latest\"\n}\n",
     )
     .expect("the test repository is writable");
     std::fs::write(
@@ -3404,22 +4093,30 @@ fn a_finalize_hook_reads_its_own_options_and_the_next_hook_does_not() {
 }
 
 #[test]
-fn a_base_that_ships_a_script_is_refused() {
-    let root = written("base-ships", "", &[]);
-    std::fs::write(
-        root.join("components/base-image/example/component.sh"),
-        "true\n",
-    )
-    .expect("the test repository is writable");
-    let issues = buildc::run(Command::Check, None, &root)
-        .problems
-        .issues
-        .plain();
-    let _ = std::fs::remove_dir_all(&root);
-    assert!(
-        issues.contains("`base-image/example` is a base, and a base builds no layer"),
-        "{issues}"
+fn a_base_component_builds_its_layer_before_every_other_component() {
+    let root = written(
+        "base-layer-first",
+        "        adapter\n        later",
+        &[
+            ("adapter", "provides \"build-environment\""),
+            ("later", "requires \"build-environment\""),
+        ],
     );
+    for name in ["base-image/example", "later"] {
+        std::fs::write(
+            root.join("components").join(name).join("component.sh"),
+            "true\n",
+        )
+        .expect("the test repository is writable");
+    }
+    let containerfile = generated(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    let at = |name: &str| {
+        containerfile
+            .find(&format!("source /ctx/components/{name}/component.sh"))
+            .unwrap_or_else(|| panic!("no layer runs {name}: {containerfile}"))
+    };
+    assert!(at("base-image/example") < at("later"), "{containerfile}");
 }
 
 #[test]
@@ -3476,11 +4173,11 @@ fn a_reference_is_checked_in_a_gate_an_image_and_an_import() {
 fn removing_the_only_lower_name_leaves_the_broader_requirement_unmet() {
     let root = written_on(
         "removes-hierarchy",
-        "; provides \"rpm/dnf5\"",
+        "; provides \"pkg/dnf5\"",
         "        remover\n        consumer",
         &[
-            ("remover", "removes \"rpm/dnf5\""),
-            ("consumer", "requires \"rpm\""),
+            ("remover", "removes \"pkg/dnf5\""),
+            ("consumer", "requires \"pkg\""),
         ],
     );
     let issues = buildc::run(Command::Check, None, &root)
@@ -3489,7 +4186,7 @@ fn removing_the_only_lower_name_leaves_the_broader_requirement_unmet() {
         .plain();
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        issues.contains("`consumer` requires `rpm`, which nothing enabled provides"),
+        issues.contains("`consumer` requires `pkg`, which nothing enabled provides"),
         "{issues}"
     );
 }
@@ -3570,9 +4267,9 @@ fn a_component_the_base_imports_leaves_no_base_witness() {
 }
 
 #[test]
-fn an_import_of_a_suppressed_base_import_leaves_no_base_witness() {
+fn an_import_of_a_base_import_leaves_no_base_witness() {
     let plan = planned(
-        "base-imports-suppressed-witness",
+        "base-imports-witness",
         "; provides \"os-release\"; identity",
         "        tool",
         &[
@@ -3605,28 +4302,30 @@ fn a_component_whose_lower_name_is_removed_no_longer_meets_the_broader_one() {
 }
 
 #[test]
-fn a_base_that_ships_files_or_packages_is_refused() {
-    for (case, extra) in [
-        ("files", ""),
-        ("packages", "packages \"vim\""),
-        ("groups", "targets \"fedora\"\npackage-groups \"core\""),
-    ] {
-        let root = written(&format!("base-ships-{case}"), "", &[]);
-        write_base(&root, "fedora", extra);
-        if case == "files" {
-            std::fs::create_dir_all(root.join("components/base-image/example/files/etc"))
-                .expect("the test repository is writable");
-        }
-        let issues = buildc::run(Command::Check, None, &root)
-            .problems
-            .issues
-            .plain();
-        let _ = std::fs::remove_dir_all(&root);
-        assert!(
-            issues.contains("`base-image/example` is a base, and a base builds no layer"),
-            "{case}: {issues}"
-        );
-    }
+fn a_base_component_installs_its_packages_and_files_in_its_own_layer() {
+    let root = written(
+        "base-ships",
+        "        adapter",
+        &[("adapter", "provides \"build-environment\"")],
+    );
+    write_base(&root, "fedora", "packages \"vim\"");
+    std::fs::create_dir_all(root.join("components/base-image/example/files/etc"))
+        .expect("the test repository is writable");
+    std::fs::write(
+        root.join("components/base-image/example/files/etc/base.conf"),
+        "base",
+    )
+    .expect("the test repository is writable");
+    let containerfile = generated(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        containerfile.contains("install_packages 'vim'"),
+        "{containerfile}"
+    );
+    assert!(
+        containerfile.contains("/components/base-image/example/files/ /"),
+        "{containerfile}"
+    );
 }
 
 #[test]
@@ -3634,7 +4333,7 @@ fn a_base_version_tracker_of_its_own_reaches_renovate() {
     let root = written("base-own-tracker", "", &[]);
     std::fs::write(
         root.join("components/base-image/example/component.kdl"),
-        "schema-version 1\n\nbase \"example.invalid/base:{version}\" { family \"fedora\"; }\n\
+        "schema-version 1\n\nbase \"example.invalid/base:{version}\"\nprovides \"rpm\" \"fedora\"\n\
          option \"arch\" type=\"string\" { default \"x\"; }\n\
          option \"version\" type=\"string\" { default \"1\"; renovate datasource=\"github-releases\" depName=\"owner/base\"; }\n",
     )
@@ -3725,7 +4424,7 @@ fn based_as(name: &str, listing: &str) -> PathBuf {
     .expect("the test repository is writable");
     std::fs::write(
         root.join("components/base-image/example/component.kdl"),
-        "schema-version 1\noption \"tag\" type=\"string\" { default \"a\"; }\nvariant \"x\" { set \"tag\" \"b\"; }\ndefault-variant \"x\"\nbase \"example:{tag}\" { family \"fedora\"; }\n",
+        "schema-version 1\noption \"tag\" type=\"string\" { default \"a\"; }\nvariant \"x\" { set \"tag\" \"b\"; }\ndefault-variant \"x\"\nbase \"example:{tag}\"\nprovides \"rpm\" \"fedora\"\n",
     )
     .expect("the test repository is writable");
     root
@@ -4128,16 +4827,6 @@ fn an_enforced_audit_refuses_a_clone_that_names_no_commit_at_generate() {
 }
 
 #[test]
-fn a_copr_on_a_fedora_base_needs_a_family_adapter() {
-    let issues = checked(
-        "copr-adapter",
-        "        tools",
-        &[("tools", "copr \"owner/project\"")],
-    );
-    assert!(issues.contains("missing family adapter"), "{issues}");
-}
-
-#[test]
 fn a_named_image_or_target_must_be_declared() {
     let root = written("unknown-names", "", &[]);
     let issues = |command, arg| {
@@ -4237,7 +4926,7 @@ fn a_build_reads_its_component_when_the_root_is_no_library() {
     let repo = "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    local {\n        tools { source \"components/tools\" }\n    }\n}\n";
     let tool = (
         "tools/fedora",
-        "base \"quay.io/fedora/fedora-bootc:44\" { family \"fedora\"; }\n",
+        "base \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n",
     );
     let root = with_libraries(
         "library-no-root",
@@ -4639,7 +5328,7 @@ fn a_base_component_loads_from_its_library() {
         "component \"/\" { fedora }\n",
         &[(
             "upstream/fedora",
-            "base \"quay.io/fedora/fedora-bootc:44\" { family \"fedora\"; }\n",
+            "base \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n",
         )],
     );
     let found = problems(&root);
@@ -4995,6 +5684,33 @@ fn locked_commit(root: &std::path::Path) -> Option<String> {
 }
 
 #[test]
+fn a_remote_base_component_is_locked_at_its_commit() {
+    let root = with_libraries(
+        "lock-remote-base",
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\n"),
+        "component \"/base-image\" library=\"stable\" {\n    remote-base\n}\n",
+        &[],
+    );
+    let commit = remote_at(&root, "v1", 'a');
+    let cache =
+        buildc::collection::seed(&root, REMOTE, "v1", &commit).expect("the source key is computed");
+    std::fs::create_dir_all(cache.join("components/base-image/remote-base"))
+        .expect("the test repository is writable");
+    std::fs::write(
+        cache.join("components/base-image/remote-base/component.kdl"),
+        "schema-version 1\ndescription \"Remote base\"\nbase \"example\"\nprovides \"rpm\" \"fedora\"\n",
+    )
+    .expect("the test repository is writable");
+    assert!(lock(&root));
+    let held = buildc::provenance::repo_lock::Lock::read(&root).builds["checked"]
+        .iter()
+        .find(|held| held.path == "base-image/remote-base")
+        .map(|held| held.commit.clone());
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(held, Some(commit));
+}
+
+#[test]
 fn a_locked_component_keeps_its_commit_until_generate_moves_it() {
     let root = remote_repo("lock-moves", "    podman\n", &[]);
     let first = remote_at(&root, "v1", 'a');
@@ -5321,7 +6037,7 @@ fn a_seed_names_a_base_from_its_library() {
         &[
             (
                 "upstream/fedora",
-                "base \"quay.io/fedora/fedora-bootc:44\" { family \"fedora\"; }\n",
+                "base \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n",
             ),
             (
                 "upstream/tool",
@@ -5786,6 +6502,7 @@ fn a_component_that_links_outside_its_library_is_not_copied() {
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &commit).unwrap();
     let outside = root.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
+    // The link target is a valid component. The link alone must refuse the copy.
     std::fs::write(
         outside.join("component.kdl"),
         "schema-version 1\ndescription \"Host\"\n",
@@ -5799,7 +6516,7 @@ fn a_component_that_links_outside_its_library_is_not_copied() {
     assert!(absent);
 }
 
-// The build reads a component's overlay and family folders by name. A link at either one would bring host files into the image.
+// A link at a component's overlay or at any of its folders would bring host files into the image.
 fn linked_check(name: &str, link: &str) -> String {
     let root = remote_repo(name, "    podman\n", &[]);
     remote_at(&root, "v1", 'a');
@@ -5918,8 +6635,25 @@ fn a_collected_name_that_names_its_component_folder_is_refused() {
 }
 
 #[test]
+fn a_helper_named_like_a_file_buildc_ships_is_refused() {
+    let root = written(
+        "check-helper-shadow",
+        "        signer",
+        &[("signer", "helpers \"lib/sign.helper.sh\"")],
+    );
+    std::fs::create_dir_all(root.join("components/signer/lib")).unwrap();
+    std::fs::write(root.join("components/signer/lib/sign.helper.sh"), "true\n").unwrap();
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        found.contains("helper `sign.helper.sh` has the name of a file that buildc ships"),
+        "{found}"
+    );
+}
+
+#[test]
 fn a_helper_reached_through_a_link_is_refused() {
-    // The walk skips an overlay and a helper names a path that can run through one.
+    // `lib/files` is no overlay because `lib` is no component. A link under it gets no overlay exemption.
     let found = podman_declares(
         "check-helper-link",
         "helpers \"lib/files/sub/x.sh\"",

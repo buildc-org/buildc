@@ -56,7 +56,8 @@ impl Disk {
                 .unwrap_or(&path)
                 .display()
                 .to_string();
-            out.overlays.insert(name.clone(), shipped(&path));
+            out.overlays
+                .insert(name.clone(), shipped(&path.join(layout::OVERLAY)));
 
             let Ok(text) = std::fs::read_to_string(&manifest) else {
                 continue;
@@ -123,15 +124,7 @@ impl Disk {
     }
 }
 
-pub(crate) fn shipped(dir: &Path) -> Vec<String> {
-    let mut paths = overlay_paths(&dir.join(layout::OVERLAY));
-    for (gated, _) in layout::FAMILY_DIRS {
-        paths.extend(overlay_paths(&dir.join(gated).join(layout::OVERLAY)));
-    }
-    paths
-}
-
-fn overlay_paths(overlay: &Path) -> Vec<String> {
+pub(crate) fn shipped(overlay: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut dirs = vec![overlay.to_path_buf()];
     while let Some(dir) = dirs.pop() {

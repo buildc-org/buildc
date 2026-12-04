@@ -1,11 +1,12 @@
 ---
 source: tests/golden/harness.rs
 ---
-2 components.
+3 components.
 
 It declares `conforms "standard"`.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image/fedora-bootc-44` |  |  |  |  |
 | `core/shared` | A component both images in this repository enable |  |  |  |
 | `workstation` |  |  |  |  |

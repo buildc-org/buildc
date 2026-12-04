@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-const CONTENT: &str = "/usr/share/xml/scap/ssg/content";
+pub(crate) const CONTENT: &str = "/usr/share/xml/scap/ssg/content";
 
 #[derive(Default)]
 pub struct Options {
@@ -56,11 +56,9 @@ fn baked_content(image: &Json, target: &Json) -> Result<String, String> {
         base.and_then(|base| json::text(base, key))
             .unwrap_or_default()
     };
-    Ok(
-        measured_by(CONTENT, &read("scap_content"), &read("family"))?
-            .display()
-            .to_string(),
-    )
+    Ok(measured_by(CONTENT, &read("scap_content"))?
+        .display()
+        .to_string())
 }
 
 pub fn conformance(
@@ -84,8 +82,7 @@ pub fn conformance(
         }
         match &content {
             Some(content) => out.extend(unclaimed(image, content, index)),
-            None if image.components().any(|m| !m.satisfies.is_empty())
-                || image.base.iter().any(|base| !base.satisfies.is_empty()) => {}
+            None if image.components().any(|m| !m.satisfies.is_empty()) => {}
             None => out.push(format!(
                 "`{}` conforms to `{}` and nothing it installs or builds on declares `satisfies`, \
                  so nothing here claims a rule of it. Nothing read a datastream, so that is a \
@@ -101,14 +98,8 @@ pub fn conformance(
 pub fn exclusions(image: &Image) -> (Vec<String>, Vec<String>) {
     let claimed = crate::emit::plan::distinct(
         image
-            .base
-            .iter()
-            .flat_map(|base| base.satisfies.iter())
-            .chain(
-                image
-                    .components()
-                    .flat_map(|component| component.satisfies.iter()),
-            )
+            .components()
+            .flat_map(|component| component.satisfies.iter())
             .flat_map(|coverage| coverage.rules.iter().cloned()),
     );
     let lifted: BTreeSet<&str> = image
@@ -165,11 +156,7 @@ fn refuses_nothing(image: &Image, content: &Content) -> Vec<String> {
 }
 
 fn claims_nothing(image: &Image, content: &Content) -> Vec<String> {
-    let claimants = image
-        .base
-        .iter()
-        .map(|base| ("its base", &base.satisfies))
-        .chain(image.components().map(|m| (m.path.as_str(), &m.satisfies)));
+    let claimants = image.components().map(|m| (m.path.as_str(), &m.satisfies));
     claimants
         .flat_map(|(who, satisfies)| satisfies.iter().map(move |coverage| (who, coverage)))
         .filter_map(|(who, coverage)| {
@@ -226,16 +213,10 @@ pub fn owed<'a>(image: &Image, content: &Content, profile: &Profile, index: &'a 
         image
             .components()
             .flat_map(|component| component.satisfies.iter())
-            .chain(image.base.iter().flat_map(|base| base.satisfies.iter()))
             .flat_map(|coverage| coverage.rules.iter()),
     );
     let open: BTreeSet<String> = selected.difference(&claimed).cloned().collect();
-    let listed: BTreeSet<String> = image
-        .entries
-        .iter()
-        .chain(&image.suppressed)
-        .map(|entry| entry.path.clone())
-        .collect();
+    let listed: BTreeSet<String> = image.listed().map(|entry| entry.path.clone()).collect();
     let helping: Vec<&crate::provider::Provider> = match open.is_empty() {
         true => Vec::new(),
         false => index
@@ -424,10 +405,8 @@ pub fn datastream(list: &List, named: Option<&str>) -> Result<String, String> {
         .to_string())
 }
 
-pub(crate) fn named_by(base: Option<&crate::model::image::Base>) -> (&str, &str) {
-    base.map_or(("", ""), |base| {
-        (base.scap_content.as_str(), base.family.as_str())
-    })
+pub(crate) fn named_by(base: Option<&crate::model::image::Base>) -> &str {
+    base.map_or("", |base| base.scap_content.as_str())
 }
 
 pub(crate) fn check_content(list: &List, issues: &mut Issues) {
@@ -449,38 +428,19 @@ pub(crate) fn check_content(list: &List, issues: &mut Issues) {
     }
 }
 
-fn measured_by(dir: &str, content: &str, family: &str) -> Result<PathBuf, String> {
+fn measured_by(dir: &str, content: &str) -> Result<PathBuf, String> {
     match content.is_empty() {
-        true => installed(dir, family),
+        true => Err(
+            "the base names no SCAP content\n\nhelp: give the base component's `base` \
+             block a `scap-content` line, or name content of your own with `--datastream <file>`"
+                .to_string(),
+        ),
         false => Ok(Path::new(dir).join(content)),
     }
 }
 
-fn installed(dir: &str, family: &str) -> Result<PathBuf, String> {
-    let file =
-        match family {
-            "fedora" => "ssg-fedora-ds.xml",
-            "debian" | "ubuntu" => {
-                return Err(format!(
-                    "SSG publishes no content a `{family}` image can be measured against\n\nhelp: \
-                 every SSG benchmark names the one release it applies to, and there is no Debian \
-                 14 benchmark and no usable Ubuntu 26.04 one; drop `conforms` from this image, or \
-                 name content of your own with `--datastream <file>`"
-                ))
-            }
-            "rhel" => return Err(
-                "SSG writes one datastream per EL release, so the `rhel` family has no default\n\n\
-                 help: give the base component's `base` block a `scap-content` line, or name \
-                 content of your own with `--datastream <file>`"
-                    .to_string(),
-            ),
-            _ => return Err(format!("no SSG content is known for the `{family}` family")),
-        };
-    Ok(Path::new(dir).join(file))
-}
-
-pub fn content_path(content: &str, family: &str, given: Option<&Path>) -> Result<PathBuf, String> {
-    content_at(CONTENT, content, family, given)
+pub fn content_path(content: &str, given: Option<&Path>) -> Result<PathBuf, String> {
+    content_at(CONTENT, content, given)
 }
 
 pub fn content_of(path: &Path) -> Result<Content, String> {
@@ -496,16 +456,11 @@ pub fn content_of(path: &Path) -> Result<Content, String> {
     Ok(content)
 }
 
-fn content_at(
-    dir: &str,
-    content: &str,
-    family: &str,
-    given: Option<&Path>,
-) -> Result<PathBuf, String> {
+fn content_at(dir: &str, content: &str, given: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(path) = given {
         return Ok(path.to_path_buf());
     }
-    let path = measured_by(dir, content, family)?;
+    let path = measured_by(dir, content)?;
     match path.is_file() {
         true => Ok(path),
         false => Err(format!(
@@ -658,7 +613,7 @@ fn claims(out: &mut String, found: &mut Vec<Finding>, m: Measured) {
                         ),
                         at,
                         help: Some(
-                            "a number is only usable where the scanned family's content \
+                            "a number is only usable where the scanned image's SCAP content \
                              carries it, so the declaration is what has to change"
                                 .into(),
                         ),
@@ -1234,10 +1189,7 @@ mod tests {
     #[test]
     fn a_named_datastream_is_taken_and_a_missing_one_names_both_remedies() {
         let given = fixture("tests/scap/datastream.xml");
-        assert_eq!(
-            content_at("/nowhere", "", "fedora", Some(&given)).unwrap(),
-            given
-        );
+        assert_eq!(content_at("/nowhere", "", Some(&given)).unwrap(), given);
         assert_eq!(
             content_at(
                 given
@@ -1245,8 +1197,7 @@ mod tests {
                     .expect("a fixture directory")
                     .to_str()
                     .unwrap(),
-                "",
-                "fedora",
+                "ssg-fedora-ds.xml",
                 None
             )
             .unwrap_err(),
@@ -1256,31 +1207,11 @@ mod tests {
                 given.with_file_name("ssg-fedora-ds.xml").display()
             )
         );
-        assert!(content_at("/nowhere", "", "arch", None)
-            .unwrap_err()
-            .contains("no SSG content is known"));
-    }
-
-    #[test]
-    fn a_deb_family_is_refused_rather_than_given_content_that_measures_nothing() {
-        for family in ["debian", "ubuntu"] {
-            let err = content_at("/nowhere", "", family, None).unwrap_err();
-            assert!(
-                err.contains(&format!("no content a `{family}` image")),
-                "{err}"
-            );
-            assert!(err.contains("drop `conforms`"), "{err}");
-        }
-        let given = fixture("tests/scap/datastream.xml");
-        assert_eq!(
-            content_at("/nowhere", "", "debian", Some(&given)).unwrap(),
-            given
-        );
     }
 
     #[test]
     fn the_content_lookup_reads_the_file_the_base_names() {
-        let err = content_at("/nowhere", "ssg-cs10-ds.xml", "rhel", None).unwrap_err();
+        let err = content_at("/nowhere", "ssg-cs10-ds.xml", None).unwrap_err();
         assert!(
             err.contains("/nowhere/ssg-cs10-ds.xml is not there"),
             "{err}"
@@ -1308,7 +1239,7 @@ mod tests {
             crate::init::put(
                 &root.join("components/base-image/centos/component.kdl"),
                 &format!(
-                    "schema-version 1\n\nbase \"quay.io/centos-bootc/centos-bootc:stream10\" {{\n    family \"rhel\"\n    {content}\n}}\n"
+                    "schema-version 1\n\nprovides \"rpm\" \"rhel\"\nbase \"quay.io/centos-bootc/centos-bootc:stream10\" {{\n    {content}\n}}\n"
                 ),
             )
             .unwrap();
@@ -1331,24 +1262,18 @@ mod tests {
 
     #[test]
     fn the_booted_system_reads_the_content_the_base_names() {
-        let image =
-            Json::parse(r#"{"base": {"family": "rhel", "scap_content": "ssg-cs10-ds.xml"}}"#)
-                .unwrap();
+        let image = Json::parse(r#"{"base": {"scap_content": "ssg-cs10-ds.xml"}}"#).unwrap();
         let target = Json::parse(r#"{"conforms": "standard"}"#).unwrap();
         let path = baked_content(&image, &target).unwrap();
         assert!(path.ends_with("ssg-cs10-ds.xml"), "{path}");
     }
 
     #[test]
-    fn a_base_names_content_the_family_cannot() {
-        let el = measured_by("/nowhere", "ssg-cs10-ds.xml", "rhel").unwrap();
-        assert!(el.ends_with("ssg-cs10-ds.xml"), "{}", el.display());
+    fn content_comes_from_the_base_alone() {
+        let named = measured_by("/nowhere", "ssg-cs10-ds.xml").unwrap();
+        assert!(named.ends_with("ssg-cs10-ds.xml"), "{}", named.display());
 
-        let fell = measured_by("/nowhere", "", "fedora").unwrap();
-        assert!(fell.ends_with("ssg-fedora-ds.xml"), "{}", fell.display());
-
-        let err = measured_by("/nowhere", "", "rhel").unwrap_err();
-        assert!(err.contains("one datastream per EL release"), "{err}");
+        let err = measured_by("/nowhere", "").unwrap_err();
         assert!(err.contains("`scap-content` line"), "{err}");
     }
 
@@ -1508,22 +1433,22 @@ mod tests {
     }
 
     #[test]
-    fn a_component_the_base_suppressed_is_not_offered_back() {
-        let root = fixture("tests/scap/suppressed-claimant");
+    fn a_component_the_image_skips_is_not_offered_back() {
+        let root = fixture("tests/scap/skipped-claimant");
         let loaded = crate::load(&root);
         let image = loaded.list.images.first().expect("one image");
         assert!(
             image
                 .entries
                 .iter()
-                .all(|entry| entry.path == image.component),
+                .all(|entry| entry.path == image.component || image.is_base(&entry.path)),
             "the base covers the only component"
         );
         assert_eq!(
             image
-                .suppressed
+                .skipped
                 .iter()
-                .map(|entry| entry.path.clone())
+                .map(|skipped| skipped.entry.path.clone())
                 .collect::<Vec<_>>(),
             ["one/aide"]
         );
@@ -1535,7 +1460,7 @@ mod tests {
             )
             .expect("the fixture datastream reads"),
             [
-                "`suppressed` conforms to `standard`, and nothing it installs or builds on claims \
+                "`skipped` conforms to `standard`, and nothing it installs or builds on claims \
               4 of the 4 rules it selects; nothing else in the repository claims them"
             ]
         );
@@ -1555,13 +1480,12 @@ mod tests {
             image
                 .entries
                 .iter()
-                .all(|entry| entry.path == image.component),
+                .all(|entry| entry.path == image.component || image.is_base(&entry.path)),
             "the base covers the only component"
         );
         assert_eq!(
             image
-                .base
-                .as_ref()
+                .base_component()
                 .expect("a base")
                 .satisfies
                 .iter()
@@ -1636,5 +1560,17 @@ mod tests {
               of the 4 rules it selects; nothing else in the repository claims them"
             ]
         );
+    }
+
+    #[test]
+    fn the_content_is_the_one_that_the_base_names() {
+        let list = crate::load(&fixture("tests/repos/multi-image")).list;
+        let image = list
+            .images
+            .iter()
+            .find(|image| image.base.is_some())
+            .expect("the fixture builds on a base");
+        assert_eq!(named_by(image.base.as_ref()), "ssg-fedora-ds.xml");
+        assert_eq!(named_by(None), "");
     }
 }

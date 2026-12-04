@@ -1,18 +1,18 @@
 ---
 source: tests/golden/harness.rs
 ---
-==== generated/lib/apparmor-helpers.sh
-==== generated/lib/dkms-helpers.sh
-==== generated/lib/fetch-helpers.sh
-==== generated/lib/kernel-helpers.sh
+==== generated/lib/apparmor.helper.sh
+==== generated/lib/dkms.helper.sh
+==== generated/lib/fetch.helper.sh
+==== generated/lib/kernel.helper.sh
 ==== generated/lib/media/90buildc-live/module-setup.sh
 ==== generated/lib/media/90buildc-live/parse-live.sh
 ==== generated/lib/media/90buildc-live/live-generator.sh
 ==== generated/lib/media/90buildc-live/live-root.sh
-==== generated/lib/selinux-helpers.sh
-==== generated/lib/sign-helpers.sh
-==== generated/lib/vm-helpers.sh
-==== generated/lib/wrap-helpers.sh
+==== generated/lib/selinux.helper.sh
+==== generated/lib/sign.helper.sh
+==== generated/lib/vm.helper.sh
+==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
 #!/usr/bin/env bash
@@ -309,7 +309,7 @@ RENDERER=/usr/libexec/grub-menu-from-bls
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "vm: $*" >&2
@@ -336,8 +336,8 @@ usage: generated/scripts/vm.sh <command> <qcow2|raw> [options]
   --ram <size>        memory for the virtual machine (default: 8G)
   --installer <which> what converts the image into a disk: `bib` for
                       bootc-image-builder, `bootc` for `bootc install to-disk`.
-                      `buildc vm` passes this off the target's base family; the
-                      default here is bib, which is fedora-only.
+                      `buildc vm` passes `bootc` for an image that does not
+                      provide `rpm`. The default here is `bib`.
 
 Environment:
   BIB_IMAGE           bootc-image-builder image
@@ -582,7 +582,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "media: $*" >&2
@@ -911,6 +911,14 @@ RUN if [ -L /usr/local ]; then mv /usr/local /usr/local.bak && \
     mkdir -p /usr/local/bin /usr/local/etc /usr/local/games /usr/local/include \
     /usr/local/lib /usr/local/lib64 /usr/local/libexec /usr/local/share /usr/local/src; fi
 
+# ---- base-image/fedora-bootc-44 ----
+RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
+    --mount=type=bind,from=ctx,source=/generated/signing/components/base-image/fedora-bootc-44.sh,target=/generated/signing/components/base-image/fedora-bootc-44.sh \
+    --mount=type=cache,target=/var/cache \
+    --mount=type=cache,target=/var/log \
+    --mount=type=tmpfs,target=/tmp \
+    bash /generated/signing/components/base-image/fedora-bootc-44.sh
+
 # ---- kernel/signed-kernel ----
 RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
     --mount=type=bind,from=ctx,source=/generated/signing/components/kernel/signed-kernel.sh,target=/generated/signing/components/kernel/signed-kernel.sh \
@@ -923,9 +931,6 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
 
 # ---- image version ----
 ARG IMAGE_VERSION=dev
-
-# ---- base family ----
-ARG FAMILY=fedora
 
 # ---- claimed and refused rules ----
 ARG SCAP_CLAIMED=
@@ -941,7 +946,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/signing/finalize.sh,target=/gen
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" SCAP_CLAIMED="${SCAP_CLAIMED}" SCAP_REFUSED="${SCAP_REFUSED}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/signing/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" SCAP_CLAIMED="${SCAP_CLAIMED}" SCAP_REFUSED="${SCAP_REFUSED}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/signing/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -990,6 +995,19 @@ RUN --mount=type=tmpfs,target=/run --network=none bootc container lint
 # ---- BEGIN GENERATED (validate) ----
 
 # ---- END GENERATED (validate) ----
+==== generated/signing/components/base-image/fedora-bootc-44.sh
+#!/usr/bin/env bash
+# GENERATED FILE, do not edit.
+set -euxo pipefail
+
+COMPONENT_DIR=/ctx/components/base-image/fedora-bootc-44
+export COMPONENT_DIR
+
+# ---- witness for initramfs-generation ----
+if [ ! -e '/usr/bin/dracut' ]; then
+    echo "component base-image/fedora-bootc-44 provides initramfs-generation, and its witness /usr/bin/dracut is missing" >&2
+    exit 1
+fi
 ==== generated/signing/components/kernel/signed-kernel.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
@@ -1164,6 +1182,7 @@ graph LR
     m2["signing"]
     base -->|"initramfs-generation"| m0
     m0 -->|"kernel-devel, kernel-devel-helpers"| m1
+    m2 ==>|"lists"| base
     m2 ==>|"lists"| m0
     m2 ==>|"lists"| m1
 ```
@@ -1172,17 +1191,21 @@ graph LR
 
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 | `bootc` | capability | `base` |  |  |
+| `fedora` | capability | `base` |  |  |
 | `initramfs-generation` | capability | `base` | `kernel/signed-kernel` |  |
 | `kernel-devel` | capability | `kernel/signed-kernel` | `drivers/kvmfr` |  |
 | `kernel-devel-helpers` | file, build only | `kernel/signed-kernel` | `drivers/kvmfr` |  |
 | `rechunking` | capability | `base` |  |  |
+| `rpm` | capability | `base` |  |  |
 | `secureboot-key` | file | `kernel/signed-kernel` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image/fedora-bootc-44` | `signing` | lists |
 | `kernel/signed-kernel` | `signing` | lists |
 | `drivers/kvmfr` | `signing` | lists |
 ==== generated/signing/graph.json
@@ -1190,7 +1213,23 @@ graph LR
   "image": "signing",
   "capabilities": [
     {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "bootc",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "fedora",
       "kind": "capability",
       "build_only": false,
       "provider": "base",
@@ -1236,6 +1275,14 @@ graph LR
       "after": []
     },
     {
+      "name": "rpm",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "secureboot-key",
       "kind": "file",
       "build_only": false,
@@ -1247,6 +1294,11 @@ graph LR
   "overrides": [],
   "imports": [
     {
+      "component": "base-image/fedora-bootc-44",
+      "by": "signing",
+      "how": "lists"
+    },
+    {
       "component": "kernel/signed-kernel",
       "by": "signing",
       "how": "lists"
@@ -1257,11 +1309,11 @@ graph LR
       "how": "lists"
     }
   ],
-  "suppressed": []
+  "skipped": []
 }
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "67d64a1befa5f9dc66c46c57a4c81d8ba164932ee319d06478e31e5eecafb1b4",
-  "files": 25
+  "root": "64a66caca303ec4b96048c1e3ad41772aa1824116731ce128031456fa08d19e2",
+  "files": 26
 }

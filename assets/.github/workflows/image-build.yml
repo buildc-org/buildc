@@ -531,20 +531,16 @@ jobs:
         env:
           SYFT_CMD: ${{ steps.setup-syft.outputs.cmd }}
         run: |
-          case "$(jq -r '.base.family' "$IMAGE_PLAN")" in
-            debian | ubuntu) cataloger=dpkg ;;
-            *) cataloger=rpm ;;
-          esac
           mnt="$(sudo podman image mount "localhost/${IMAGE_NAME}:raw")"
           sudo "$SYFT_CMD" scan "dir:${mnt}" \
             --source-name "${IMAGE_NAME}" \
-            --select-catalogers "$cataloger" \
+            --select-catalogers rpm,dpkg \
             -o "spdx-json=${RUNNER_TEMP}/sbom.spdx.json"
           sudo podman image umount "localhost/${IMAGE_NAME}:raw"
           sudo chown "$(id -u):$(id -g)" "${RUNNER_TEMP}/sbom.spdx.json"
           du -sh "${RUNNER_TEMP}/sbom.spdx.json"
           if [ "$(jq '.packages | length' "${RUNNER_TEMP}/sbom.spdx.json")" -le 1 ]; then
-            echo "::error::the ${cataloger} cataloger found no packages in this image"
+            echo "::error::the rpm and dpkg catalogers found no packages in this image"
             exit 1
           fi
 
@@ -810,32 +806,6 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" \
             | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: Choose the scanner for this family
-        if: steps.content.outputs.datastream != ''
-        env:
-          TARGET: ${{ matrix.target }}
-          DATASTREAM: ${{ steps.content.outputs.datastream }}
-        run: |
-          set -euo pipefail
-          [ -s "$DATASTREAM" ] || { echo "::error::${DATASTREAM} is not in the checkout; run buildc generate and commit it"; exit 1; }
-          family="$(jq -r --arg t "$TARGET" '
-            .images[] | select([.targets[].name] | index($t)) | .base.family
-          ' generated/plan.json)"
-          case "$family" in
-            fedora | rhel)
-              installer="dnf -y install openscap-scanner"
-              cleaner="dnf clean all"
-              ;;
-            *)
-              installer="apt-get update && apt-get install -y openscap-scanner"
-              cleaner="apt-get clean"
-              ;;
-          esac
-          {
-            echo "INSTALLER=${installer}"
-            echo "CLEANER=${cleaner}"
-          } >> "$GITHUB_ENV"
-
       - name: Pull the image
         if: steps.content.outputs.datastream != ''
         run: |
@@ -849,20 +819,32 @@ jobs:
           DATASTREAM: ${{ steps.content.outputs.datastream }}
         run: |
           set -euo pipefail
+          [ -s "$DATASTREAM" ] || { echo "::error::${DATASTREAM} is not in the checkout; run buildc generate and commit it"; exit 1; }
           ./scripts/buildc.sh scap tailoring --target "$TARGET" \
             --datastream "$DATASTREAM" > "${RUNNER_TEMP}/tailoring.xml"
           sudo podman run -d --name scan --entrypoint "" "$IMAGE_REF" sleep infinity
-          sudo podman exec scan sh -c "n=0
-            until $INSTALLER > /dev/null; do
-              n=\$((n+1))
-              [ \"\$n\" -ge 3 ] && exit 1
-              $CLEANER > /dev/null 2>&1
+          sudo podman exec scan sh -c '
+            if command -v dnf > /dev/null; then
+              install="dnf -y install openscap-scanner"
+              clean="dnf clean all"
+            elif command -v apt-get > /dev/null; then
+              install="apt-get update && apt-get install -y openscap-scanner"
+              clean="apt-get clean"
+            else
+              echo "::error::the image has neither dnf nor apt-get to install openscap-scanner"
+              exit 1
+            fi
+            n=0
+            until sh -c "$install" > /dev/null; do
+              n=$((n+1))
+              [ "$n" -ge 3 ] && exit 1
+              sh -c "$clean" > /dev/null 2>&1
               sleep 15
-            done"
+            done'
           sudo podman cp "$DATASTREAM" scan:/tmp/ds.xml
           sudo podman cp "${RUNNER_TEMP}/tailoring.xml" scan:/tmp/tailoring.xml
-          # oscap exits non-zero when a rule fails.
-          # The report check below fails the step if no report came out.
+          # oscap exits non-zero when a rule fails. A failed rule is a result that the next step reads.
+          # The check on arf.xml below catches a scan that wrote no report.
           sudo podman exec scan oscap xccdf eval \
             --tailoring-file /tmp/tailoring.xml --profile xccdf_buildc_profile_measured \
             --results-arf /tmp/arf.xml /tmp/ds.xml || true

@@ -1,5 +1,9 @@
 schema-version 1
 
+provides "rpm" "fedora"
 base "registry.fedoraproject.org/fedora:44" {
-    family "fedora"
+    filesystem "xfs"
+    composefs #false
+    generic-image #false
+    admin-group "wheel"
 }

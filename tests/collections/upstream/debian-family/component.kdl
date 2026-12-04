@@ -6,4 +6,4 @@ targets "debian" "ubuntu"
 
 provides "build-environment"
 
-helpers "lib/family.sh"
+helpers "lib/packages.helper.sh"

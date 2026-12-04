@@ -1,18 +1,18 @@
 ---
 source: tests/golden/harness.rs
 ---
-==== generated/lib/apparmor-helpers.sh
-==== generated/lib/dkms-helpers.sh
-==== generated/lib/fetch-helpers.sh
-==== generated/lib/kernel-helpers.sh
+==== generated/lib/apparmor.helper.sh
+==== generated/lib/dkms.helper.sh
+==== generated/lib/fetch.helper.sh
+==== generated/lib/kernel.helper.sh
 ==== generated/lib/media/90buildc-live/module-setup.sh
 ==== generated/lib/media/90buildc-live/parse-live.sh
 ==== generated/lib/media/90buildc-live/live-generator.sh
 ==== generated/lib/media/90buildc-live/live-root.sh
-==== generated/lib/selinux-helpers.sh
-==== generated/lib/sign-helpers.sh
-==== generated/lib/vm-helpers.sh
-==== generated/lib/wrap-helpers.sh
+==== generated/lib/selinux.helper.sh
+==== generated/lib/sign.helper.sh
+==== generated/lib/vm.helper.sh
+==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
 #!/usr/bin/env bash
@@ -309,7 +309,7 @@ RENDERER=/usr/libexec/grub-menu-from-bls
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "vm: $*" >&2
@@ -336,8 +336,8 @@ usage: generated/scripts/vm.sh <command> <qcow2|raw> [options]
   --ram <size>        memory for the virtual machine (default: 8G)
   --installer <which> what converts the image into a disk: `bib` for
                       bootc-image-builder, `bootc` for `bootc install to-disk`.
-                      `buildc vm` passes this off the target's base family; the
-                      default here is bib, which is fedora-only.
+                      `buildc vm` passes `bootc` for an image that does not
+                      provide `rpm`. The default here is `bib`.
 
 Environment:
   BIB_IMAGE           bootc-image-builder image
@@ -582,7 +582,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 [ -f repo.kdl ] || cd ..
-source ./generated/lib/vm-helpers.sh
+source ./generated/lib/vm.helper.sh
 
 die() {
     echo "media: $*" >&2
@@ -910,7 +910,7 @@ RUN if [ -L /usr/local ]; then mv /usr/local /usr/local.bak && \
 # ---- core/tools ----
 RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/tools,target=/ctx/components/core/tools \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/tools.sh,target=/generated/broken-network/components/core/tools.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -920,7 +920,7 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/c
 # ---- core/fetcher ----
 RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/fetcher,target=/ctx/components/core/fetcher \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/fetcher.sh,target=/generated/broken-network/components/core/fetcher.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -930,7 +930,7 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/c
 # ---- core/asset-only ----
 RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/asset-only,target=/ctx/components/core/asset-only \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/asset-only.sh,target=/generated/broken-network/components/core/asset-only.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -944,7 +944,7 @@ RUN true
 # ---- core/installer ----
 RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/installer,target=/ctx/components/core/installer \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/broken-network/components/fedora-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/broken-network/components/core/installer.sh,target=/generated/broken-network/components/core/installer.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -953,9 +953,6 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/c
 
 # ---- image version ----
 ARG IMAGE_VERSION=dev
-
-# ---- base family ----
-ARG FAMILY=fedora
 
 # ---- image identity ----
 ARG IMAGE_ID="broken-network"
@@ -968,7 +965,7 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-network/f
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/broken-network/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/broken-network/finalize.sh
 
 # ---- END GENERATED ----
 
@@ -1025,10 +1022,9 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/core/tools
 export COMPONENT_DIR
 
-source /ctx/lib/family.sh
+source /ctx/lib/packages.helper.sh
 
-dnf install -y 'htop'
-stash_systemctl
+install_packages 'htop'
 
 source /ctx/components/core/tools/component.sh
 ==== generated/broken-network/components/core/fetcher.sh
@@ -1232,6 +1228,7 @@ graph LR
     m4["core/fragment-only"]
     m5["core/installer"]
     m6["broken-network"]
+    m6 ==>|"lists"| base
     m6 ==>|"lists"| m0
     m6 ==>|"lists"| m1
     m6 ==>|"lists"| m2
@@ -1244,14 +1241,20 @@ graph LR
 
 | Name | Kind | Provided by | Required by | After |
 |---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 | `bootc` | capability | `base` |  |  |
 | `build-environment` | capability | `fedora-family` |  |  |
+| `build-environment/enablerepo` | capability | `fedora-family` |  |  |
+| `build-environment/package-groups` | capability | `fedora-family` |  |  |
+| `fedora` | capability | `base` |  |  |
 | `rechunking` | capability | `base` |  |  |
+| `rpm` | capability | `base` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image/fedora-bootc-44` | `broken-network` | lists |
 | `fedora-family` | `broken-network` | lists |
 | `core/tools` | `broken-network` | lists |
 | `core/fetcher` | `broken-network` | lists |
@@ -1262,6 +1265,14 @@ graph LR
 {
   "image": "broken-network",
   "capabilities": [
+    {
+      "name": "base-image",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
     {
       "name": "bootc",
       "kind": "capability",
@@ -1279,7 +1290,39 @@ graph LR
       "after": []
     },
     {
+      "name": "build-environment/enablerepo",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "fedora-family",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "build-environment/package-groups",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "fedora-family",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "fedora",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
       "name": "rechunking",
+      "kind": "capability",
+      "build_only": false,
+      "provider": "base",
+      "required_by": [],
+      "after": []
+    },
+    {
+      "name": "rpm",
       "kind": "capability",
       "build_only": false,
       "provider": "base",
@@ -1289,6 +1332,11 @@ graph LR
   ],
   "overrides": [],
   "imports": [
+    {
+      "component": "base-image/fedora-bootc-44",
+      "by": "broken-network",
+      "how": "lists"
+    },
     {
       "component": "fedora-family",
       "by": "broken-network",
@@ -1320,15 +1368,15 @@ graph LR
       "how": "lists"
     }
   ],
-  "suppressed": []
+  "skipped": []
 }
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "92576b6cabb6cca66ae2f5cb99a45783b3bc600f659c47032357b298c1533638",
+  "root": "2b1a73f2679c19c3b39976777e084a0f958670d751e53aaa6a7833f0e985d191",
   "files": 34
 }
-==== generated/broken-network/components/fedora-family/lib/family.sh
+==== generated/broken-network/components/fedora-family/lib/packages.helper.sh
 ==== generated/broken-network/components/core/tools/component.sh
 ==== generated/broken-network/components/core/tools/finalize.sh
 ==== generated/broken-network/components/core/fetcher/component.sh

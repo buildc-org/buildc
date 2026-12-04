@@ -1,0 +1,7 @@
+schema-version 1
+
+description "A flatpak application whose runtime the base satisfies"
+
+targets "fedora"
+
+requires "flatpak"

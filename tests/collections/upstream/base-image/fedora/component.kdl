@@ -12,8 +12,12 @@ provides {
     "podman" witness="/usr/bin/podman"
     "crun" witness="/usr/bin/crun"
 }
+provides "rpm" "fedora"
 base "quay.io/fedora/fedora-bootc:{version}" {
-    family "fedora"
+    filesystem "xfs"
+    composefs #false
+    generic-image #false
+    admin-group "wheel"
     scap-content "ssg-fedora-ds.xml" {
         pin {
             renovate datasource="github-releases" depName="ComplianceAsCode/content" extractVersion="^v(?<version>.+)$"

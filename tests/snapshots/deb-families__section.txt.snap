@@ -17,7 +17,7 @@ RUN if [ -L /usr/local ]; then mv /usr/local /usr/local.bak && \
 # ---- core/shared ----
 RUN --mount=type=bind,from=ctx,source=/generated/debian/components/core/shared,target=/ctx/components/core/shared \
     --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib,rw \
-    --mount=type=bind,from=ctx,source=/generated/debian/components/debian-family/lib/family.sh,target=/ctx/lib/family.sh \
+    --mount=type=bind,from=ctx,source=/generated/debian/components/debian-family/lib/packages.helper.sh,target=/ctx/lib/packages.helper.sh \
     --mount=type=bind,from=ctx,source=/generated/debian/components/core/shared.sh,target=/generated/debian/components/core/shared.sh \
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
@@ -38,9 +38,6 @@ RUN --network=none --mount=type=bind,from=ctx,source=/generated/debian/component
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 
-# ---- base family ----
-ARG FAMILY=debian
-
 # ---- image identity ----
 ARG IMAGE_ID="debian"
 ARG IMAGE_REGISTRY=""
@@ -52,7 +49,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/debian/finalize.sh,target=/gene
     --mount=type=cache,target=/var/cache \
     --mount=type=cache,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
-    IMAGE_VERSION="${IMAGE_VERSION}" FAMILY="${FAMILY}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/debian/finalize.sh
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/debian/finalize.sh
 
 
 COPY --from=ctx /generated/plan.json /usr/share/buildc/manifest.json

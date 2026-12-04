@@ -24,19 +24,28 @@ graph LR
     base["quay.io/fedora/fedora-bootc:44"]
     m0["kde"]
     m1["workstation-1"]
+    m1 ==>|"lists"| base
     m1 ==>|"lists"| m0
 ```
+
+## Capabilities
+
+| Name | Kind | Provided by | Required by | After |
+|---|---|---|---|---|
+| `base-image` | capability | `base` |  |  |
 
 ## Imports
 
 | Component | By | How |
 |---|---|---|
+| `base-image` | `workstation-1` | lists |
 | `kde` | `workstation-1` | lists |
 ==== buildc summary
-2 components.
+3 components.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image` |  |  |  |  |
 | `kde` |  |  |  |  |
 | `workstation-1` |  |  |  |  |
 ==== buildc why browser
@@ -54,9 +63,9 @@ workstation-2
 
 ## What it declares to install
 
-| Family | Packages | Enabled repository |
-| --- | --- | --- |
-| `fedora` | `firefox` | default |
+| Packages | Enabled repository |
+| --- | --- |
+| `firefox` | default |
 
 ## What it claims
 
@@ -76,7 +85,7 @@ Nothing. It declares no `asset`.
 
 ## Third-party repositories
 
-None. It declares no `copr` and ships no `repo.sh` file.
+None. It ships no repository script.
 ==== buildc why desktop/kde-plasma
 # desktop/kde-plasma
 
@@ -96,12 +105,20 @@ workstation-2
 | provides | `display-manager` | nothing |
 | requires | `build-environment` | build-environment/dnf |
 
+## What its gates include
+
+| Image | Gate | Included | Settled by |
+| --- | --- | --- | --- |
+| `workstation-2` | `on "distro/fedora"` | yes | `base-image/fedora-bootc` |
+| `workstation-2` | `on "distro/ubuntu"` | no | nothing provides it |
+| `workstation-2` | `on "lineage/debian"` | no | nothing provides it |
+
 ## What it declares to install
 
-| Family | Packages | Enabled repository |
-| --- | --- | --- |
-| `fedora` | `plasma-desktop`, `plasma-workspace`, `plasma-workspace-wallpapers`, `kscreen`, `breeze-icon-theme`, `xdg-desktop-portal-kde`, `plasma-nm`, `plasma-pa`, `plasma-systemmonitor`, `bluedevil`, `plasma-browser-integration`, `plasma-firewall`, `dolphin`, `konsole`, `ark`, `kate`, `ksystemlog`, `kamera`, `gvfs`, `gvfs-fuse`, `firewalld`, `accountsservice`, `tuned`, `tuned-ppd`, `thermald`, `switcheroo-control`, `udisks2`, `upower`, `xdg-user-dirs`, `pipewire`, `wireplumber`, `bluez`, `pinentry-qt` | default |
-| `fedora` | `plasma-login-manager`, `kcm-plasmalogin`, `plasma-setup`, `kwin`, `kscreenlocker`, `plasma-breeze`, `kde-gtk-config`, `kde-settings-plasmalogin`, `kde-settings-pulseaudio`, `polkit-kde`, `pam-kwallet`, `kwalletmanager5`, `plasma-print-manager`, `plasma-firewall-firewalld`, `spectacle`, `kate-plugins`, `kate-krunner-plugin`, `gvfs-client`, `input-remapper`, `systemd-oomd-defaults`, `pipewire-pulseaudio`, `NetworkManager-wifi`, `NetworkManager-bluetooth`, `wpa_supplicant` | default |
+| Packages | Enabled repository |
+| --- | --- |
+| `plasma-desktop`, `plasma-workspace`, `plasma-workspace-wallpapers`, `kscreen`, `breeze-icon-theme`, `xdg-desktop-portal-kde`, `plasma-nm`, `plasma-pa`, `plasma-systemmonitor`, `bluedevil`, `plasma-browser-integration`, `plasma-firewall`, `dolphin`, `konsole`, `ark`, `kate`, `ksystemlog`, `kamera`, `gvfs`, `gvfs-fuse`, `firewalld`, `accountsservice`, `tuned`, `tuned-ppd`, `thermald`, `switcheroo-control`, `udisks2`, `upower`, `xdg-user-dirs`, `pipewire`, `wireplumber`, `bluez`, `pinentry-qt` | default |
+| `plasma-login-manager`, `kcm-plasmalogin`, `plasma-setup`, `kwin`, `kscreenlocker`, `plasma-breeze`, `kde-gtk-config`, `kde-settings-plasmalogin`, `kde-settings-pulseaudio`, `polkit-kde`, `pam-kwallet`, `kwalletmanager5`, `plasma-print-manager`, `plasma-firewall-firewalld`, `spectacle`, `kate-plugins`, `kate-krunner-plugin`, `gvfs-client`, `input-remapper`, `systemd-oomd-defaults`, `pipewire-pulseaudio`, `NetworkManager-wifi`, `NetworkManager-bluetooth`, `wpa_supplicant` | default |
 
 ## What it claims
 
@@ -111,7 +128,7 @@ Nothing. It declares no `satisfies`.
 
 | Content | Hash |
 | --- | --- |
-| declared | `55be86627eb410b076b74f749e9c425eab1f666d1a1e9f99923c366cf11f7a8d` |
+| declared | `c5c11e1c4ab0f9f4b9f9640fa128546b8be65ef4a554a5da58d1595e4792d8ee` |
 
 It is read from library `buildc`. The repository that builds it holds no copy.
 
@@ -121,7 +138,7 @@ Nothing. It declares no `asset`.
 
 ## Third-party repositories
 
-None. It declares no `copr` and ships no `repo.sh` file.
+None. It ships no repository script.
 ==== buildc build
 buildc: tags workstation-1:latest
 ==== IMAGE_REGISTRY=ghcr.io/example buildc registry ref

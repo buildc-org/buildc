@@ -34,16 +34,16 @@ source: tests/golden/harness.rs
         "path": "base-image/fedora-bootc-44",
         "defined": null,
         "image": "quay.io/fedora/fedora-bootc:44",
-        "family": "",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
         "provides": [],
-        "witnesses": {},
-        "requires": [],
-        "satisfies": []
+        "witnesses": {}
       },
+      "capabilities": [
+        "base-image"
+      ],
       "targets": [
         {
           "name": "custom-workstation",
@@ -55,6 +55,37 @@ source: tests/golden/harness.rs
           "default": true,
           "pr": true,
           "components": [
+            {
+              "path": "base-image/fedora-bootc-44",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "8f398200cbac110d7dd061f58bf811845d4851b3f9b9ce61ceb6f4ab276bae1f",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "kde",
               "variant": null,
@@ -70,7 +101,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "aa2ca113c8549f3f7b902eb72e4a4b2304313dbd86619468d2d62aee43b480a5",
@@ -99,7 +130,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -114,7 +145,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [],
           "contract_files": [],
           "verify_exceptions": [],
@@ -128,11 +159,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/custom-workstation/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "",
             "base": "quay.io/fedora/fedora-bootc:44",
             "args": [
               "TARGET=custom-workstation",
-              "COMPONENT_HASHES=kde|aa2ca113c8549f3f7b902eb72e4a4b2304313dbd86619468d2d62aee43b480a5",
+              "COMPONENT_HASHES=base-image/fedora-bootc-44|8f398200cbac110d7dd061f58bf811845d4851b3f9b9ce61ceb6f4ab276bae1f kde|aa2ca113c8549f3f7b902eb72e4a4b2304313dbd86619468d2d62aee43b480a5",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=quay.io/fedora/fedora-bootc:44"
             ],

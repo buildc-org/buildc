@@ -17,22 +17,38 @@ pub mod summary;
 pub mod why;
 pub mod workflows;
 
+pub(crate) fn library_names() -> Vec<&'static str> {
+    LIBRARIES
+        .iter()
+        .map(|(name, _)| *name)
+        .chain(
+            measure::libraries(measure::Measured {
+                early: true,
+                record: true,
+            })
+            .into_iter()
+            .map(|(name, _)| name),
+        )
+        .chain([record::NAME])
+        .collect()
+}
+
 pub(crate) const LIBRARIES: &[(&str, &str)] = &[
     (
-        "apparmor-helpers.sh",
-        include_str!("../../assets/lib/apparmor-helpers.sh"),
+        "apparmor.helper.sh",
+        include_str!("../../assets/lib/apparmor.helper.sh"),
     ),
     (
-        "dkms-helpers.sh",
-        include_str!("../../assets/lib/dkms-helpers.sh"),
+        "dkms.helper.sh",
+        include_str!("../../assets/lib/dkms.helper.sh"),
     ),
     (
-        "fetch-helpers.sh",
-        include_str!("../../assets/lib/fetch-helpers.sh"),
+        "fetch.helper.sh",
+        include_str!("../../assets/lib/fetch.helper.sh"),
     ),
     (
-        "kernel-helpers.sh",
-        include_str!("../../assets/lib/kernel-helpers.sh"),
+        "kernel.helper.sh",
+        include_str!("../../assets/lib/kernel.helper.sh"),
     ),
     (
         "media/90buildc-live/module-setup.sh",
@@ -51,20 +67,20 @@ pub(crate) const LIBRARIES: &[(&str, &str)] = &[
         include_str!("../../assets/lib/media/90buildc-live/live-root.sh"),
     ),
     (
-        "selinux-helpers.sh",
-        include_str!("../../assets/lib/selinux-helpers.sh"),
+        "selinux.helper.sh",
+        include_str!("../../assets/lib/selinux.helper.sh"),
     ),
     (
-        "sign-helpers.sh",
-        include_str!("../../assets/lib/sign-helpers.sh"),
+        "sign.helper.sh",
+        include_str!("../../assets/lib/sign.helper.sh"),
     ),
     (
-        "vm-helpers.sh",
-        include_str!("../../assets/lib/vm-helpers.sh"),
+        "vm.helper.sh",
+        include_str!("../../assets/lib/vm.helper.sh"),
     ),
     (
-        "wrap-helpers.sh",
-        include_str!("../../assets/lib/wrap-helpers.sh"),
+        "wrap.helper.sh",
+        include_str!("../../assets/lib/wrap.helper.sh"),
     ),
 ];
 

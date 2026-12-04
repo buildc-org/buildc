@@ -211,8 +211,8 @@ usage: buildc fetch <what> <url> <sha256> [target] [extra...]
   file    <url> <sha256> <path>          verify and keep the download
   tree    <url> <sha256> <dir> [args..]  unpack it, extra args reaching tar
   bin     <url> <sha256> <name> [inner]  install one executable to /usr/bin
-  rpm     <url> <sha256>                 install the package, on a rpm family
-  deb     <url> <sha256>                 install the package, on a deb family";
+  rpm     <url> <sha256>                 install the package with dnf
+  deb     <url> <sha256>                 install the package with apt-get";
 
 pub fn fetch(args: &[&str]) -> Result<(), String> {
     let (what, url, sha256, rest) = match args {
@@ -437,21 +437,16 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 fn kernel_version() -> Option<String> {
-    match env("FAMILY").as_deref() {
-        Some("debian" | "ubuntu") => modules_dir(),
-        _ => {
-            let package = fs::read_to_string("/usr/lib/kernel-build/kernel-package").map_or_else(
-                |_| "kernel-core".to_string(),
-                |text| text.trim().to_string(),
-            );
-            match output(
-                "rpm",
-                &["-q", "--qf", "%{VERSION}-%{RELEASE}.%{ARCH}", &package],
-            ) {
-                Ok((true, version)) if !version.trim().is_empty() => Some(version.trim().into()),
-                _ => modules_dir(),
-            }
-        }
+    let package = fs::read_to_string("/usr/lib/kernel-build/kernel-package").map_or_else(
+        |_| "kernel-core".to_string(),
+        |text| text.trim().to_string(),
+    );
+    match output(
+        "rpm",
+        &["-q", "--qf", "%{VERSION}-%{RELEASE}.%{ARCH}", &package],
+    ) {
+        Ok((true, version)) if !version.trim().is_empty() => Some(version.trim().into()),
+        _ => modules_dir(),
     }
 }
 
@@ -648,32 +643,26 @@ fn validate_boot_chain(report: &mut Report) {
 const SIGNED_MARKER: &str = "/usr/share/secureboot/signed";
 const PCR_POLICY: &str = "/usr/share/secureboot/pcr-policy.pem";
 
-fn package_version(family: &str, package: &str) -> Option<String> {
-    let (program, args): (&str, Vec<&str>) = match family {
-        "fedora" | "rhel" => ("rpm", vec!["-q", "--qf", "%{VERSION}", "--", package]),
-        "debian" | "ubuntu" => ("dpkg-query", vec!["-W", "-f=${Version}", "--", package]),
-        _ => return None,
-    };
-    let (true, text) = output(program, &args).ok()? else {
+fn package_version(package: &str) -> Option<String> {
+    // An image can hold both rpm and dpkg. A package that rpm does not know falls through to dpkg-query.
+    if let Ok((true, text)) = output("rpm", &["-q", "--qf", "%{VERSION}", "--", package]) {
+        let version = text.trim().to_string();
+        return (!version.is_empty()).then_some(version);
+    }
+    let (true, text) = output("dpkg-query", &["-W", "-f=${Version}", "--", package]).ok()? else {
         return None;
     };
-    let version = upstream_version(family, &text);
+    let version = upstream_version(&text);
     (!version.is_empty()).then_some(version)
 }
 
-// A Debian package version carries an epoch and a revision that the upstream version does not. Both are dropped before the comparison.
-fn upstream_version(family: &str, text: &str) -> String {
+fn upstream_version(text: &str) -> String {
     let version = text.trim();
-    match family {
-        "debian" | "ubuntu" => {
-            let version = version.split_once(':').map_or(version, |(_, rest)| rest);
-            version
-                .rsplit_once('-')
-                .map_or(version, |(upstream, _)| upstream)
-                .to_string()
-        }
-        _ => version.to_string(),
-    }
+    let version = version.split_once(':').map_or(version, |(_, rest)| rest);
+    version
+        .rsplit_once('-')
+        .map_or(version, |(upstream, _)| upstream)
+        .to_string()
 }
 
 fn check_versions(report: &mut Report) {
@@ -683,7 +672,6 @@ fn check_versions(report: &mut Report) {
         return;
     }
     println!("==> capability versions");
-    let family = env("FAMILY").unwrap_or_default();
     let mut measured: Vec<(String, String, String)> = Vec::new();
     for entry in versioned.split_whitespace() {
         let fields: Vec<&str> = entry.split('|').collect();
@@ -691,7 +679,7 @@ fn check_versions(report: &mut Report) {
             report.fail(format!("`{entry}` is not a capability version entry"));
             continue;
         };
-        match package_version(&family, package) {
+        match package_version(package) {
             Some(version) => {
                 println!("    {component} {name} {version}");
                 measured.push((component.to_string(), name.to_string(), version));
@@ -1191,9 +1179,8 @@ mod tests {
 
     #[test]
     fn a_debian_version_is_its_upstream_part() {
-        assert_eq!(upstream_version("debian", "1:2025.2-1"), "2025.2");
-        assert_eq!(upstream_version("fedora", "2025.3"), "2025.3");
-        assert_eq!(upstream_version("debian", "2:1.45.1-3~deb13"), "1.45.1");
+        assert_eq!(upstream_version("1:2025.2-1"), "2025.2");
+        assert_eq!(upstream_version("2:1.45.1-3~deb13"), "1.45.1");
     }
 
     #[test]

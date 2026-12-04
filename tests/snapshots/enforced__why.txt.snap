@@ -43,7 +43,7 @@ It is the repository's own copy of `hello` from `https://github.com/owner/compon
 
 ## Third-party repositories
 
-It enables one, in `components/one/hello/repo.sh`. There is no grammar for that file, so read it: it is shell calling the family's config manager.
+It enables one or more in `components/one/hello/repo.sh`. No grammar covers a repository script. Read the script to see which repository it configures.
 
 | URL it names |
 | --- |
@@ -56,7 +56,8 @@ It enables one, in `components/one/hello/repo.sh`. There is no grammar for that 
   "images": [
     "enforced"
   ],
-  "suppressed": [],
+  "skipped": [],
+  "base_of": [],
   "imported_by": [],
   "provides": [
     {
@@ -68,9 +69,9 @@ It enables one, in `components/one/hello/repo.sh`. There is no grammar for that 
   ],
   "requires": [],
   "prefers": [],
+  "gates": [],
   "packages": [],
   "groups": [],
-  "coprs": [],
   "satisfies": [
     {
       "benchmark": "cis-fedora",
@@ -114,7 +115,7 @@ It enables one, in `components/one/hello/repo.sh`. There is no grammar for that 
 }
 ==== unknown
   x `nosuch` is not a component this repository lists
-  help: components: consumer, enforced, hello
+  help: components: fedora-bootc-44, consumer, enforced, hello
 
 ==== from the baked manifest, with no repository
 # one/hello
@@ -158,12 +159,12 @@ It is the repository's own copy of `hello` from `https://github.com/owner/compon
 
 ## Third-party repositories
 
-It enables one, in `components/one/hello/repo.sh`. There is no grammar for that file, so read it: it is shell calling the family's config manager.
+It enables one or more in a repository script. No grammar covers a repository script. Read the script to see which repository it configures.
 
 Not readable from here: a finished image carries the manifest, not the component tree.
 
 ==== the names it knows
-consumer, enforced, hello
+fedora-bootc-44, consumer, enforced, hello
 ==== against a build record that disagrees
 
 

@@ -34,12 +34,13 @@ source: tests/golden/harness.rs
         "path": "base-image/fedora-bootc-44",
         "defined": null,
         "image": "quay.io/fedora/fedora-bootc:44",
-        "family": "fedora",
         "scap_content": "",
         "scap_pin": null,
         "signed": false,
         "verify": null,
         "provides": [
+          "rpm",
+          "fedora",
           "bootc",
           "rechunking",
           "initramfs-generation"
@@ -51,10 +52,19 @@ source: tests/golden/harness.rs
           "secureboot-key": [
             "/usr/share/secureboot/sb_cert.der"
           ]
-        },
-        "requires": [],
-        "satisfies": []
+        }
       },
+      "capabilities": [
+        "base-image",
+        "bootc",
+        "fedora",
+        "initramfs-generation",
+        "kernel-devel",
+        "kernel-devel-helpers",
+        "rechunking",
+        "rpm",
+        "secureboot-key"
+      ],
       "targets": [
         {
           "name": "signing",
@@ -66,6 +76,46 @@ source: tests/golden/harness.rs
           "default": true,
           "pr": true,
           "components": [
+            {
+              "path": "base-image/fedora-bootc-44",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "rpm",
+                "fedora",
+                "bootc",
+                "rechunking",
+                "initramfs-generation",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [
+                "/usr/bin/dracut"
+              ],
+              "removes": [],
+              "files": {
+                "initramfs-generation": "/usr/bin/dracut"
+              },
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "85b047232be6ddc835fb73d4c53c314cffe4f0458493797580010f9599f05c3f",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
             {
               "path": "kernel/signed-kernel",
               "variant": null,
@@ -96,7 +146,7 @@ source: tests/golden/harness.rs
               },
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "e8abed91f74b4152a6628dcf85cd6d7d54402085e56c02be9dd2bb63354a72bf",
@@ -151,7 +201,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": "ad5633238fc96105f6520f33c6dfab47db5fde058e976746e8c970bf6e546032",
@@ -180,7 +230,7 @@ source: tests/golden/harness.rs
               "files": {},
               "packages": [],
               "groups": [],
-              "coprs": [],
+              "gates": [],
               "provenance": {
                 "defined": null,
                 "content": null,
@@ -195,7 +245,7 @@ source: tests/golden/harness.rs
               "refuses": []
             }
           ],
-          "suppressed": [],
+          "skipped": [],
           "secrets": [
             "mok_privkey"
           ],
@@ -216,11 +266,10 @@ source: tests/golden/harness.rs
             "containerfile": "generated/signing/Containerfile",
             "uki": false,
             "backend": "buildah",
-            "family": "fedora",
             "base": "quay.io/fedora/fedora-bootc:44",
             "args": [
               "TARGET=signing",
-              "COMPONENT_HASHES=kernel/signed-kernel|e8abed91f74b4152a6628dcf85cd6d7d54402085e56c02be9dd2bb63354a72bf drivers/kvmfr|ad5633238fc96105f6520f33c6dfab47db5fde058e976746e8c970bf6e546032",
+              "COMPONENT_HASHES=base-image/fedora-bootc-44|85b047232be6ddc835fb73d4c53c314cffe4f0458493797580010f9599f05c3f kernel/signed-kernel|e8abed91f74b4152a6628dcf85cd6d7d54402085e56c02be9dd2bb63354a72bf drivers/kvmfr|ad5633238fc96105f6520f33c6dfab47db5fde058e976746e8c970bf6e546032",
               "ASSET_RESOLUTIONS=",
               "SCAP_CLAIMED=",
               "SCAP_REFUSED=",

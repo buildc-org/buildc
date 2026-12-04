@@ -1,9 +1,10 @@
 ---
 source: tests/golden/harness.rs
 ---
-2 components.
+3 components.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image/fedora-bootc-44` |  |  |  |  |
 | `core/pins` | Asset pins that say nothing usable about what they fetch |  |  |  |
 | `broken-asset` |  |  |  |  |

@@ -537,13 +537,10 @@ fn unfit(image: &Image, declares: &Summary) -> Option<String> {
     {
         return Some(crate::copy::IS_BASE.to_string());
     }
-    let family = image
-        .base
-        .as_ref()
-        .map(|base| base.family.as_str())
-        .filter(|family| !family.is_empty())?;
-    (!crate::resolve::targets(&declares.targets, family))
-        .then(|| crate::copy::unsupported(&declares.targets, family))
+    image.base.as_ref()?;
+    let present: Vec<&str> = image.capabilities().collect();
+    (!crate::resolve::targets(&declares.targets, &present))
+        .then(|| crate::copy::unsupported(&declares.targets))
 }
 
 fn unfit_in(list: &List, target: &Target, declares: &Summary) -> Option<String> {
@@ -969,10 +966,13 @@ fn clashes(
     for &(into, from) in placed {
         let offer = &offers[from];
         for image in targets[into].images.iter().map(|at| &list.images[*at]) {
-            let covered = image.base.as_ref().is_some_and(|base| {
-                base.covers(offer.declares.provides.iter().map(String::as_str))
-            });
-            if covered {
+            let skipped = !offer.declares.yields.is_empty()
+                && offer
+                    .declares
+                    .yields
+                    .iter()
+                    .all(|name| image.provides(name));
+            if skipped {
                 continue;
             }
             for capability in &offer.declares.provides {
@@ -1094,6 +1094,57 @@ mod tests {
         assert_eq!(
             text,
             "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ncomponent \"/\" {\n    desktop\n    hardware {\n        nvidia\n    }\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_component_path_does_not_stand_in_for_a_capability_it_yields() {
+        let root = repo("yield-path");
+        crate::init::put(
+            &root.join("components/ws.kdl"),
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ncomponent \"/\" {\n    podman\n}\n",
+        )
+        .unwrap();
+        crate::init::put(
+            &root.join("components/podman/component.kdl"),
+            "schema-version 1\nprovides \"runtime\" exclusive=#true\n",
+        )
+        .unwrap();
+        crate::init::put(
+            &root.join("shelf/runtime/podman/component.kdl"),
+            "schema-version 1\nprovides \"podman\" replace=#false\nprovides \"runtime\" exclusive=#true\n",
+        )
+        .unwrap();
+        let added = add(&root, "runtime/podman", &[], None);
+        std::fs::remove_dir_all(&root).unwrap();
+        let Err(err) = added else {
+            panic!("the exclusive clash was skipped");
+        };
+        assert!(
+            err.message().contains("`runtime` is exclusive"),
+            "{}",
+            err.message()
+        );
+    }
+
+    #[test]
+    fn a_component_whose_targets_the_build_lacks_is_refused() {
+        let root = repo("unsupported");
+        crate::init::put(
+            &root.join("shelf/apps/apt-only/component.kdl"),
+            "schema-version 1\ntargets \"distro/debian\"\n",
+        )
+        .unwrap();
+        let refused = add(&root, "apps/apt-only", &[], None);
+        std::fs::remove_dir_all(&root).unwrap();
+        let Err(err) = refused else {
+            panic!("a component whose targets the build lacks was added");
+        };
+        assert!(
+            err.message()
+                .contains("targets distro/debian and this image provides none of them"),
+            "{}",
+            err.message()
         );
     }
 

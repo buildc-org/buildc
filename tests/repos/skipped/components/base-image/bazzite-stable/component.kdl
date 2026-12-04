@@ -1,7 +1,11 @@
 schema-version 1
 
+provides "rpm" "fedora"
 base "ghcr.io/ublue-os/bazzite:stable" {
-    family "fedora"
+    filesystem "xfs"
+    composefs #false
+    generic-image #false
+    admin-group "wheel"
 }
 provides {
     "bootc"

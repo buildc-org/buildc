@@ -7,8 +7,6 @@ component name: My Editor
 
 description (optional) []: A graphical editor
 
-supported base families, separated by spaces (optional) []: fedora
-
   1) example
   2) server
 builds that list it [1-2, several, 0 for none]: 1 2

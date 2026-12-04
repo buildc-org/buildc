@@ -1,20 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source /ctx/lib/version-helpers.sh
+source /ctx/lib/version.helper.sh
 
-: "${FAMILY:?measure-base: FAMILY is unset}"
 out=/usr/share/buildc/versions
 mkdir -p "${out%/*}"
 : > "$out"
 
 if [ -n "${PROVIDES:-}" ]; then
-    refresh_metadata "$FAMILY"
+    refresh_metadata
 fi
 
 for entry in ${PROVIDES:-}; do
     IFS='|' read -r name package <<< "$entry"
-    version="$(query_version "$FAMILY" "$package")" || {
+    version="$(query_version "$package")" || {
         echo "buildc: the base provides \`$name\` from \`$package\`. The package database has no such package." >&2
         exit 1
     }

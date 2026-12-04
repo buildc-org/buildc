@@ -887,7 +887,7 @@ fn setup_add_package(flow: &Flow) {
             std::fs::read_to_string(root.join(format!("generated/{image}/components/tools.sh")))
                 .unwrap();
         assert!(
-            script.contains("dnf install -y 'htop'"),
+            script.contains("install_packages 'htop'"),
             "{image}: {script}"
         );
     }
@@ -1017,7 +1017,7 @@ fn setup_add_component_family(flow: &Flow) {
     std::fs::create_dir_all(family.join("components/base-image/plain")).unwrap();
     std::fs::write(
         family.join("components/base-image/plain/component.kdl"),
-        "schema-version 1\n\nbase \"quay.io/fedora/fedora-bootc:44\" { family \"fedora\"; }\n",
+        "schema-version 1\n\nbase \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n",
     )
     .unwrap();
     let image_file = family.join("example.kdl");
@@ -1412,7 +1412,7 @@ fn on_debian(root: &Path) -> PathBuf {
     std::fs::create_dir_all(root.join("components/base-image/debian")).unwrap();
     std::fs::write(
         root.join("components/base-image/debian/component.kdl"),
-        "schema-version 1\n\nbase \"docker.io/library/debian:forky\" { family \"debian\"; }\n",
+        "schema-version 1\n\nbase \"docker.io/library/debian:forky\"\nprovides \"deb\" \"debian\"\n",
     )
     .unwrap();
     let image_file = root.join("example.kdl");
@@ -2075,6 +2075,29 @@ fn buildc_terminal_smoke_waits_for_each_screen() {
     );
     let image = std::fs::read_to_string(root.join("gamma.kdl")).unwrap();
     assert!(!image.contains("family"), "{image}");
+    for (name, steps) in [
+        ("delta", vec![(b"navigate".as_slice(), b"\r".as_slice())]),
+        (
+            "epsilon",
+            vec![
+                (b"navigate".as_slice(), b"\x1b[F\r".as_slice()),
+                (b"confirm".as_slice(), b"\r".as_slice()),
+            ],
+        ),
+    ] {
+        let (status, errors, raw) = drawn_run(
+            &root,
+            &format!("'{binary}' --root . create image {name}"),
+            &steps,
+        );
+        assert!(
+            status.success(),
+            "{errors}{}",
+            String::from_utf8_lossy(&raw)
+        );
+        let image = std::fs::read_to_string(root.join(format!("{name}.kdl"))).unwrap();
+        assert!(image.contains("    own signed=#false {"), "{image}");
+    }
     let base =
         std::fs::read_to_string(root.join("components/base-image/own/component.kdl")).unwrap();
     assert!(!base.contains("family"), "{base}");

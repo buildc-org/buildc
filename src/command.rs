@@ -959,7 +959,7 @@ pub enum SetWhat {
         /// the image; the only image if absent, otherwise a picker
         #[arg(value_name = "image")]
         image: Option<String>,
-        /// SCAP content to choose the profile from; the image family's installed copy by default
+        /// The SCAP content to choose the profile from. By default the command reads the installed copy of the content that the base names.
         #[arg(long, value_name = "file")]
         datastream: Option<PathBuf>,
     },
@@ -969,7 +969,7 @@ pub enum SetWhat {
         /// the component whose claims are written
         #[arg(value_name = "component")]
         component: Option<String>,
-        /// SCAP content to read the rules from; the installed copy for the component's first declared family by default, and required when the component declares no family restriction
+        /// The SCAP content to read the rules from. By default the command reads the installed copy of the content that the base names in each build that builds the component. The option is required when no build builds the component or the builds name different content.
         #[arg(long, value_name = "file")]
         datastream: Option<PathBuf>,
     },

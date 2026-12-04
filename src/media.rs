@@ -1,4 +1,3 @@
-use crate::parse::component::rpm;
 use crate::vm::Options;
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
@@ -66,8 +65,7 @@ fn live_env(list: &crate::model::image::List, name: &str, image: &str) -> String
         .into_iter()
         .find(|t| t.to_string() == name)
         .and_then(|t| list.images.iter().find(|i| i.id == t.image))
-        .and_then(|i| i.base.as_ref())
-        .is_some_and(|base| rpm(&base.family));
+        .is_some_and(|i| i.provides("rpm"));
     let env = crate::emit::recipe::LIVE_ENV;
     if !rpm {
         return env.to_string();

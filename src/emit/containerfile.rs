@@ -71,11 +71,6 @@ fn preamble(id: &str, uki: bool) -> String {
     out
 }
 
-fn family_arg(image: &Image) -> String {
-    let family = image.family();
-    format!("# ---- base family ----\nARG FAMILY={family}")
-}
-
 const COMPONENT_DIR: &str = "@COMPONENT@";
 
 const LINEAGE: &str = "rootfs";
@@ -114,7 +109,6 @@ pub fn sections(
 ) -> Regions {
     let mut out = String::new();
     let mut tails: Vec<String> = Vec::new();
-    let family = image.family();
 
     if image
         .entries
@@ -188,11 +182,11 @@ pub fn sections(
                     image,
                     &packages,
                     component.access.packages,
-                    component_build::package_reads_dir(root, entry, family),
+                    component_build::package_reads_dir(root, entry),
                 ));
             }
             if component_build::splits(image, entry, component, root)
-                || component_build::runs(entry, component, collection, family, image, root)
+                || component_build::runs(entry, component, collection, image, root)
             {
                 let script = component_build::path(image, entry);
                 blocks.push(standard(
@@ -201,29 +195,27 @@ pub fn sections(
                     image,
                     &script,
                     component.access.scripts,
-                    component_build::script_reads_dir(
-                        root, entry, component, image, family, collection,
-                    ),
+                    component_build::script_reads_dir(root, entry, component, image, collection),
                 ));
             }
-            let overlays = copies(image, entry, family, root);
+            let overlays = copies(image, entry, root);
             if !overlays.is_empty() {
                 blocks.push(overlays);
             }
-            if component_build::tail(entry, component, collection, family, root).is_some() {
+            if component_build::tail(entry, component, collection, root).is_some() {
                 let tail = component_build::tail_path(image, entry);
                 blocks.push(tail_layer(
                     entry,
                     image,
                     &tail,
-                    component_build::tail_reads_dir(root, entry, family, collection),
+                    component_build::tail_reads_dir(root, entry, collection),
                 ));
             }
         }
         if let Some(body) = at(Position::After) {
             blocks.push(fragment(image, entry, body));
         }
-        if component_build::witness_step(root, entry, family, component) {
+        if component_build::witness_step(root, entry, component) {
             let script = component_build::witness_path(image, entry);
             blocks.push(witness_layer(entry, &script));
         }
@@ -243,7 +235,6 @@ pub fn sections(
     let rules = !claimed.is_empty() || !refused.is_empty();
 
     let _ = write!(out, "{IMAGE_VERSION_ARG}\n\n");
-    let _ = write!(out, "{}\n\n", family_arg(image));
     if conforms {
         let _ = write!(out, "{CONFORMS_ARG}\n\n");
         let _ = write!(out, "{SCAP_CONTENT_ARG}\n\n");
@@ -413,7 +404,6 @@ fn finalize_layer(
     if conforms {
         env.push_str("CONFORMS=\"${CONFORMS}\" SCAP_CONTENT=\"${SCAP_CONTENT}\" ");
     }
-    env.push_str("FAMILY=\"${FAMILY}\" ");
     if rules {
         env.push_str("SCAP_CLAIMED=\"${SCAP_CLAIMED}\" SCAP_REFUSED=\"${SCAP_REFUSED}\" ");
     }
@@ -497,14 +487,11 @@ fn standard(
     out
 }
 
-fn copies(image: &Image, entry: &Entry, family: &str, root: &Path) -> String {
+fn copies(image: &Image, entry: &Entry, root: &Path) -> String {
     let tree = component_build::dir(image);
     let mut out = String::new();
-    for gated in component_build::overlay_prefixes(root, entry, family) {
-        let at = match gated.is_empty() {
-            true => format!("/{}/{}/files/", tree.display(), entry.path),
-            false => format!("/{}/{}/{gated}/files/", tree.display(), entry.path),
-        };
+    for files in component_build::overlay_trees(root, entry) {
+        let at = format!("/{}/{}/{files}/", tree.display(), entry.path);
         let _ = write!(
             out,
             "# ---- {} overlays ----\nCOPY --from=ctx {at} /\n",

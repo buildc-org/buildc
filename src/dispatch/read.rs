@@ -240,9 +240,9 @@ pub(super) fn reading(verb: Verb, call: Call) -> Result<ExitCode, Error> {
                 "buildc: {} images, {} components{}",
                 run.counts.images,
                 run.counts.components,
-                match run.counts.suppressed {
+                match run.counts.skipped {
                     0 => String::new(),
-                    n => format!(", {n} the base already provides"),
+                    n => format!(", {n} skipped"),
                 }
             ),
         }

@@ -1,10 +1,11 @@
 ---
 source: tests/golden/harness.rs
 ---
-3 components.
+4 components.
 
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
+| `base-image/fedora-bootc-44` |  |  |  |  |
 | `broken-cycle` |  |  |  |  |
 | `core/a` | Requires what requires it back |  |  |  |
 | `core/b` | The other half of the cycle |  |  |  |

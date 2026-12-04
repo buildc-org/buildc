@@ -268,13 +268,14 @@ base. The libraries offer the base, and `--base` names one. If the base offers
 more than one bootloader, it asks which one the build installs and writes it
 into the build's `install` block.
 
-If the base lists no build environment for its family, the command offers the
-library's family adapter. If the base lists no `os-release` component, it
-offers the library's `os-release` and sets its `name` option to the image name.
-If the base requires a capability, it offers a provider of it. The image file
-lists each accepted component by its path. Nothing is copied, and the build
-reads each component from its library. If two libraries hold the path, then
-the line names the library with `library=`.
+If the base lists no build environment, the command offers the library's build
+environment that targets what the base provides. If the base lists no
+`os-release` component, then the command offers the library's `os-release` and
+sets its `name` option to the image name. If the base requires a capability,
+then the command offers a provider of that capability. The image file lists each
+accepted component by its path. Nothing is copied and the build reads each
+component from its library. If two libraries hold the path, then the line names
+the library with `library=`.
 
 When `repo.kdl` declares `base-url`, the command also sets the `home-url` of
 `os-release` to `{base-url}` and its `bug-report-url` to `{base-url}/issues`.
@@ -302,9 +303,8 @@ example/
 
 > [!NOTE]
 > A base outside the libraries gets its own base component under `base-image/`
-> with no `family` block. The tool then asks no family question and offers no
-> family adapter. `buildc check` reports each capability that no component
-> provides.
+> that provides nothing. The tool then offers no build environment.
+> `buildc check` reports each capability that no component provides.
 >
 > If the repository holds one build and `builds` declares no `default=`, then a
 > second image sets `default=` to the first build. A bare `buildc build` then
@@ -313,8 +313,8 @@ example/
 > To offer the bases and their components, it fetches each declared library
 > that is not on this machine.
 >
-> The family adapter is the component that `targets` the family and
-> `provides "build-environment"`.
+> The build environment is the component that `provides "build-environment"`
+> and `targets` a capability that the base provides, such as `rpm` or `deb`.
 
 ## `buildc create component`
 
@@ -341,10 +341,10 @@ The name can be a path. As a directory component, `apps/firefox` writes
 
 The command asks for the component name. For an inline component it then asks
 for the component or build that holds the block. For both kinds it asks for an
-optional description and optional base family restrictions. For a directory
-component it then asks which builds list the component, and no row starts
-checked. The command writes no packages. `buildc add package` adds them, and a
-path the repository does not hold writes a new package group.
+optional description. For a directory component it then asks which builds list
+the component, and no row starts checked. The command writes no packages.
+`buildc add package` adds them. It writes a new package group for a path that
+the repository does not hold.
 
 **Usage:** `buildc create component [OPTIONS] [name]`
 
@@ -546,13 +546,13 @@ example/
 ```
 
 > [!NOTE]
-> A name inside a family-gated `on` block counts as listed. The command does
-> not add it again at the top level.
+> A name inside an `on` gate counts as listed. The command does not add it
+> again at the top level.
 >
-> The command writes each name outside any `on` gate. Every base family that
-> the component targets then installs it. A name that differs by family
-> belongs in an `on` block. The user writes that block in the manifest or
-> image file.
+> The command writes each name outside any `on` gate. Every image that lists
+> the component then installs it. A name that differs between bases belongs in
+> an `on` block that names a capability of those bases. The user writes that
+> block in the manifest or image file.
 >
 > If the `packages` node carries `enablerepo=`, then the new names install with
 > that repository enabled too.
@@ -818,7 +818,7 @@ library that takes it.
 
 | Option | Description |
 | --- | --- |
-| `--datastream <file>` | SCAP content to choose the profile from; the image family's installed copy by default |
+| `--datastream <file>` | The SCAP content to choose the profile from. By default the command reads the installed copy of the content that the base names |
 
 **Schema:** [`<name>.kdl`&nbsp;›&nbsp;`conforms`](schema/component.md#conforms)
 
@@ -836,8 +836,9 @@ example/
 >
 > A second run replaces the profile.
 >
-> If no `--datastream` is given and no SCAP content is installed for the
-> image's family, then it stops and names `scap-security-guide`.
+> Without `--datastream`, the command reads the SCAP content that the base's
+> `scap-content` names. If the base names none, then the command stops. If that
+> content is not installed, then it stops and names `scap-security-guide`.
 >
 > The offer covers library components only. A component the repository holds
 > needs its path in the image, and `buildc check` names it.
@@ -858,7 +859,7 @@ It asks for the profile and the rules.
 
 | Option | Description |
 | --- | --- |
-| `--datastream <file>` | SCAP content to read the rules from; the installed copy for the component's first declared family by default, and required when the component declares no family restriction |
+| `--datastream <file>` | The SCAP content to read the rules from. By default the command reads the installed copy of the content that the base names in each build that builds the component. The option is required when no build builds the component or the builds name different content |
 
 **Schema:** [`component.kdl`&nbsp;›&nbsp;`satisfies`](schema/component.md#satisfies)
 
@@ -883,9 +884,12 @@ example/
 >
 > No rule removes the `satisfies` block. Leaving the picker changes nothing.
 >
-> A component that declares `targets` uses the installed content for its first
-> named family by default. A component with no `targets` declaration has no
-> single default, so name `--datastream`. If that content is not installed, the
+> By default the command reads the SCAP content that `scap-content` names on
+> the base of each build that builds the component. It prints the file it read.
+> If no build builds the component, then the command stops and names the
+> content files of every base it knows. If the builds name different content,
+> then the command stops and names each of those files. Name the content with
+> `--datastream` in either case. If that content is not installed, then the
 > command stops and names `scap-security-guide`.
 >
 > The benchmark node that holds the numbers does not change what they mean. A
@@ -1227,8 +1231,10 @@ base already carries.
 
 Prints what one component is and where each input came from. It lists the
 targets that build it, what it provides and requires, and what it claims to
-harden. It also lists the library it is read from, or the origin of a copy and
-whether the copy was edited since. It lists what it fetches, and whether it adds
+harden. For each image it lists every gate, whether the gate's declarations are
+included and the component that settled the gate. It also lists the library that
+the component is read from, or the origin of a copy and whether the copy was
+edited since. It lists what the component fetches and whether the component adds
 a package repository.
 
 **Usage:** `buildc why [OPTIONS] [component]`
@@ -1319,7 +1325,7 @@ reports the plan as stale.
 Checks one built image with the tool that built it. The image is a reference or
 an id in the local container store. The check runs inside the image with the
 pinned tool mounted, and reads `generated/plan.json` for the target's
-contracts, verify exceptions, presets, LUKS witness and family.
+contracts, verify exceptions, presets and LUKS witness.
 
 **Usage:** `buildc validate [OPTIONS] <image>`
 
@@ -1481,8 +1487,8 @@ It runs inside a build:
 - `file` keeps the download
 - `tree` unpacks it
 - `bin` installs one executable
-- `rpm` installs the package, on an rpm family
-- `deb` installs the package, on a deb family
+- `rpm` installs the package with dnf
+- `deb` installs the package with apt-get
 
 **Usage:** `buildc fetch <what> <url> <sha256> [target] [extra]...`
 
@@ -1536,8 +1542,9 @@ user, so the recipe holds none of them.
 | `--image <ref>` | the local image to install in place of the published reference |
 
 > [!NOTE]
-> The base family settles each value. For a family with no measured answer it
-> stops, because a wrong value erases a disk that then does not boot.
+> The build's `install` block and the base's `base` block settle each value. If
+> neither block answers a value, then the command stops because a wrong value
+> erases a disk that then does not boot.
 >
 > `--image` installs a local build while the machine still updates from the
 > published reference.

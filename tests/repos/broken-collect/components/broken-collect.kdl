@@ -1,20 +1,18 @@
 schema-version 1
 
-component "/" {
-    base-image {
-        fedora-bootc-44
-    }
+base-image {
+    fedora-bootc-44
+}
 
-    core {
-        menu
-    }
-    core {
-        absent
-    }
-    core {
-        unclaimed
-    }
-    core {
-        shipper
-    }
+core {
+    menu
+}
+core {
+    absent
+}
+core {
+    unclaimed
+}
+core {
+    shipper
 }

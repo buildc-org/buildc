@@ -35,14 +35,14 @@ source: tests/golden/harness.rs
         "44" } }`, or define one inline with `base "<image reference>"`
 
   x `palette` is not a component
-   ,-[tests/repos/broken-syntax/components/second.kdl:4:5]
- 3 | component "/" {
- 4 |     palette {
-   :     ^^^|^^^
-   :        `-- nothing to build
- 5 |         accent "red"
+   ,-[tests/repos/broken-syntax/components/second.kdl:3:1]
+ 2 | 
+ 3 | palette {
+   : ^^^|^^^
+   :    `-- nothing to build
+ 4 |     accent "red"
    `----
   help: give components/palette a component.kdl, a component.sh, a repo.sh, a
         packages.sh, a finalize.sh, a files/ directory, a Containerfile.inc or
-        a file that another component collects, or define it inline with a
-        manifest node such as `packages`
+        a file that another component collects. Or define an undotted name
+        inline with a manifest node such as `packages`

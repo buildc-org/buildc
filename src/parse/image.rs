@@ -2,8 +2,8 @@ use crate::diag::{Issue, Issues, Source, Span};
 use crate::model::image::Layout;
 use crate::model::image::{is_name, Image};
 use crate::parse::schema::{Arg, Kind, Node, Prop, Say, NEEDS_VALUE};
+use crate::parse::text;
 use crate::parse::{bool_arg, child, kids};
-use crate::parse::{string_arg, text};
 use kdl::{KdlDocument, KdlNode};
 
 const FILESYSTEMS: &[&str] = &["xfs", "ext4", "btrfs"];
@@ -135,32 +135,31 @@ pub(crate) fn is_manifest_node(name: &str) -> bool {
         .any(|node| !node.name.is_empty() && node.name == name)
 }
 
-pub(crate) const ROOT: &str = "/";
-
-pub fn root_chain(path: &str) -> Vec<&str> {
-    std::iter::once(ROOT)
-        .chain(path.split('/').filter(|part| !part.is_empty()))
-        .collect()
+/// A file inside a library writes its tree at the top level.
+/// A file outside every library does the same at the repository root.
+pub fn chain(path: &str) -> Vec<&str> {
+    path.split('/').filter(|part| !part.is_empty()).collect()
 }
 
-/// A file inside a library writes a rooted path under `component "/"`.
-/// A file outside every library writes it at the top level because its bare children already read from the library root.
-pub fn chain(outside: bool, path: &str) -> Vec<&str> {
-    match outside {
-        true => path.split('/').filter(|part| !part.is_empty()).collect(),
-        false => root_chain(path),
+pub(crate) fn trail<'a>(nodes: &'a [KdlNode], chain: &[&str]) -> Option<Vec<&'a KdlNode>> {
+    let dotted = chain.join(".");
+    if let Some(node) = nodes.iter().find(|kid| kid.name().value() == dotted) {
+        return Some(vec![node]);
     }
-}
-
-fn trail<'a>(nodes: &'a [KdlNode], chain: &[&str]) -> Option<Vec<&'a KdlNode>> {
+    // A quoted name is matched before the walk over the parent segments because it holds the whole path at once.
+    let quoted = format!("/{}", chain.join("/"));
+    if let Some(node) = nodes.iter().find(|kid| kid.name().value() == quoted) {
+        return Some(vec![node]);
+    }
     let Some((name, rest)) = chain.split_first() else {
         return Some(Vec::new());
     };
+    let leading = format!("/{name}");
     let matching: Vec<&KdlNode> = nodes
         .iter()
-        .filter(|kid| match *name {
-            ROOT => crate::parse::tree::is_context(kid) && string_arg(kid) == Some(ROOT),
-            _ => kid.name().value() == *name,
+        .filter(|kid| {
+            let value = kid.name().value();
+            value == *name || value == leading
         })
         .collect();
     let blocks = matching.iter().filter(|kid| kid.children().is_some());
@@ -174,12 +173,7 @@ fn trail<'a>(nodes: &'a [KdlNode], chain: &[&str]) -> Option<Vec<&'a KdlNode>> {
 
 pub fn unlisted(kdl: &str, chain: &[&str], held: impl Fn(&str) -> bool) -> Result<String, String> {
     let doc: KdlDocument = kdl.parse().map_err(|_| "is not valid KDL".to_string())?;
-    let named = chain
-        .iter()
-        .filter(|link| **link != ROOT)
-        .copied()
-        .collect::<Vec<_>>()
-        .join("/");
+    let named = chain.join("/");
     let nodes = trail(doc.nodes(), chain).ok_or_else(|| format!("does not list `{named}`"))?;
     let target = nodes
         .last()
@@ -199,9 +193,7 @@ pub fn unlisted(kdl: &str, chain: &[&str], held: impl Fn(&str) -> bool) -> Resul
         .iter()
         .zip(chain)
         .scan(Vec::new(), |parts: &mut Vec<&str>, (node, name)| {
-            if *name != ROOT {
-                parts.push(name);
-            }
+            parts.push(name);
             Some((Span::from(node.span()).offset, parts.join("/")))
         })
         .collect();
@@ -569,9 +561,7 @@ mod tests {
 
     #[test]
     fn a_segment_takes_no_argument_and_a_name_the_path_rule_allows() {
-        let found = semantic_messages(
-            "component \"/\" {\n x\n palette \"red\"\n Bad_Name\n tools flavor=\"x\"\n}\n",
-        );
+        let found = semantic_messages(" x\n palette \"red\"\n Bad_Name\n tools flavor=\"x\"\n");
         for wanted in [
             "`palette` takes no argument",
             "`Bad_Name` is not a component path",
@@ -594,11 +584,11 @@ mod tests {
     }
 
     #[test]
-    fn the_root_chain_reaches_only_the_root_block() {
-        let text = "component \"/fedora\" {\n    a\n}\nnote \"/\" {\n    c\n}\ncomponent \"/\" {\n    b\n}\n";
-        let at = block_close(text, &root_chain("")).expect("a root block");
+    fn a_dotted_node_is_found_by_its_path() {
+        let text = "base-image.fedora {\n    a\n}\n";
+        let at = block_close(text, &["base-image", "fedora"]).expect("a dotted block");
         assert_eq!(at, text.len() - 2);
-        assert!(block_close("component \"/fedora\" {\n    a\n}\n", &root_chain("")).is_none());
+        assert!(block_close("base-image {\n    a\n}\n", &["base-image", "fedora"]).is_none());
     }
 
     #[test]
@@ -606,7 +596,7 @@ mod tests {
         let refused = |case: &str, composefs: &str, install: Option<&str>| {
             let root = repository(
                 case,
-                "component \"/\" {\n x\n}\n",
+                " x\n",
                 &[(
                     "x",
                     &format!("provides \"bootc\"\nbase \"x\" {{\n filesystem \"xfs\"\n composefs {composefs}\n generic-image #false\n admin-group \"wheel\"\n bootloader \"grub2\"\n}}\n"),
@@ -633,7 +623,7 @@ mod tests {
     fn uki_conflicts(case: &str, install: &str) -> bool {
         let root = repository(
             case,
-            "component \"/\" { x; uki; }\n",
+            "x; uki;\n",
             &[
                 (
                     "x",
@@ -676,7 +666,7 @@ mod tests {
     fn an_inline_base_at_an_organising_directory_builds_on_its_reference() {
         let root = repository(
             "inline-base",
-            "component \"/\" {\n base-image digest=\"sha256:abc\" {\n  base \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n }\n}\n",
+            " base-image digest=\"sha256:abc\" {\n  base \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n }\n",
             &[("base-image/fedora-bootc", "base \"quay.io/fedora/fedora-bootc:44\"\n")],
         );
         let (list, issues) = List::load(&root);
@@ -695,7 +685,7 @@ mod tests {
     fn an_inline_definition_that_meets_a_component_is_refused_naming_both() {
         let root = repository(
             "inline-clash",
-            "component \"/\" {\n x\n tools {\n  packages \"vim\"\n }\n}\n",
+            " x\n tools {\n  packages \"vim\"\n }\n",
             &[
                 ("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n"),
                 ("tools", "packages \"vim\"\n"),
@@ -714,7 +704,7 @@ mod tests {
     fn a_second_base_is_refused() {
         let root = repository(
             "two-bases",
-            "component \"/\" { x; y; }\n",
+            "x; y;\n",
             &[("x", "base \"x\"\n"), ("y", "base \"y\"\n")],
         );
         let (_, issues) = List::load(&root);
@@ -733,7 +723,7 @@ mod tests {
     fn the_labels_read_from_the_oci_labels_block() {
         let root = repository(
             "labels",
-            "oci-labels {\n    keywords \"desktop\" \"kde\"\n    logo-url \"https://example.org/l.svg\"\n}\ncomponent \"/\" { x; }\n",
+            "oci-labels {\n    keywords \"desktop\" \"kde\"\n    logo-url \"https://example.org/l.svg\"\n}\nx;\n",
             &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         let (list, issues) = List::load(&root);
@@ -747,7 +737,7 @@ mod tests {
     fn a_top_level_component_named_after_a_manifest_node_is_refused() {
         let root = repository(
             "keyword-dir",
-            "component \"/\" { x; }\n",
+            "x;\n",
             &[("x", "base \"x\"\n"), ("conforms/uki", "packages \"a\"\n")],
         );
         let (_, issues) = List::load(&root);
@@ -765,11 +755,7 @@ mod tests {
 
     #[test]
     fn a_top_level_file_component_named_after_a_manifest_node_is_refused() {
-        let root = repository(
-            "keyword-file",
-            "component \"/\" { x; }\n",
-            &[("x", "base \"x\"\n")],
-        );
+        let root = repository("keyword-file", "x;\n", &[("x", "base \"x\"\n")]);
         std::fs::write(
             root.join("components/permissions.kdl"),
             "schema-version 1\n",
@@ -789,7 +775,7 @@ mod tests {
     fn an_organising_segment_lists_nothing_and_may_repeat() {
         let root = repository(
             "organise",
-            "component \"/\" {\n x\n hardware { nvidia; }\n hardware { audio; }\n}\n",
+            " x\n hardware { nvidia; }\n hardware { audio; }\n",
             &[
                 ("x", "base \"x\"\n"),
                 ("hardware/nvidia", "packages \"a\"\n"),
@@ -811,7 +797,7 @@ mod tests {
     fn a_child_with_an_argument_sets_an_option_and_one_without_is_a_segment() {
         let root = repository(
             "options",
-            "component \"/\" {\n x\n hardware {\n  nvidia {\n   version \"550\"\n   cuda\n  }\n }\n}\n",
+            " x\n hardware {\n  nvidia {\n   version \"550\"\n   cuda\n  }\n }\n",
             &[("x", "base \"x\"\n")],
         );
         let (list, _) = List::load(&root);
@@ -847,7 +833,7 @@ mod tests {
     fn a_bootc_only_node_on_a_non_bootc_image_is_refused() {
         let root = repository(
             "bootc-only",
-            "component \"/\" { x; }\n",
+            "x;\n",
             &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         installs(&root, "bootloader \"grub2\"");
@@ -863,7 +849,7 @@ mod tests {
     fn an_inline_definition_is_held_to_the_manifest_grammar() {
         let found = resolved(
             "inline-grammar",
-            "component \"/\" {\n x\n tools {\n  packages \"vim\"\n  palette \"red\"\n }\n}\n",
+            " x\n tools {\n  packages \"vim\"\n  palette \"red\"\n }\n",
             &[],
         );
         holds(&found, "`palette` takes no argument");
@@ -873,7 +859,7 @@ mod tests {
     fn a_block_under_base_is_refused() {
         let found = resolved(
             "base-block",
-            "component \"/\" {\n base-image {\n  base \"quay.io/x:1\" { digest \"sha256:ab\" }\n }\n}\n",
+            " base-image {\n  base \"quay.io/x:1\" { digest \"sha256:ab\" }\n }\n",
             &[],
         );
         holds(&found, "`base` holds no `digest`");
@@ -883,7 +869,7 @@ mod tests {
     fn a_hand_written_base_image_capability_is_refused() {
         let found = resolved(
             "base-image-by-hand",
-            "component \"/\" {\n x\n tools {\n  provides \"base-image\"\n }\n}\n",
+            " x\n tools {\n  provides \"base-image\"\n }\n",
             &[],
         );
         holds(&found, "`base-image` is what a `base` node provides");
@@ -891,9 +877,8 @@ mod tests {
 
     #[test]
     fn a_malformed_signed_and_a_second_digest_are_refused() {
-        let found = semantic_messages(
-            "component \"/\" { x signed=\"true\" digest=\"sha256:ab\" digest=\"sha256:cd\"; }\n",
-        );
+        let found =
+            semantic_messages("x signed=\"true\" digest=\"sha256:ab\" digest=\"sha256:cd\";\n");
         holds(&found, "`signed` on `x` has the wrong value");
         holds(&found, "`digest` is declared twice");
     }
@@ -902,7 +887,7 @@ mod tests {
     fn a_base_segment_records_one_verifier_and_defaults_its_issuer() {
         let root = repository(
             "verify",
-            "component \"/\" { x signed=#true identity=\"https://github.com/owner/repo/.github/workflows/image-build.yml@refs/heads/main\" }\n",
+            "x signed=#true identity=\"https://github.com/owner/repo/.github/workflows/image-build.yml@refs/heads/main\"\n",
             &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         let loaded = crate::load(&root);
@@ -930,7 +915,7 @@ mod tests {
     #[test]
     fn a_base_that_names_two_trust_roots_is_refused() {
         let found = semantic_messages(
-            "component \"/\" { x signed=#true key=\"keys/cosign.pub\" identity=\"me@example.org\" }\n",
+            "x signed=#true key=\"keys/cosign.pub\" identity=\"me@example.org\"\n",
         );
         holds(&found, "the base names a `key=` and an `identity=`");
     }
@@ -938,14 +923,14 @@ mod tests {
     #[test]
     fn a_key_hash_without_a_key_is_refused() {
         let found = semantic_messages(
-            "component \"/\" { x key-sha256=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"; }\n",
+            "x key-sha256=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\";\n",
         );
         holds(&found, "`key-sha256=` pins a key with no `key=`");
     }
 
     #[test]
     fn a_verifier_without_a_signed_base_is_refused() {
-        let found = semantic_messages("component \"/\" { x key=\"keys/cosign.pub\" }\n");
+        let found = semantic_messages("x key=\"keys/cosign.pub\"\n");
         holds(
             &found,
             "a verifier names a base that is not declared signed",
@@ -954,24 +939,19 @@ mod tests {
 
     #[test]
     fn an_issuer_without_an_identity_is_refused() {
-        let found = semantic_messages(
-            "component \"/\" { x signed=#true issuer=\"https://issuer.example\" }\n",
-        );
+        let found = semantic_messages("x signed=#true issuer=\"https://issuer.example\"\n");
         holds(&found, "`issuer=` names an issuer with no `identity=`");
     }
 
     #[test]
     fn a_verifier_on_a_component_below_the_base_is_refused() {
-        let found = semantic_messages(
-            "component \"/\" { x\n tools key=\"keys/cosign.pub\" signed=#true }\n",
-        );
+        let found = semantic_messages("x\n tools key=\"keys/cosign.pub\" signed=#true\n");
         holds(&found, "`tools` is not the base, so it takes no `key=`");
     }
 
     #[test]
     fn a_key_path_that_leaves_the_repository_is_refused() {
-        let found =
-            semantic_messages("component \"/\" { x signed=#true key=\"/etc/cosign.pub\" }\n");
+        let found = semantic_messages("x signed=#true key=\"/etc/cosign.pub\"\n");
         holds(&found, "`key` on `x` has the wrong value");
     }
 
@@ -979,7 +959,7 @@ mod tests {
     fn a_seed_refuses_an_inline_definition() {
         let root = repository(
             "seed-inline",
-            "component \"/\" {\n x\n tools {\n  packages \"vim\"\n }\n}\n",
+            " x\n tools {\n  packages \"vim\"\n }\n",
             &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         std::fs::write(
@@ -999,7 +979,7 @@ mod tests {
     fn a_segment_argument_names_where_its_value_belongs() {
         let root = repository(
             "segment-help",
-            "component \"/\" {\n x\n id \"y\"\n name \"z\"\n}\n",
+            " x\n id \"y\"\n name \"z\"\n",
             &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         let helps = crate::load(&root).issues.helps();
@@ -1021,7 +1001,7 @@ mod tests {
         let refusal = "`image` declares more than the components it lists";
         let lists = repository(
             "seed-lists",
-            "component \"/\" {\n x\n tools\n}\n",
+            " x\n tools\n",
             &[
                 ("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n"),
                 ("tools", "description \"Tools\"\n"),
@@ -1036,7 +1016,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&lists);
         let declares = repository(
             "seed-declares",
-            "packages \"vim\"\ncomponent \"/\" {\n x\n}\n",
+            "packages \"vim\"\n x\n",
             &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         std::fs::write(declares.join("repo.kdl"), seed)
@@ -1045,7 +1025,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&declares);
         let ships = repository(
             "seed-ships",
-            "component \"/\" {\n x\n}\n",
+            " x\n",
             &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         std::fs::write(ships.join("repo.kdl"), seed).expect("the temporary directory is writable");
@@ -1064,7 +1044,7 @@ mod tests {
     fn a_manifest_node_with_a_property_alone_defines_inline() {
         let found = resolved(
             "inline-fragment",
-            "component \"/\" {\n x\n tools {\n  fragment position=\"after\"\n }\n}\n",
+            " x\n tools {\n  fragment position=\"after\"\n }\n",
             &[],
         );
         holds(

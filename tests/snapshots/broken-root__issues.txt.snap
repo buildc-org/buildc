@@ -17,9 +17,9 @@ source: tests/golden/harness.rs
   x nothing reads `image.kdl`
   help: a build reads a file at the repository root when `builds` names it, as
         in `image "./image"`. A root file that a build reaches names another
-        root file with `component "./image"`
+        root file as `"./image"`
 
   x nothing reads `notes.kdl`
   help: a build reads a file at the repository root when `builds` names it, as
         in `notes "./notes"`. A root file that a build reaches names another
-        root file with `component "./notes"`
+        root file as `"./notes"`

@@ -5,42 +5,42 @@ source: tests/golden/harness.rs
   help: declared variants: lean
 
   x list value "Fira Code" on option `fonts` contains whitespace
-    ,-[tests/repos/broken-options/components/broken-options.kdl:10:13]
-  9 |         configurable variant="nonexistent" {
- 10 |             fonts "Fira Code"
-    :             ^^|^^
-    :               `-- not usable as this option's value
- 11 |             starship "yes"
+    ,-[tests/repos/broken-options/components/broken-options.kdl:9:9]
+  8 |     configurable variant="nonexistent" {
+  9 |         fonts "Fira Code"
+    :         ^^|^^
+    :           `-- not usable as this option's value
+ 10 |         starship "yes"
     `----
   help: list values join on spaces to reach the build, so one containing a
         space would arrive as two
 
   x option `starship` is a bool, so it takes one #true or #false
-    ,-[tests/repos/broken-options/components/broken-options.kdl:11:13]
- 10 |             fonts "Fira Code"
- 11 |             starship "yes"
-    :             ^^^^|^^^
-    :                 `-- not usable as this option's value
- 12 |             colour "blue"
+    ,-[tests/repos/broken-options/components/broken-options.kdl:10:9]
+  9 |         fonts "Fira Code"
+ 10 |         starship "yes"
+    :         ^^^^|^^^
+    :             `-- not usable as this option's value
+ 11 |         colour "blue"
     `----
   help: bools reach the build as 1 or 0
 
   x `core/configurable` has no option `colour`
-    ,-[tests/repos/broken-options/components/broken-options.kdl:12:13]
- 11 |             starship "yes"
- 12 |             colour "blue"
-    :             ^^^|^^
-    :                `-- not declared by this component
- 13 |             starship #true
+    ,-[tests/repos/broken-options/components/broken-options.kdl:11:9]
+ 10 |         starship "yes"
+ 11 |         colour "blue"
+    :         ^^^|^^
+    :            `-- not declared by this component
+ 12 |         starship #true
     `----
   help: declared options: fonts, starship
 
   x `starship` is set twice on `core/configurable`
-    ,-[tests/repos/broken-options/components/broken-options.kdl:13:13]
- 12 |             colour "blue"
- 13 |             starship #true
-    :             ^^^^|^^^
-    :                 `-- set again here
- 14 |         }
+    ,-[tests/repos/broken-options/components/broken-options.kdl:12:9]
+ 11 |         colour "blue"
+ 12 |         starship #true
+    :         ^^^^|^^^
+    :             `-- set again here
+ 13 |     }
     `----
   help: one segment sets each option once; keep one of the two values

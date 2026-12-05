@@ -167,6 +167,22 @@ impl Libraries {
         self.local.is_some()
     }
 
+    /// The components folder of a declared library, or this repository's own.
+    pub fn components_folder(&self, library: Option<&str>) -> Option<PathBuf> {
+        match library {
+            None => Some(
+                self.local
+                    .clone()
+                    .unwrap_or_else(|| crate::layout::components(&self.root)),
+            ),
+            Some(name) => self
+                .declared
+                .iter()
+                .find(|shelf| shelf.name == name)
+                .and_then(|shelf| shelf.components.clone()),
+        }
+    }
+
     pub fn dir(&self, entry: &Entry) -> PathBuf {
         match &entry.held {
             Some(held) => held.components.join(&entry.path),
@@ -211,8 +227,6 @@ impl Libraries {
                 });
             }
             [only] => *only,
-            // A library component reads its own library first so that the library keeps its own siblings.
-            _ if referrer.is_some() && holders.contains(&referrer) => referrer,
             _ if default.is_some_and(|default| holders.contains(&default)) => default.flatten(),
             many => {
                 return Err(Unresolved::Ambiguous(

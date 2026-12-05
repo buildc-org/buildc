@@ -1,15 +1,13 @@
 schema-version 1
 
-component "/" {
-    base-image {
-        ubuntu-26-04
-    }
+base-image {
+    ubuntu-26-04
+}
 
-    debian-family
-    core {
-        menu
-    }
-    core {
-        shared
-    }
+debian-family
+core {
+    menu
+}
+core {
+    shared
 }

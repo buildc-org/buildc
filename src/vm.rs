@@ -371,7 +371,7 @@ mod tests {
 
         crate::init::put(
             &crate::testing::image_file(&root, "fed"),
-            "schema-version 1\n\ncomponent \"/\" {\n    base-image {\n        fedora\n    }\n}\n",
+            "schema-version 1\n\nbase-image {\n        fedora\n    }\n",
         )
         .unwrap();
         crate::init::put(

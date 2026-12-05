@@ -218,30 +218,7 @@ fn a_capability_conflicts_only_where_a_provider_declares_it_exclusive() {
 const CHECKED_REPO: &str = "schema-version 1\nname \"Checked\"\nbuilds { checked }\n";
 
 fn rooted(manifest: &str) -> String {
-    let Ok(doc) = manifest.parse::<kdl::KdlDocument>() else {
-        return manifest.to_string();
-    };
-    let schema = &buildc::parse::component::COMPONENT;
-    let mut kept = manifest.to_string();
-    let mut tree: Vec<String> = Vec::new();
-    for node in doc.nodes().iter().rev() {
-        let name = node.name().value();
-        if schema
-            .children
-            .iter()
-            .any(|child| !child.name.is_empty() && child.name == name)
-        {
-            continue;
-        }
-        let span = node.span();
-        let (from, to) = (span.offset(), span.offset() + span.len());
-        tree.insert(0, manifest[from..to].to_string());
-        kept.replace_range(from..to, "");
-    }
-    match tree.is_empty() {
-        true => kept,
-        false => format!("{kept}\ncomponent \"/\" {{\n{}\n}}\n", tree.join("\n")),
-    }
+    manifest.to_string()
 }
 
 fn write_image(root: &std::path::Path, id: &str, text: &str) {
@@ -262,9 +239,7 @@ fn written_on(name: &str, base: &str, components: &str, manifests: &[(&str, &str
     write_image(
         &root,
         "checked",
-        &format!(
-            "schema-version 1\n\ncomponent \"/\" {{\nbase-image {{ example }}\n{components}\n}}\n"
-        ),
+        &format!("schema-version 1\n\nbase-image {{ example }}\n{components}\n"),
     );
     write_base(&root, "fedora", &base.replace("; ", "\n"));
     for (component, manifest) in manifests {
@@ -605,7 +580,7 @@ fn a_gate_reads_a_provider_that_another_listed_component_imports() {
         "",
         "        group\n        reader",
         &[
-            ("group", "component \"/kde\""),
+            ("group", "\"/kde\""),
             ("kde", "provides \"graphical-session\""),
             (
                 "reader",
@@ -623,14 +598,10 @@ fn the_base_is_present_for_the_component_that_lists_it() {
         "",
         &[(
             "ws",
-            "component \"/base-image/example\"\non \"fedora\" { packages \"gated-tool\" }",
+            "\"/base-image/example\"\non \"fedora\" { packages \"gated-tool\" }",
         )],
     );
-    write_image(
-        &root,
-        "checked",
-        "schema-version 1\n\ncomponent \"/\" {\nws\n}\n",
-    );
+    write_image(&root, "checked", "schema-version 1\n\nws\n");
     let plan = squashed(&buildc::run(Command::Plan, None, &root).report.stdout);
     let issues = buildc::run(Command::Check, None, &root)
         .problems
@@ -648,21 +619,17 @@ fn the_base_is_present_for_the_component_that_lists_it() {
 fn a_component_that_the_base_imports_is_present_for_the_component_that_lists_the_base() {
     let root = written_on(
         "gate-base-import",
-        "; component \"/stack\"",
+        "; \"/stack\"",
         "",
         &[
             ("stack", "provides \"selinux-policy\""),
             (
                 "ws",
-                "component \"/base-image/example\"\non \"selinux-policy\" { packages \"gated-tool\" }",
+                "\"/base-image/example\"\non \"selinux-policy\" { packages \"gated-tool\" }",
             ),
         ],
     );
-    write_image(
-        &root,
-        "checked",
-        "schema-version 1\n\ncomponent \"/\" {\nws\n}\n",
-    );
+    write_image(&root, "checked", "schema-version 1\n\nws\n");
     let plan = squashed(&buildc::run(Command::Plan, None, &root).report.stdout);
     let why = buildc::run(Command::Why, Some("ws"), &root).report.stdout;
     let _ = std::fs::remove_dir_all(root);
@@ -677,7 +644,7 @@ fn a_component_that_the_base_imports_is_present_for_the_component_that_lists_the
 fn a_gate_in_the_base_reads_the_base_capabilities() {
     let plan = planned(
         "gate-in-base",
-        "; on \"fedora\" { component \"/tool\" }",
+        "; on \"fedora\" { \"/tool\" }",
         "",
         &[("tool", "provides \"tool\"")],
     );
@@ -716,8 +683,8 @@ fn a_gate_never_reads_a_provider_that_its_imports_add_however_deep() {
         "gate-nested-import",
         "        later",
         &[
-            ("later", "on absent=\"docker\" { component \"/mid\" }"),
-            ("mid", "component \"/early\""),
+            ("later", "on absent=\"docker\" { \"/mid\" }"),
+            ("mid", "\"/early\""),
             ("early", "provides \"docker\""),
         ],
     );
@@ -752,7 +719,7 @@ fn builds_helper(name: &str, components: &str, gated: &str) -> bool {
 
 #[test]
 fn a_gate_applies_from_the_provider_of_its_capability_onward() {
-    let gated = "on \"docker\" { component \"/helper\" }";
+    let gated = "on \"docker\" { \"/helper\" }";
     assert!(builds_helper(
         "gate-after",
         "        early\n        later",
@@ -767,7 +734,7 @@ fn a_gate_applies_from_the_provider_of_its_capability_onward() {
 
 #[test]
 fn an_absent_gate_applies_until_the_provider_of_its_capability() {
-    let gated = "on absent=\"docker\" { component \"/helper\" }";
+    let gated = "on absent=\"docker\" { \"/helper\" }";
     assert!(!builds_helper(
         "absent-after",
         "        early\n        later",
@@ -830,7 +797,7 @@ fn a_gate_never_reads_a_provider_that_it_adds() {
         &[
             (
                 "later",
-                "after \"docker\"\non absent=\"docker\" { component \"/early\" }",
+                "after \"docker\"\non absent=\"docker\" { \"/early\" }",
             ),
             ("early", "provides \"docker\""),
         ],
@@ -1635,7 +1602,7 @@ fn a_preference_names_a_component_in_a_declared_local_library() {
     let root = with_libraries(
         "prefer-library",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries default=\"checked-library\" {\n    local {\n        checked-library { source \".\" }\n        tools { source \"components/tools\" }\n    }\n}\n",
-        "component \"/\" {\n    base-image { example }\n    tools {\n        apps { store }\n        flat { b }\n    }\n}\n",
+        "    base-image { example }\n    tools {\n        apps { store }\n        flat { b }\n    }\n",
         &[
             ("tools/apps/store", "requires \"flatpak\" prefer=\"flat/b\""),
             (
@@ -1697,7 +1664,7 @@ fn a_segment_that_declares_no_signature_wins_over_the_base_node() {
     let root = with_libraries(
         "signed-segment-wins",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\n",
-        "component \"/\" { base-image { example signed=#false } }\n",
+        "base-image { example signed=#false }\n",
         &[],
     );
     std::fs::write(
@@ -1718,7 +1685,7 @@ fn a_base_segment_records_a_key_hash() {
     let root = with_libraries(
         "base-segment-key-hash",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\n",
-        "component \"/\" {\n    base-image {\n        example signed=#true key=\"keys/base.pub\" key-sha256=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n    }\n}\n",
+        "    base-image {\n        example signed=#true key=\"keys/base.pub\" key-sha256=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n    }\n",
         &[],
     );
     let plan = buildc::run(Command::Plan, None, &root).report.stdout;
@@ -1738,7 +1705,7 @@ fn a_source_composed_base_records_the_trust_root_on_its_base_node() {
     let root = with_libraries(
         "base-node-trust",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\n",
-        "component \"/\" { base-image { example } }\n",
+        "base-image { example }\n",
         &[],
     );
     std::fs::write(
@@ -1764,7 +1731,7 @@ fn a_base_reached_through_a_pinned_intermediate_reads_the_pinned_revision() {
     let root = with_libraries(
         "base-pinned-intermediate",
         &repo,
-        &format!("component \"/\" {{\n    minimal pin=\"{high}\"\n}}\n"),
+        &format!("    minimal pin=\"{high}\"\n"),
         &[],
     );
     let publish = |selector: &str, commit: &str, _base: &str, image: &str| {
@@ -1893,13 +1860,13 @@ fn a_winning_conforms_lends_its_allowances() {
     let root = with_libraries(
         "allows-winning-conforms",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\n",
-        "component \"/\" { mid }\n",
+        "mid\n",
         &[
             (
                 "mid",
-                "conforms \"stig\" { allow-remediation \"x\" because=\"y\" }\ncomponent \"/\" { minimal }",
+                "conforms \"stig\" { allow-remediation \"x\" because=\"y\" }\nminimal",
             ),
-            ("minimal", "component \"/\" { base-image { example } }"),
+            ("minimal", "base-image { example }"),
         ],
     );
     let plan = buildc::run(Command::Plan, None, &root).report.stdout;
@@ -1913,13 +1880,13 @@ fn a_losing_conforms_does_not_lend_its_allowances() {
     let root = with_libraries(
         "allows-losing-conforms",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\n",
-        "conforms \"standard\"\ncomponent \"/\" { mid }\n",
+        "conforms \"standard\"\nmid\n",
         &[
             (
                 "mid",
-                "conforms \"stig\" { allow-remediation \"x\" because=\"y\" }\ncomponent \"/\" { minimal }",
+                "conforms \"stig\" { allow-remediation \"x\" because=\"y\" }\nminimal",
             ),
-            ("minimal", "component \"/\" { base-image { example } }"),
+            ("minimal", "base-image { example }"),
         ],
     );
     let plan = buildc::run(Command::Plan, None, &root).report.stdout;
@@ -1933,13 +1900,10 @@ fn an_image_field_on_an_intermediate_component_reaches_the_image() {
     let root = with_libraries(
         "image-fields-intermediate",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\n",
-        "component \"/\" {\n    mid\n}\n",
+        "    mid\n",
         &[
-            (
-                "mid",
-                "oci-labels { keywords \"near\" }\ncomponent \"/\" { minimal }",
-            ),
-            ("minimal", "component \"/\" { base-image { example } }"),
+            ("mid", "oci-labels { keywords \"near\" }\nminimal"),
+            ("minimal", "base-image { example }"),
         ],
     );
     let issues = problems(&root);
@@ -1961,7 +1925,7 @@ fn an_image_field_on_an_intermediate_component_reaches_the_image() {
 fn a_component_block_brings_the_component_it_names_and_its_children() {
     let root = written(
         "component-block",
-        "        component \"/hardware\" {\n            nvidia\n        }",
+        "        \"/hardware\" {\n            nvidia\n        }",
         &[
             ("hardware", "provides \"gpu\""),
             ("hardware/nvidia", "provides \"cuda\""),
@@ -2271,8 +2235,7 @@ fn two_importers_passing_one_value_agree() {
 
 #[test]
 fn a_component_path_reads_an_option_segment() {
-    let parts =
-        "option \"module\" type=\"string\" { default \"alpha\"; }\ncomponent \"/parts/{module}\"";
+    let parts = "option \"module\" type=\"string\" { default \"alpha\"; }\n\"/parts/{module}\"";
     let plan = |name: &str, components: &str| {
         let root = with_parts(name, components, parts);
         let plan = buildc::run(Command::Plan, None, &root).report.stdout;
@@ -2301,7 +2264,7 @@ fn a_component_path_whose_option_leaves_a_segment_empty_is_refused() {
             ("parts/beta", ""),
             (
                 "parts",
-                "option \"module\" type=\"string\" { default \"\"; }\ncomponent \"/parts/{module}\"",
+                "option \"module\" type=\"string\" { default \"\"; }\n\"/parts/{module}\"",
             ),
         ],
     );
@@ -2321,7 +2284,7 @@ fn a_bool_option_in_a_component_path_is_refused() {
             ("parts/beta", ""),
             (
                 "parts",
-                "option \"module\" type=\"bool\" { default #true; }\ncomponent \"/parts/{module}\"",
+                "option \"module\" type=\"bool\" { default #true; }\n\"/parts/{module}\"",
             ),
         ],
     );
@@ -2344,7 +2307,7 @@ fn a_component_path_option_in_a_root_file_is_refused() {
     .expect("the test repository is writable");
     std::fs::write(
         root.join("root.kdl"),
-        "schema-version 1\noption \"module\" type=\"string\" { default \"alpha\"; }\ncomponent \"/{module}\"\n",
+        "schema-version 1\noption \"module\" type=\"string\" { default \"alpha\"; }\n\"/{module}\"\n",
     )
     .expect("the test repository is writable");
     std::fs::write(
@@ -2368,10 +2331,7 @@ fn a_build_value_in_a_component_path_is_refused() {
     let issues = checked(
         "path-build-value",
         "        parts",
-        &[
-            ("parts/alpha", ""),
-            ("parts", "component \"/parts/{image-id}\""),
-        ],
+        &[("parts/alpha", ""), ("parts", "\"/parts/{image-id}\"")],
     );
     assert!(issues.contains("which is no option"), "{issues}");
 }
@@ -2381,7 +2341,7 @@ fn a_declared_build_value_name_in_a_component_path_resolves() {
     let root = with_parts(
         "path-declared-image-id",
         "parts",
-        "option \"image-id\" type=\"string\" { default \"alpha\"; }\ncomponent \"/parts/{image-id}\"",
+        "option \"image-id\" type=\"string\" { default \"alpha\"; }\n\"/parts/{image-id}\"",
     );
     let plan = buildc::run(Command::Plan, None, &root).report.stdout;
     let _ = std::fs::remove_dir_all(root);
@@ -2402,7 +2362,7 @@ fn two_option_segments_in_one_component_path_are_refused() {
             ("parts/beta", ""),
             (
                 "parts",
-                "option \"first\" type=\"string\" { default \"alpha\"; }\noption \"second\" type=\"string\" { default \"beta\"; }\ncomponent \"/parts/{first}/{second}\"",
+                "option \"first\" type=\"string\" { default \"alpha\"; }\noption \"second\" type=\"string\" { default \"beta\"; }\n\"/parts/{first}/{second}\"",
             ),
         ],
     );
@@ -2417,10 +2377,7 @@ fn a_partial_brace_segment_is_not_a_component_path() {
     let issues = checked(
         "path-partial-brace",
         "        parts",
-        &[
-            ("parts/alpha", ""),
-            ("parts", "component \"/parts/{module}x\""),
-        ],
+        &[("parts/alpha", ""), ("parts", "\"/parts/{module}x\"")],
     );
     assert!(issues.contains("is not a component path"), "{issues}");
 }
@@ -2434,7 +2391,7 @@ fn an_option_value_that_climbs_is_not_a_component_path() {
             ("parts/alpha", ""),
             (
                 "parts",
-                "option \"module\" type=\"string\" { default \"..\"; }\ncomponent \"/parts/{module}\"",
+                "option \"module\" type=\"string\" { default \"..\"; }\n\"/parts/{module}\"",
             ),
         ],
     );
@@ -2446,10 +2403,7 @@ fn a_missing_option_in_a_component_path_is_refused() {
     let issues = checked(
         "path-missing-option",
         "        parts",
-        &[
-            ("parts/alpha", ""),
-            ("parts", "component \"/parts/{missing}\""),
-        ],
+        &[("parts/alpha", ""), ("parts", "\"/parts/{missing}\"")],
     );
     assert!(
         issues.contains("`{missing}` names no option of this component"),
@@ -2466,7 +2420,7 @@ fn a_list_option_in_a_component_path_is_refused() {
             ("parts/alpha", ""),
             (
                 "parts",
-                "option \"modules\" type=\"list\" { default \"alpha\"; }\ncomponent \"/parts/{modules}\"",
+                "option \"modules\" type=\"list\" { default \"alpha\"; }\n\"/parts/{modules}\"",
             ),
         ],
     );
@@ -2483,7 +2437,7 @@ fn a_nested_block_under_an_option_path_sets_an_option() {
             ("parts/beta", ""),
             (
                 "parts",
-                "option \"module\" type=\"string\" { default \"alpha\"; }\ncomponent \"/parts/{module}\" { size \"large\"; }",
+                "option \"module\" type=\"string\" { default \"alpha\"; }\n\"/parts/{module}\" { size \"large\"; }",
             ),
         ],
     );
@@ -2561,15 +2515,15 @@ fn the_component_nearest_the_build_sets_each_image_field() {
     let root = with_libraries(
         "field-nearest",
         &tools_repo(),
-        "component \"/\" {\n    mid\n}\n",
+        "    mid\n",
         &[
             (
                 "mid",
-                "description \"Nearer\"\ncomponent \"/\" {\n    minimal\n}\n",
+                "description \"Nearer\"\n    minimal\n",
             ),
             (
                 "minimal",
-                "description \"Farther\"\noci-labels { logo-url \"https://example.org/farther.svg\"; }\ncomponent \"/\" {\n    base-image { example }\n}\n",
+                "description \"Farther\"\noci-labels { logo-url \"https://example.org/farther.svg\"; }\n    base-image { example }\n",
             ),
         ],
     );
@@ -2599,14 +2553,38 @@ fn the_component_nearest_the_build_sets_each_image_field() {
 }
 
 #[test]
-fn a_bare_child_of_the_image_reads_below_the_image_path() {
-    let root = written("image-relative", "", &[("checked/extras", "")]);
+fn a_component_directory_name_with_a_dot_is_refused() {
+    let root = written("dotted-dir", "        one", &[("foo.bar", ""), ("one", "")]);
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        found.contains("`foo.bar` is not a component path"),
+        "{found}"
+    );
+    assert!(found.contains("may not contain one"), "{found}");
+}
+
+#[test]
+fn a_dotted_name_cannot_define_an_inline_component() {
+    let issues = checked(
+        "dotted-inline",
+        "        tools.vim {\n            packages \"htop\"\n        }",
+        &[],
+    );
+    assert!(issues.contains("`tools.vim` is a dotted name"), "{issues}");
+    assert!(issues.contains("cannot define"), "{issues}");
+    assert!(issues.contains("use an undotted name"), "{issues}");
+}
+
+#[test]
+fn a_bare_child_of_the_image_reads_from_the_library_root() {
+    let root = written("image-relative", "", &[("extras", "")]);
     let image = root.join("components/checked.kdl");
     let text = std::fs::read_to_string(&image).expect("the image file is written");
     std::fs::write(&image, format!("{text}extras\n")).expect("the test repository is writable");
     let plan = buildc::run(Command::Plan, None, &root).report.stdout;
     let _ = std::fs::remove_dir_all(root);
-    assert!(plan.contains("\"path\": \"checked/extras\""), "{plan}");
+    assert!(plan.contains("\"path\": \"extras\""), "{plan}");
 }
 
 #[test]
@@ -2639,7 +2617,7 @@ fn a_gated_child_builds_only_on_its_family() {
         &[
             (
                 "consumer",
-                "on \"fedora\" { component \"/\" { fedora-only; }; }\non \"debian\" { component \"/\" { deb-only; }; }",
+                "on \"fedora\" { fedora-only; }\non \"debian\" { deb-only; }",
             ),
             ("fedora-only", ""),
             ("deb-only", ""),
@@ -3766,7 +3744,7 @@ fn a_listed_component_that_lists_the_base_is_refused() {
     let issues = checked(
         "lists-base",
         "        tools",
-        &[("tools", "component \"/base-image/example\"")],
+        &[("tools", "\"/base-image/example\"")],
     );
     assert!(
         issues.contains("`tools` lists the base `base-image/example`"),
@@ -4451,7 +4429,7 @@ fn a_component_that_lists_a_path_twice_is_refused() {
     let root = with_libraries(
         "listed-twice-in-component",
         &tools_repo(),
-        &format!("component \"/\" {{\n{BASE}    desktop\n}}\n"),
+        &format!("{BASE}    desktop\n"),
         &[
             (
                 "desktop",
@@ -4475,7 +4453,7 @@ fn a_value_a_component_sets_reads_the_image_id() {
         .expect("the test repository is writable");
     std::fs::write(
         root.join("components/relay/component.kdl"),
-        "schema-version 1\ndescription \"Relay\"\ntargets \"fedora\"\ncomponent \"/\" {\n    stamp {\n        home \"{image-id}-host\"\n    }\n}\n",
+        "schema-version 1\ndescription \"Relay\"\ntargets \"fedora\"\n    stamp {\n        home \"{image-id}-host\"\n    }\n",
     )
     .expect("the test repository is writable");
     let run = buildc::run(Command::Generate, None, &root);
@@ -4497,7 +4475,7 @@ fn an_inline_definition_in_a_component_builds_and_records_its_manifest() {
     let root = with_libraries(
         "inline-in-component",
         &tools_repo(),
-        &format!("component \"/\" {{\n{BASE}    desktop\n    adapter\n}}\n"),
+        &format!("{BASE}    desktop\n    adapter\n"),
         &[
             (
                 "adapter",
@@ -4525,7 +4503,7 @@ fn an_inline_definition_in_a_library_component_reads_from_that_library() {
     let root = with_libraries(
         "inline-in-library",
         &tools_repo(),
-        &format!("component \"/\" {{\n{BASE}    podman\n    adapter\n}}\n"),
+        &format!("{BASE}    podman\n    adapter\n"),
         &[
             ("adapter", "targets \"fedora\"\nprovides \"build-environment\"\n"),
             (
@@ -4546,7 +4524,7 @@ fn a_pin_on_an_inline_definition_in_a_component_is_refused() {
     let root = with_libraries(
         "inline-pinned",
         &tools_repo(),
-        &format!("component \"/\" {{\n{BASE}    desktop\n}}\n"),
+        &format!("{BASE}    desktop\n"),
         &[(
             "desktop",
             "description \"Desktop\"\ntargets \"fedora\"\ntools pin=\"v1\" {\n    packages \"vim\"\n}\n",
@@ -4907,7 +4885,7 @@ fn a_rooted_path_resolves_to_the_only_library_that_holds_it() {
     let root = with_libraries(
         "library-only-holder",
         &tools_repo(),
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &[(
             "tools/podman",
             "description \"Podman from tools\"\ntargets \"fedora\"\n",
@@ -4928,12 +4906,7 @@ fn a_build_reads_its_component_when_the_root_is_no_library() {
         "tools/fedora",
         "base \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n",
     );
-    let root = with_libraries(
-        "library-no-root",
-        repo,
-        "component \"/\" { fedora }\n",
-        &[tool],
-    );
+    let root = with_libraries("library-no-root", repo, "fedora\n", &[tool]);
     let found = problems(&root);
     let _ = std::fs::remove_dir_all(root);
     assert_eq!(found, "");
@@ -4941,7 +4914,7 @@ fn a_build_reads_its_component_when_the_root_is_no_library() {
     let root = with_libraries(
         "library-no-root-path",
         repo,
-        "component \"/\" {\n    fedora\n    podman\n}\n",
+        "    fedora\n    podman\n",
         &[
             tool,
             ("podman", "description \"Podman\"\ntargets \"fedora\"\n"),
@@ -4960,7 +4933,7 @@ fn the_root_library_name_reads_this_repository() {
     let root = with_libraries(
         "library-root-name",
         &two_libraries(" default=\"tools\""),
-        &format!("component \"/\" {{\n{BASE}    podman library=\"checked-library\"\n}}\n"),
+        &format!("{BASE}    podman library=\"checked-library\"\n"),
         &[
             (
                 "podman",
@@ -4985,7 +4958,7 @@ fn a_library_property_chooses_the_library_that_holds_the_path() {
     let root = with_libraries(
         "library-property",
         &two_libraries(""),
-        &format!("component \"/\" {{\n{BASE}    podman library=\"tools\"\n}}\n"),
+        &format!("{BASE}    podman library=\"tools\"\n"),
         &[
             (
                 "tools/podman",
@@ -5010,7 +4983,7 @@ fn the_default_library_settles_an_ambiguous_rooted_path() {
     let root = with_libraries(
         "library-default",
         &two_libraries(" default=\"stable\""),
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &[
             (
                 "tools/podman",
@@ -5046,7 +5019,7 @@ fn the_default_library_settles_a_path_that_this_repository_also_holds() {
     let root = with_libraries(
         "library-default-over-root",
         repo,
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &files,
     );
     let found = problems(&root);
@@ -5055,7 +5028,7 @@ fn the_default_library_settles_a_path_that_this_repository_also_holds() {
     let root = with_libraries(
         "library-root-by-path",
         repo,
-        &format!("component \"/\" {{\n{BASE}    stable {{\n        podman\n    }}\n}}\n"),
+        &format!("{BASE}    stable {{\n        podman\n    }}\n"),
         &files,
     );
     let long = why_of(&root, "stable/podman");
@@ -5070,7 +5043,7 @@ fn an_ambiguous_rooted_path_is_refused_with_the_library_fix() {
     let root = with_libraries(
         "library-ambiguous",
         &two_libraries(""),
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &[
             (
                 "tools/podman",
@@ -5117,9 +5090,7 @@ fn a_child_library_leaves_its_ambiguous_parent_segment_refused() {
     let root = with_libraries(
         "library-ambiguous-parent",
         &two_libraries(""),
-        &format!(
-            "component \"/\" {{\n{BASE}    kit {{\n        podman library=\"tools\"\n    }}\n}}\n"
-        ),
+        &format!("{BASE}    kit {{\n        podman library=\"tools\"\n    }}\n"),
         &two_kits(),
     );
     let found = problems(&root);
@@ -5135,7 +5106,7 @@ fn an_undeclared_library_on_a_parent_segment_is_refused() {
     let root = with_libraries(
         "library-undeclared-parent",
         &two_libraries(" default=\"stable\""),
-        &format!("component \"/\" {{\n{BASE}    kit library=\"typo\" {{\n        podman library=\"tools\"\n    }}\n}}\n"),
+        &format!("{BASE}    kit library=\"typo\" {{\n        podman library=\"tools\"\n    }}\n"),
         &two_kits(),
     );
     let found = problems(&root);
@@ -5151,9 +5122,7 @@ fn the_default_library_settles_a_parent_segment_while_its_child_names_another() 
     let root = with_libraries(
         "library-default-parent",
         &two_libraries(" default=\"stable\""),
-        &format!(
-            "component \"/\" {{\n{BASE}    kit {{\n        podman library=\"tools\"\n    }}\n}}\n"
-        ),
+        &format!("{BASE}    kit {{\n        podman library=\"tools\"\n    }}\n"),
         &two_kits(),
     );
     let found = problems(&root);
@@ -5170,11 +5139,11 @@ fn a_relative_path_stays_in_the_library_that_lists_it() {
     let root = with_libraries(
         "library-relative",
         &tools_repo(),
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &[
             (
                 "tools/podman",
-                "description \"Podman\"\ntargets \"fedora\"\ncomponent \"..\" { cuda }\n",
+                "description \"Podman\"\ntargets \"fedora\"\n\"../cuda\"\n",
             ),
             // stable/cuda is a component of the default library. The refusal names tools and proves the climb stayed there.
             ("stable/cuda", "description \"CUDA\"\ntargets \"fedora\"\n"),
@@ -5193,11 +5162,11 @@ fn a_rooted_import_from_a_library_component_resolves_across_libraries() {
     let root = with_libraries(
         "library-rooted-import",
         &two_libraries(""),
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &[
             (
                 "tools/podman",
-                "description \"Podman\"\ntargets \"fedora\"\ncomponent \"/\" { cuda }\n",
+                "description \"Podman\"\ntargets \"fedora\"\ncuda\n",
             ),
             ("stable/cuda", "description \"CUDA\"\ntargets \"fedora\"\n"),
         ],
@@ -5216,11 +5185,11 @@ fn default_choosing(name: &str, default: &str) -> PathBuf {
         &format!(
             "schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries{default} {{\n    local {{\n        checked-library {{ source \".\" }}\n        tools {{ source \"components/tools\" }}\n        stable {{ source \"components/stable\" }}\n    }}\n}}\n"
         ),
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &[
             (
                 "tools/podman",
-                "description \"Podman\"\ntargets \"fedora\"\ncomponent \"/\" { cuda }\n",
+                "description \"Podman\"\ntargets \"fedora\"\ncuda\n",
             ),
             ("cuda", "description \"CUDA from here\"\ntargets \"fedora\"\n"),
             ("stable/cuda", "description \"CUDA from stable\"\ntargets \"fedora\"\n"),
@@ -5254,9 +5223,7 @@ fn two_paths_to_one_component_directory_are_refused() {
     let root = with_libraries(
         "library-one-directory",
         &tools_repo(),
-        &format!(
-            "component \"/\" {{\n{BASE}    tools {{ podman }}\n    podman library=\"tools\"\n}}\n"
-        ),
+        &format!("{BASE}    tools {{ podman }}\n    podman library=\"tools\"\n"),
         &[(
             "tools/podman",
             "description \"Podman\"\ntargets \"fedora\"\n",
@@ -5273,7 +5240,7 @@ fn an_undeclared_library_is_refused() {
     let root = with_libraries(
         "library-undeclared",
         &tools_repo(),
-        &format!("component \"/\" {{\n{BASE}    podman library=\"nope\"\n}}\n"),
+        &format!("{BASE}    podman library=\"nope\"\n"),
         &[(
             "tools/podman",
             "description \"Podman\"\ntargets \"fedora\"\n",
@@ -5292,7 +5259,7 @@ fn a_remote_library_without_a_cache_cannot_hold_a_path() {
     let root = with_libraries(
         "library-no-cache",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    remote {\n        stable { source \"https://example.invalid/library\" }\n    }\n}\n",
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &[],
     );
     let found = problems(&root);
@@ -5309,7 +5276,7 @@ fn a_written_library_without_a_cache_is_named() {
     let root = with_libraries(
         "library-written-no-cache",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    remote {\n        stable { source \"https://example.invalid/library\" }\n    }\n}\n",
-        &format!("component \"/\" {{\n{BASE}    podman library=\"stable\"\n}}\n"),
+        &format!("{BASE}    podman library=\"stable\"\n"),
         &[],
     );
     let found = problems(&root);
@@ -5325,7 +5292,7 @@ fn a_base_component_loads_from_its_library() {
     let root = with_libraries(
         "library-base",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries default=\"buildc-org\" {\n    local {\n        buildc-org { source \".\" }\n        upstream { source \"components/upstream\" }\n    }\n}\n",
-        "component \"/\" { fedora }\n",
+        "fedora\n",
         &[(
             "upstream/fedora",
             "base \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n",
@@ -5337,26 +5304,28 @@ fn a_base_component_loads_from_its_library() {
 }
 
 #[test]
-fn a_library_on_a_context_holds_for_every_path_below_it() {
+fn a_library_on_a_parent_node_holds_for_every_path_below_it() {
     let root = with_libraries(
         "library-context",
         &two_libraries(""),
-        &format!(
-            "component \"/\" {{\n{BASE}}}\ncomponent \"/\" library=\"tools\" {{\n    podman\n}}\n"
-        ),
+        &format!("{BASE}\n    kit library=\"tools\" {{\n        podman\n    }}\n"),
         &[
             (
-                "tools/podman",
+                "tools/kit",
+                "description \"Kit from tools\"\ntargets \"fedora\"\n",
+            ),
+            (
+                "tools/kit/podman",
                 "description \"Podman from tools\"\ntargets \"fedora\"\n",
             ),
             (
-                "stable/podman",
+                "stable/kit/podman",
                 "description \"Podman from stable\"\ntargets \"fedora\"\n",
             ),
         ],
     );
     let found = problems(&root);
-    let why = why_of(&root, "podman");
+    let why = why_of(&root, "kit/podman");
     let _ = std::fs::remove_dir_all(root);
     assert_eq!(found, "");
     assert!(why.contains("Podman from tools"), "{why}");
@@ -5367,7 +5336,7 @@ fn a_library_component_ships_its_files_into_the_generated_output() {
     let root = with_libraries(
         "library-overlay",
         &tools_repo(),
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &[(
             "tools/podman",
             "description \"Podman\"\ntargets \"fedora\"\n",
@@ -5402,7 +5371,7 @@ fn a_written_library_that_lacks_the_path_is_refused() {
     let root = with_libraries(
         "library-written-lacks",
         &tools_repo(),
-        &format!("component \"/\" {{\n{BASE}    podman library=\"tools\"\n}}\n"),
+        &format!("{BASE}    podman library=\"tools\"\n"),
         &[
             (
                 "podman",
@@ -5424,7 +5393,7 @@ fn the_outer_path_builds_a_parent_that_is_a_component() {
     let root = with_libraries(
         "library-outer-path",
         &tools_repo(),
-        &format!("component \"/\" {{\n{BASE}    tools {{ podman }}\n}}\n"),
+        &format!("{BASE}    tools {{ podman }}\n"),
         &[
             ("tools", "description \"Tools\"\ntargets \"fedora\"\n"),
             (
@@ -5445,7 +5414,7 @@ fn a_local_component_that_only_ships_a_library_collected_file_is_read() {
         "library-collector",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries default=\"checked-library\" {\n    local {\n        checked-library { source \".\" }\n        collectors { source \"upstream\" }\n    }\n}\n",
         &format!(
-            "component \"/\" {{\n{BASE}    menu library=\"collectors\"\n    noise\n}}\n"
+            "{BASE}    menu library=\"collectors\"\n    noise\n"
         ),
         &[],
     );
@@ -5497,7 +5466,7 @@ fn a_library_component_without_a_manifest_loads_bare() {
     let root = with_libraries(
         "library-bare",
         &tools_repo(),
-        &format!("component \"/\" {{\n{BASE}    bare\n}}\n"),
+        &format!("{BASE}    bare\n"),
         &[],
     );
     let bare = root.join("components/tools/bare");
@@ -5523,9 +5492,7 @@ fn two_references_to_one_path_from_two_libraries_are_refused() {
     let root = with_libraries(
         "library-two-references",
         &two_libraries(""),
-        &format!(
-            "component \"/\" {{\n{BASE}    podman library=\"tools\"\n    consumer\n}}\n"
-        ),
+        &format!("{BASE}    podman library=\"tools\"\n    consumer\n"),
         &[
             (
                 "tools/podman",
@@ -5537,7 +5504,7 @@ fn two_references_to_one_path_from_two_libraries_are_refused() {
             ),
             (
                 "consumer",
-                "description \"Consumer\"\ntargets \"fedora\"\ncomponent \"/\" { podman library=\"stable\" }\n",
+                "description \"Consumer\"\ntargets \"fedora\"\n\"/podman\" library=\"stable\"\n",
             ),
         ],
     );
@@ -5552,7 +5519,7 @@ fn a_remote_library_component_loads_from_its_cache() {
     let root = with_libraries(
         "library-cache",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    remote {\n        stable { source \"https://example.invalid/library\"; version \"v1\" }\n    }\n}\n",
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &[],
     );
     let cache = buildc::collection::seed(
@@ -5588,7 +5555,7 @@ fn remote_repo(name: &str, tree: &str, files: &[(&str, &str)]) -> PathBuf {
     with_libraries(
         name,
         &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\n"),
-        &format!("component \"/\" {{\n{BASE}{tree}}}\n"),
+        &format!("{BASE}{tree}\n"),
         files,
     )
 }
@@ -5610,6 +5577,13 @@ fn remote_at(root: &std::path::Path, selector: &str, mark: char) -> String {
         format!("schema-version 1\ndescription \"Podman {mark}\"\ntargets \"fedora\"\n"),
     )
     .expect("the test repository is writable");
+    std::fs::create_dir_all(cache.join("components/kit/podman"))
+        .expect("the test repository is writable");
+    std::fs::write(
+        cache.join("components/kit/podman/component.kdl"),
+        format!("schema-version 1\ndescription \"Podman {mark}\"\ntargets \"fedora\"\n"),
+    )
+    .expect("the test repository is writable");
     commit
 }
 
@@ -5618,14 +5592,14 @@ fn with_no_local_block_the_repository_is_the_default_for_a_remote_referrer() {
     let root = with_libraries(
         "library-remote-default",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    remote {\n        stable { source \"https://example.invalid/stable\" }\n        other { source \"https://example.invalid/other\" }\n    }\n}\n",
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &[("cuda", "description \"CUDA from here\"\ntargets \"fedora\"\n")],
     );
     for (url, path, manifest) in [
         (
             "https://example.invalid/stable",
             "podman",
-            "description \"Podman\"\ntargets \"fedora\"\ncomponent \"/\" { cuda }\n",
+            "description \"Podman\"\ntargets \"fedora\"\ncuda\n",
         ),
         (
             "https://example.invalid/other",
@@ -5688,7 +5662,7 @@ fn a_remote_base_component_is_locked_at_its_commit() {
     let root = with_libraries(
         "lock-remote-base",
         &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\n"),
-        "component \"/base-image\" library=\"stable\" {\n    remote-base\n}\n",
+        "\"/base-image\" library=\"stable\" {\n    remote-base\n}\n",
         &[],
     );
     let commit = remote_at(&root, "v1", 'a');
@@ -5783,7 +5757,7 @@ fn a_pin_reads_its_own_commit_and_a_tag_reads_the_tag() {
     let held = locked_commit(&root);
     std::fs::write(
         root.join("components/checked.kdl"),
-        format!("schema-version 1\ncomponent \"/\" {{\n{BASE}    podman pin=\"v2\"\n}}\n"),
+        format!("schema-version 1\n{BASE}    podman pin=\"v2\"\n"),
     )
     .expect("the test repository is writable");
     remote_at(&root, "refs/tags/v2", 'd');
@@ -5831,7 +5805,7 @@ fn check_names_a_tag_pin_that_moved_and_leaves_it_out_of_the_version() {
     let root = with_libraries(
         "lock-tag-remote",
         "",
-        &format!("component \"/\" {{\n{BASE}    podman pin=\"v2\"\n}}\n"),
+        &format!("{BASE}    podman pin=\"v2\"\n"),
         &[],
     );
     let upstream = root.join("upstream");
@@ -5907,7 +5881,7 @@ fn a_pin_on_a_local_component_is_refused() {
     let root = with_libraries(
         "lock-local-pin",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\n",
-        &format!("component \"/\" {{\n{BASE}    podman pin=\"v1\"\n}}\n"),
+        &format!("{BASE}    podman pin=\"v1\"\n"),
         &[("podman", "description \"Podman\"\ntargets \"fedora\"\n")],
     );
     let found = problems(&root);
@@ -5915,7 +5889,7 @@ fn a_pin_on_a_local_component_is_refused() {
         .expect("the test repository is writable");
     std::fs::write(
         root.join("components/checked.kdl"),
-        format!("schema-version 1\ncomponent \"/\" {{\n{BASE}    podman pin=\"v1\" {{\n        packages \"podman\"\n    }}\n}}\n"),
+        format!("schema-version 1\n{BASE}    podman pin=\"v1\" {{\n        packages \"podman\"\n    }}\n"),
     )
     .expect("the test repository is writable");
     let inline = problems(&root);
@@ -5931,9 +5905,7 @@ fn a_pin_on_a_local_component_is_refused() {
 fn the_pin_nearer_the_build_wins_and_sibling_pins_are_refused() {
     let near = "c".repeat(40);
     let far = "d".repeat(40);
-    let apps = format!(
-        "description \"Apps\"\ntargets \"fedora\"\ncomponent \"/\" {{ podman pin=\"{far}\" }}\n"
-    );
+    let apps = format!("description \"Apps\"\ntargets \"fedora\"\npodman pin=\"{far}\"\n");
     let root = remote_repo(
         "lock-nearer-pin",
         &format!("    apps\n    podman pin=\"{near}\"\n"),
@@ -5946,12 +5918,10 @@ fn the_pin_nearer_the_build_wins_and_sibling_pins_are_refused() {
     let clean = problems(&root);
     std::fs::write(
         root.join("components/checked.kdl"),
-        format!("schema-version 1\ncomponent \"/\" {{\n{BASE}    apps\n    tools\n}}\n"),
+        format!("schema-version 1\n{BASE}    apps\n    tools\n"),
     )
     .expect("the test repository is writable");
-    let tools = format!(
-        "description \"Tools\"\ntargets \"fedora\"\ncomponent \"/\" {{ podman pin=\"{near}\" }}\n"
-    );
+    let tools = format!("description \"Tools\"\ntargets \"fedora\"\npodman pin=\"{near}\"\n");
     std::fs::create_dir_all(root.join("components/tools"))
         .expect("the test repository is writable");
     std::fs::write(root.join("components/tools/component.kdl"), tools)
@@ -6000,15 +5970,15 @@ fn check_names_a_remote_component_whose_content_cannot_be_hashed() {
 }
 
 #[test]
-fn a_rooted_reference_inside_a_library_prefers_that_library() {
+fn a_rooted_reference_inside_a_library_reads_the_default_library() {
     let root = with_libraries(
         "library-referrer",
         &two_libraries(" default=\"stable\""),
-        &format!("component \"/\" {{\n{BASE}    podman library=\"tools\"\n}}\n"),
+        &format!("{BASE}    podman library=\"tools\"\n"),
         &[
             (
                 "tools/podman",
-                "description \"Podman\"\ntargets \"fedora\"\ncomponent \"/\" { cuda }\n",
+                "description \"Podman\"\ntargets \"fedora\"\ncuda\n",
             ),
             (
                 "tools/cuda",
@@ -6024,8 +5994,8 @@ fn a_rooted_reference_inside_a_library_prefers_that_library() {
     let why = why_of(&root, "cuda");
     let _ = std::fs::remove_dir_all(root);
     assert_eq!(found, "");
-    assert!(why.contains("CUDA from tools"), "{why}");
-    assert!(!why.contains("CUDA from stable"), "{why}");
+    assert!(why.contains("CUDA from stable"), "{why}");
+    assert!(!why.contains("CUDA from tools"), "{why}");
 }
 
 #[test]
@@ -6033,7 +6003,7 @@ fn a_seed_names_a_base_from_its_library() {
     let root = with_libraries(
         "library-seed-base",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nseed \"checked\" collection=\"buildc-org\"\nlibraries default=\"buildc-org\" {\n    local {\n        buildc-org { source \".\" }\n        upstream { source \"components/upstream\" }\n    }\n}\n",
-        "component \"/\" { fedora; tool }\n",
+        "fedora; tool\n",
         &[
             (
                 "upstream/fedora",
@@ -6059,7 +6029,7 @@ fn a_seed_names_a_base_from_its_library() {
         run.problems.issues.plain()
     );
     assert!(seed.contains("base \"upstream/fedora\""), "{seed}");
-    assert!(seed.contains("component \"upstream/tool\""), "{seed}");
+    assert!(seed.contains("\"upstream/tool\""), "{seed}");
     assert!(
         seed.contains("upstream { source \"components/upstream\" }"),
         "{seed}"
@@ -6071,7 +6041,7 @@ fn a_library_component_runs_its_finalize_hook() {
     let root = with_libraries(
         "library-finalize",
         &tools_repo(),
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &[(
             "tools/podman",
             "description \"Podman\"\ntargets \"fedora\"\n",
@@ -6146,7 +6116,7 @@ fn a_root_image_file_reads_its_bare_children_from_the_library_root() {
 #[test]
 fn a_root_image_file_reads_a_dot_slash_path_from_the_repository_root() {
     let repo = "schema-version 1\nname \"Checked\"\nbuilds {\n    checked \"./checked\"\n    shared \"./shared\"\n}\n";
-    let root = with_libraries("root-dot-slash", repo, "component \"./shared\"\n", &[]);
+    let root = with_libraries("root-dot-slash", repo, "\"./shared\"\n", &[]);
     std::fs::rename(
         root.join("components/checked.kdl"),
         root.join("checked.kdl"),
@@ -6154,7 +6124,7 @@ fn a_root_image_file_reads_a_dot_slash_path_from_the_repository_root() {
     .expect("the test repository is writable");
     std::fs::write(
         root.join("shared.kdl"),
-        "schema-version 1\n\ncomponent \"/\" {\n    base-image { example }\n}\n",
+        "schema-version 1\n\n    base-image { example }\n",
     )
     .expect("the test repository is writable");
     let issues = problems(&root);
@@ -6251,7 +6221,7 @@ fn a_copy_into_a_local_library_records_an_origin_that_why_and_check_read() {
     let root = with_libraries(
         "copy-into-mine",
         &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries default=\"mine\" {{\n    local {{\n        mine {{ source \"mine\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\n"),
-        &format!("component \"/\" {{\n{BASE}    podman\n}}\n"),
+        &format!("{BASE}    podman\n"),
         &[],
     );
     std::fs::create_dir_all(root.join("mine")).expect("the test repository is writable");
@@ -6323,16 +6293,17 @@ fn a_pinned_reference_is_copied_at_its_pin_and_loses_its_library_and_pin() {
 fn a_library_from_an_enclosing_node_is_refused_and_nothing_is_copied() {
     let root = remote_repo(
         "copy-enclosed",
-        "    component \"/\" library=\"stable\" {\n        podman\n    }\n",
+        "    kit library=\"stable\" {\n        podman\n    }\n",
         &[],
     );
     remote_at(&root, "v1", 'a');
-    let refused = copied(&root, &["stable/podman"], None).expect_err("the copy is refused");
-    let absent = !root.join("components/podman").exists();
+    let refused = copied(&root, &["stable/kit/podman"], None).expect_err("the copy is refused");
+    let absent = !root.join("components/kit/podman").exists();
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        refused
-            .starts_with("components/checked.kdl:4 sets `library=\"stable\"` on `component \"/\"`"),
+        refused.starts_with(
+            "components/checked.kdl:3 sets `library=\"stable\"` on `kit`, which holds for every path below it"
+        ),
         "{refused}"
     );
     assert!(absent);
@@ -6382,7 +6353,7 @@ fn a_path_that_a_remote_component_also_lists_is_refused() {
     std::fs::create_dir_all(cache.join("components/runner")).unwrap();
     std::fs::write(
         cache.join("components/runner/component.kdl"),
-        "schema-version 1\ndescription \"Runner\"\ntargets \"fedora\"\ncomponent \"/\" { podman }\n",
+        "schema-version 1\ndescription \"Runner\"\ntargets \"fedora\"\npodman\n",
     )
     .unwrap();
     let refused = copied(&root, &["stable/podman"], None).expect_err("the copy is refused");
@@ -6436,7 +6407,7 @@ fn two_builds_at_different_commits_need_the_build_named() {
     .unwrap();
     std::fs::write(
         root.join("components/other.kdl"),
-        format!("schema-version 1\ncomponent \"/\" {{\n{BASE}    podman pin=\"v2\"\n}}\n"),
+        format!("schema-version 1\n{BASE}    podman pin=\"v2\"\n"),
     )
     .unwrap();
     remote_at(&root, "v1", 'a');
@@ -6459,20 +6430,21 @@ fn two_builds_at_different_commits_need_the_build_named() {
 fn a_copy_that_leaves_a_build_unloadable_is_undone() {
     let root = remote_repo(
         "copy-undone",
-        "    podman library=\"stable\"\n    runner\n",
+        "    podman library=\"stable\"\n    runner library=\"stable\"\n",
         &[("cuda", "description \"Local CUDA\"\ntargets \"fedora\"\n")],
     );
     let commit = remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &commit).unwrap();
-    // The copy of podman reads /cuda from this repository. Runner still reads it from stable.
+    // A relative path keeps each half in stable. The copy moves podman to this repository, so its
+    // `cuda` now reads the local component while runner still reads stable's.
     for (path, manifest) in [
         (
             "podman",
-            "description \"Podman a\"\ntargets \"fedora\"\ncomponent \"/\" { cuda }\n",
+            "description \"Podman a\"\ntargets \"fedora\"\n\"../cuda\"\n",
         ),
         (
             "runner",
-            "description \"Runner\"\ntargets \"fedora\"\ncomponent \"/\" { cuda }\n",
+            "description \"Runner\"\ntargets \"fedora\"\n\"../cuda\"\n",
         ),
         ("cuda", "description \"CUDA\"\ntargets \"fedora\"\n"),
     ] {

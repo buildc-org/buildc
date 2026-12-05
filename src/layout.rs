@@ -486,7 +486,7 @@ pub const REPOSITORY: Tree = Tree {
         Place { path: &["<name>.kdl"], writer: "`buildc create image`, then the user", tracked: true,
             what: "A `.kdl` file at the repository root is an image or a component. `builds` in \
                 `repo.kdl` names an image as `./<name>`. Another root file reaches a component \
-                with `component \"./<name>\"`. A bare child of a root file reads from the library \
+                as `\"./<name>\"`. A bare child of a root file reads from the library \
                 root." },
         Place { path: &[COMPONENTS, "/", ORIGINS_FILE], writer: "`buildc copy component`", tracked: true,
             what: "Where each copied component came from, and what its content hashed to. See \

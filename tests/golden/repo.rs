@@ -454,7 +454,7 @@ fn why_unbuilt(root: &Path) {
 
     std::fs::write(
         temp.join("components/also.kdl"),
-        "schema-version 1\n\ncomponent \"/\" {\n    base-image {\n        base \"ghcr.io/ublue-os/bazzite:stable\"\nprovides \"rpm\" \"fedora\"\n    }\n\n    apps {\n        flatpak\n    }\n}\n",
+        "schema-version 1\n\nbase-image {\n    base \"ghcr.io/ublue-os/bazzite:stable\"\nprovides \"rpm\" \"fedora\"\n}\n\napps {\n    flatpak\n}\n",
     )
     .unwrap();
     let repo = std::fs::read_to_string(temp.join("repo.kdl")).unwrap();

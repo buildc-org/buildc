@@ -11,21 +11,14 @@ pub(crate) fn quotable(value: &str) -> Result<&str, String> {
     }
 }
 
-pub(crate) fn placed<'a>(outside: bool, name: &'a str, block: &str) -> (Vec<&'a str>, String) {
-    let (parents, last) = name.rsplit_once('/').unwrap_or(("", name));
-    (
-        crate::parse::image::chain(outside, parents),
-        format!("{last}{block}"),
-    )
+pub(crate) fn placed<'a>(_outside: bool, name: &'a str, block: &str) -> (Vec<&'a str>, String) {
+    (Vec::new(), format!("{}{block}", name.replace('/', ".")))
 }
 
 pub(crate) fn wrap(blocks: &[&str], leaf: &str) -> String {
     blocks.iter().rev().fold(leaf.to_string(), |inner, node| {
         let inner: String = inner.lines().map(|line| format!("    {line}\n")).collect();
-        match *node {
-            crate::parse::image::ROOT => format!("component \"/\" {{\n{inner}}}"),
-            _ => format!("{node} {{\n{inner}}}"),
-        }
+        format!("{node} {{\n{inner}}}")
     })
 }
 
@@ -48,6 +41,30 @@ fn grown(doc: &mut KdlDocument, chain: &[&str], leaf: &str) -> Result<(), String
         false => "",
     };
     push(here, path.len(), &wrap(&chain[path.len()..], leaf), leading)
+}
+
+/// The node that lists `path`, with the properties that reach the paths below it.
+pub(crate) struct Shown {
+    pub name: String,
+    pub pin: Option<String>,
+    pub library: Option<String>,
+}
+
+pub(crate) fn shown(file: &Path, path: &str) -> Option<Shown> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let doc: KdlDocument = text.parse().ok()?;
+    let chain: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    let nodes = crate::parse::image::trail(doc.nodes(), &chain)?;
+    let node = nodes.last()?;
+    Some(Shown {
+        name: node.name().value().to_string(),
+        pin: crate::parse::prop(node, "pin").map(str::to_string),
+        library: crate::parse::prop(node, "library").map(str::to_string),
+    })
+}
+
+pub(crate) fn lists_path(file: &Path, path: &str) -> bool {
+    shown(file, path).is_some()
 }
 
 fn document(text: &str) -> Result<KdlDocument, String> {
@@ -202,15 +219,10 @@ fn blocks(nodes: &[KdlNode], chain: &[&str]) -> Option<Vec<usize>> {
     let Some((name, rest)) = chain.split_first() else {
         return Some(Vec::new());
     };
+    let leading = format!("/{name}");
     nodes.iter().enumerate().find_map(|(at, node)| {
-        let named = match *name {
-            crate::parse::image::ROOT => {
-                node.name().value() == crate::parse::tree::CONTEXT.name
-                    && crate::parse::string_arg(node) == Some(crate::parse::image::ROOT)
-            }
-            _ => node.name().value() == *name,
-        };
-        if !named {
+        let value = node.name().value();
+        if value != *name && value != leading {
             return None;
         }
         let kids = node.children().map(KdlDocument::nodes).unwrap_or_default();
@@ -467,9 +479,9 @@ pub(crate) fn unlisting(
     file: &Path,
     text: &str,
     name: &str,
-    outside: bool,
+    _outside: bool,
 ) -> Result<String, String> {
-    crate::parse::image::unlisted(text, &crate::parse::image::chain(outside, name), |path| {
+    crate::parse::image::unlisted(text, &crate::parse::image::chain(name), |path| {
         layout::is_component(&layout::component(root, path))
     })
     .map_err(|err| format!("{} {err}", file.display()))
@@ -678,6 +690,33 @@ mod tests {
     }
 
     #[test]
+    fn a_quoted_block_is_reused_and_keeps_its_pin() {
+        assert_eq!(
+            appended(
+                "quoted-prefix",
+                "\"/hardware\" pin=\"v1\" {\n}\n",
+                &["hardware"],
+                "nvidia"
+            ),
+            "\"/hardware\" pin=\"v1\" {\n    nvidia\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_quoted_node_is_listed_by_its_path() {
+        let file = std::env::temp_dir().join(format!(
+            "buildc-declaration-quoted-{}.kdl",
+            std::process::id()
+        ));
+        std::fs::write(&file, "\"/hardware\" pin=\"v1\" {\n    nvidia\n}\n").unwrap();
+        let listed = lists_path(&file, "hardware");
+        let child = lists_path(&file, "hardware/nvidia");
+        std::fs::remove_file(&file).unwrap();
+        assert!(listed);
+        assert!(child);
+    }
+
+    #[test]
     fn a_packages_node_with_names_and_a_block_takes_the_new_name_after_its_last_name() {
         let text = "packages \"a\" {\n    \"b\"\n}\n";
         let span = crate::diag::Span {
@@ -781,19 +820,6 @@ mod tests {
                 "packages \"htop\""
             ),
             "apps {\n    one\n}\napps {\n    two {\n        packages \"htop\"\n    }\n}\n"
-        );
-    }
-
-    #[test]
-    fn the_root_context_is_found_past_another_context() {
-        assert_eq!(
-            appended(
-                "root",
-                "component \"other\" {\n    one\n}\ncomponent \"/\" {\n    two\n}\n",
-                &[crate::parse::image::ROOT],
-                "three"
-            ),
-            "component \"other\" {\n    one\n}\ncomponent \"/\" {\n    two\n    three\n}\n"
         );
     }
 

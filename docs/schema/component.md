@@ -2,7 +2,7 @@
 
 # `component.kdl`
 
-Location: `components/<name>.kdl`, or `components/<name>/component.kdl` in the directory of the component. A `<name>.kdl` file at the repository root is a component when `builds` names it as `./<name>` or another root file reaches it with `component "./<name>"`.
+Location: `components/<name>.kdl`, or `components/<name>/component.kdl` in the directory of the component. A `<name>.kdl` file at the repository root is a component when `builds` names it as `./<name>` or another root file reaches it as `"./<name>"`.
 
 A component's name is its path. A directory that holds `component.kdl` is named by the directory and a `<name>.kdl` file is named by the file without `.kdl`. The directory `<name>/` holds the component's content wherever the manifest lives. A component that another component defines inline is named by the path that lists it. An image is a component that a build in `repo.kdl` names.
 
@@ -49,8 +49,7 @@ description "Traditional CLI utilities"
 | [`satisfies`](#satisfies) (optional) | optionally {&nbsp;[fields](#satisfies-fields)&nbsp;} | An audit declaration of the benchmarks and rules that this component claims to harden. `buildc` records the claim and certifies nothing, and the scan checks it after the build. |
 | [`on`](#on) (optional,&nbsp;repeatable) | optionally a *list of strings*, then optionally {&nbsp;[fields](#on-fields)&nbsp;} | The declarations that the build takes only where the named capabilities are present, or where one is absent. |
 | [`base`](#base) (optional) | *string*, then optionally {&nbsp;[fields](#base-fields)&nbsp;} | The image reference that an image on this base builds from. It makes the component a base. |
-| [`component`](#component) (optional,&nbsp;repeatable) | *string*, then optionally {&nbsp;[fields](#component-fields)&nbsp;} | An instance of the component at a path, or a context that the segments in the block are read below. |
-| [`<name>`](#name) (optional,&nbsp;repeatable) |  | One part of a component path, which lists the component at that path or holds further parts. |
+| [`<name>`](#name) (optional,&nbsp;repeatable) |  | A node whose name is a component path. |
 
 > [!NOTE]
 > A component that a build's tree reaches on the way to the base may set `oci-labels` and `conforms`. The nearest setting reaches the image.
@@ -1142,8 +1141,7 @@ Accepts: optionally a *list of strings*, then optionally {&nbsp;[fields](#on-fie
 | [`script`](#script) (optional,&nbsp;repeatable) | *string* | A script beyond the root `component.sh`. It runs in the component's layer. |
 | [`files`](#files) (optional,&nbsp;repeatable) | *string* | A file tree beyond the root `files/`. The layer copies it onto the image after the root tree. |
 | [`finalize-script`](#finalize-script) (optional,&nbsp;repeatable) | *string* | A finalize hook beyond the root `finalize.sh`. |
-| [`component`](#component) (optional,&nbsp;repeatable) | *string*, then optionally {&nbsp;[fields](#component-fields)&nbsp;} | An instance of the component at a path, or a context that the segments in the block are read below. |
-| [`<name>`](#name) (optional,&nbsp;repeatable) |  | One part of a component path, which lists the component at that path or holds further parts. |
+| [`<name>`](#name) (optional,&nbsp;repeatable) |  | A node whose name is a component path. |
 
 > [!NOTE]
 > A declaration outside a gate applies wherever the component builds. A declaration inside a gate applies where the gate does.
@@ -1276,48 +1274,11 @@ base "quay.io/fedora/fedora-bootc:{version}" {
 
 Accepts: *string*
 
-<a id="component"></a>
-
-## `component` (optional, repeatable)
-
-A path that names a component lists it, and the block holds that component's option values and nested components. A path of `/`, `.` or `..` sets the context alone and takes no `variant=` or base facts. A path that starts with `/` is read from the library root. Any other path is read from the current context, and `..` goes up one segment. At the top of a manifest the context is the component's own path. A file outside every library reads the repository root in place of a library root.
-
-```kdl
-component "/hardware"
-```
-
-Accepts: *string*, then optionally {&nbsp;[fields](#component-fields)&nbsp;}
-
-| Property | Accepts | Description |
-| --- | --- | --- |
-| `variant=` (optional) | *string* | The variant of the component that this path builds. |
-| `library=` (optional) | *string* | The library that holds this path and every path below it. |
-| `pin=` (optional) | *string* | The tag or full commit of a remote library that this path and every path below it read. |
-| `digest=` (optional) | *string* | The digest of the base image reference. |
-| `signed=` (optional) | *boolean* | Whether the base image publishes a cosign signature. |
-| `key=` (optional) | *string* | The repository path of the cosign public key that verifies the base. |
-| `key-sha256=` (optional) | *string* | The sha256 that pins a local cosign public key's content. |
-| `identity=` (optional) | *string* | The certificate identity that verifies a keyless signature of the base. |
-| `issuer=` (optional) | *string* | The OIDC issuer of the certificate identity; it defaults to GitHub's. |
-
-<a id="component-fields"></a>
-
-| Field | Accepts | Description |
-| --- | --- | --- |
-| [`<name>`](#name) (optional,&nbsp;repeatable) |  | One part of a component path, which lists the component at that path or holds further parts. |
-
-> [!NOTE]
-> In a file outside every library, `component "./<name>"` and `component "/<name>"` both read the component file at the repository root.
->
-> A bare child of a file outside every library reads from the library root.
->
-> A path takes one `{option}` segment, which reads a string option that the component declares, after the merged values. The reference belongs in a `component` path, and a bare child whose name is a reference is refused. A component in a library can use it; a root file reads the repository root and takes none.
-
 <a id="name"></a>
 
 ## `<name>` (optional, repeatable)
 
-A segment takes no argument. Its name takes lowercase letters, digits, dashes and dots, starts with a letter, and allows one `@<tag>` on the last part. Every other setting is a child node. A child with an argument sets an option of the component. The option value may read `{image-id}` and `{base-url}`.
+A node takes no argument. Its name is one or more component path segments joined by dots. A segment takes lowercase letters, digits and dashes, starts with a letter, and allows one `@<tag>` on the last segment. A dot separates one segment from the next. `parent.child` therefore lists `parent/child` and does not list `parent`. A quoted name with a slash is the explicit path form: `"/os-release"` reads from the library root and `"../component2"` steps from the current context. Every other setting is a child node. A child with an argument sets an option of the component. The option value may read `{image-id}` and `{base-url}`.
 
 ```kdl
 desktop-environment
@@ -1336,9 +1297,15 @@ desktop-environment
 | `issuer=` (optional) | *string* | The OIDC issuer of the certificate identity; it defaults to GitHub's. |
 
 > [!NOTE]
-> In a manifest, a segment inside an `on` block builds only where the gate applies.
+> In a manifest, a node inside an `on` block builds only where the gate applies.
 >
-> A segment is read below the current context. At the top of a manifest the context is the component's own path, and `component "<path>"` sets another.
+> A node resolves in the directory of the component that writes it, then at the default library root, then at the other library roots. An undotted name that none of them holds is an inline component. A dotted name that none of them holds is refused.
+>
+> A build component's body tree starts at the library root. A library component's tree starts at its own path. An inline component has no library path and its key is the node path from the containing body.
+>
+> A dot always separates segments. A component directory name therefore may not contain a dot.
+>
+> A `{option}` segment reads a string option of the component that lists it, after the merged values.
 >
 > A component that another component defines inline must have no manifest file. `buildc check` refuses the pair and names both.
 >

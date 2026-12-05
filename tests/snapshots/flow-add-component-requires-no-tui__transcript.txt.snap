@@ -3,7 +3,7 @@ source: tests/golden/harness.rs
 ---
 Buildc v{version}
 
+Error: Pass `--dependencies` to add them: `community/browser` requires `flatpak` in `example`.
 
-example/
-└── ~ example.kdl  `browser` added to `example`
-==== exit 0
+Run 'buildc --help' to list the commands
+==== exit 1

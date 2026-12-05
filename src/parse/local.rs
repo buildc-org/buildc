@@ -63,24 +63,31 @@ pub fn all(root: &Path, list: &List) -> Vec<Listed> {
         }
         let file = layout::manifest_at(&dir);
         let build = build_of(list, &path);
+        let top = match build.is_some() {
+            true => "",
+            false => path.as_str(),
+        };
         out.push(Listed {
             path: path.clone(),
-            context: path.clone(),
+            context: top.to_string(),
             place: Place::Directory { file: file.clone() },
             build: build.clone(),
             held_by: path.clone(),
             hidden: crate::parse::component::hidden(&file),
         });
-        definitions(&file, &path, &path, build.as_deref(), &mut out);
+        definitions(&file, top, &path, build.as_deref(), &mut out);
     }
     for image in &list.images {
-        if !image.outside {
-            continue;
-        }
         let path = image
             .component
             .strip_prefix("./")
             .unwrap_or(&image.component);
+        if out
+            .iter()
+            .any(|held| held.path == path && held.build == Some(image.id.clone()))
+        {
+            continue;
+        }
         let file = PathBuf::from(image.src.name());
         out.push(Listed {
             path: path.to_string(),
@@ -159,20 +166,18 @@ fn walk<'a>(
     out: &mut Vec<Listed>,
 ) {
     for node in nodes {
-        if crate::parse::tree::is_context(node) {
-            let Some(arg) = crate::parse::string_arg(node) else {
-                continue;
-            };
-            let Ok(context) = crate::parse::tree::context(parent, arg) else {
-                continue;
-            };
-            walk(crate::parse::kids(node), &context, held, build, src, out);
-            continue;
-        }
         if crate::parse::image::is_manifest_node(node.name().value()) {
             continue;
         }
-        let path = crate::parse::tree::join(parent, node.name().value());
+        let name = node.name().value();
+        let path = match crate::parse::tree::is_explicit_path(name) {
+            true => match crate::parse::tree::context(parent, name) {
+                Ok(context) => context,
+                // This listing has no issue sink. It skips a path the manifest parse refuses.
+                Err(_) => continue,
+            },
+            false => crate::parse::tree::join(parent, &name.replace('.', "/")),
+        };
         let crate::parse::tree::Body { inline, nested, .. } = crate::parse::tree::body(node);
         if let Some(spans) = inline.filter(|_| crate::model::image::is_local_path(&path)) {
             out.push(Listed {

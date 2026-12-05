@@ -1465,7 +1465,7 @@ graph LR
 ==== .github/workflows/update-components.yml
 ==== generated/snapshot.json
 {
-  "root": "0ef1841531848aaac5be2cfd7a8b2b5cffa66f0ced996494fcda659d0d6193e9",
+  "root": "d89e0aad77069757fe676ecfc1bccea6cdd517b3b65737c533c7086094c5d46a",
   "files": 26
 }
 ==== generated/example/components/fedora-family/lib/packages.helper.sh

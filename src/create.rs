@@ -2249,7 +2249,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_parent_block_is_written_around_the_declaration() {
+    fn a_missing_parent_is_written_as_a_dotted_name() {
         let root = std::env::temp_dir().join(format!("buildc-nested-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let file = root.join("example.kdl");
@@ -2269,17 +2269,14 @@ mod tests {
         let (chain, line) = placed(true, "tools/dev-tools", "");
         append(&file, &chain, &line).unwrap();
         let written = std::fs::read_to_string(&file).unwrap();
-        assert!(
-            written.ends_with("}\n\ntools {\n    dev-tools\n}\n"),
-            "{written}"
-        );
+        assert!(written.ends_with("}\ntools.dev-tools\n"), "{written}");
 
         let (chain, line) = placed(true, "tools/editor", " { theme \"dark\"; }");
         append(&file, &chain, &line).unwrap();
         let written = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(written.matches("tools {").count(), 1);
+        assert_eq!(written.matches("tools.").count(), 2);
         assert!(
-            written.contains("dev-tools\n    editor { theme \"dark\"; }\n"),
+            written.contains("tools.dev-tools\ntools.editor { theme \"dark\"; }\n"),
             "{written}"
         );
         let _ = std::fs::remove_dir_all(root);
@@ -2289,21 +2286,14 @@ mod tests {
     fn unlisting_removes_only_the_named_entry() {
         let root = std::env::temp_dir().join(format!("buildc-unlist-{}", std::process::id()));
         let file = root.join("components/one.kdl");
-        crate::init::put(
-            &file,
-            "component \"/\" {\n    kept; trailing\n    apps {\n        gone\n    }\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&file, "kept; trailing\napps {\n    gone\n}\n").unwrap();
 
         for name in ["apps/gone", "trailing"] {
             let text = std::fs::read_to_string(&file).unwrap();
             let text = unlisting(&root, &file, &text, name, false).unwrap();
             crate::init::put(&file, &text).unwrap();
         }
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            "component \"/\" {\n    kept;\n}\n"
-        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "kept;\n");
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(unlisting(&root, &file, &text, "absent", false).is_err());
         std::fs::remove_dir_all(root).unwrap();
@@ -2313,16 +2303,11 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("buildc-unlist-{case}-{}", std::process::id()));
         let file = root.join("components/one.kdl");
-        let text = format!("component \"/\" {{\n{text}}}\n");
-        crate::init::put(&file, &text).unwrap();
+        crate::init::put(&file, text).unwrap();
         crate::init::put(&root.join("components/hardware/nvidia/component.kdl"), "").unwrap();
-        let out = unlisting(&root, &file, &text, name, false);
+        let out = unlisting(&root, &file, text, name, false);
         std::fs::remove_dir_all(root).unwrap();
-        out.map(|out| {
-            out.strip_prefix("component \"/\" {\n")
-                .and_then(|out| out.strip_suffix("}\n"))
-                .map_or(out.clone(), str::to_string)
-        })
+        out
     }
 
     #[test]
@@ -2374,6 +2359,11 @@ mod tests {
     }
 
     #[test]
+    fn unlisting_removes_a_quoted_node() {
+        assert_eq!(unlisted("quoted", "\"/flathub\"\n", "flathub").unwrap(), "");
+    }
+
+    #[test]
     fn unlisting_a_segment_that_holds_segments_is_refused() {
         let image = "    hardware {\n        nvidia {\n            cuda\n        }\n    }\n";
         let refused = unlisted("holds", image, "hardware/nvidia").unwrap_err();
@@ -2409,7 +2399,7 @@ mod tests {
         for image in ["one", "two"] {
             crate::init::put(
                 &root.join(format!("components/{image}.kdl")),
-                "schema-version 1\n\ncomponent \"/\" {\n    kept\n}\n",
+                "schema-version 1\n\nkept\n",
             )
             .unwrap();
         }
@@ -2460,7 +2450,7 @@ mod tests {
         assert_eq!(wrote.len(), 1);
         assert_eq!(
             image,
-            "schema-version 1\n\ncomponent \"/\" {\n    kept\n}\napps {\n    description \"Apps\"\n}\n"
+            "schema-version 1\n\nkept\napps {\n    description \"Apps\"\n}\n"
         );
         assert!(!directory);
     }
@@ -2912,8 +2902,7 @@ mod tests {
         let image = crate::testing::image_text(&root, "one");
         std::fs::remove_dir_all(&root).unwrap();
         assert!(
-            image
-                .ends_with("component \"/\" {\n    kept\n}\napps {\n    description \"Apps\"\n}\n"),
+            image.ends_with("kept\napps {\n    description \"Apps\"\n}\n"),
             "{image}"
         );
     }
@@ -2937,10 +2926,7 @@ mod tests {
         let image = crate::testing::image_text(&root, "one");
         std::fs::remove_dir_all(&root).unwrap();
         assert!(written);
-        assert_eq!(
-            image,
-            "schema-version 1\n\ncomponent \"/\" {\n    kept\n}\ntools\n"
-        );
+        assert_eq!(image, "schema-version 1\n\nkept\ntools\n");
     }
 
     #[test]
@@ -3046,26 +3032,21 @@ mod tests {
         .unwrap();
         let refused = Component::collect(
             &root,
-            Some("one/apps".into()),
+            Some("apps".into()),
             Vec::new(),
             Vec::new(),
             None,
             false,
             &Prompt::silent(),
         );
-        let directory = root.join("components/one/apps").exists();
+        let directory = root.join("components/apps").exists();
         std::fs::remove_dir_all(&root).unwrap();
         let refused = refused.err().expect("the directory component is refused");
         assert!(
-            refused
-                .message()
-                .contains("one.kdl defines `one/apps` inline"),
+            refused.message().contains("one.kdl defines `apps` inline"),
             "{refused}"
         );
-        assert!(
-            refused.message().contains("components/one/apps"),
-            "{refused}"
-        );
+        assert!(refused.message().contains("components/apps"), "{refused}");
         assert!(!directory);
     }
 

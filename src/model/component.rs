@@ -308,6 +308,8 @@ pub struct Component {
     pub allows: Vec<Refusal>,
     /// The manifest sits outside the components folder of every library.
     pub outside: bool,
+    /// This component is the build component that the image definition names.
+    pub build: bool,
 }
 
 impl Component {

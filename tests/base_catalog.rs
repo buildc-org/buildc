@@ -85,13 +85,13 @@ fn a_base_offers_what_its_imports_provide() {
     library.component(
         true,
         "base-image/rocky",
-        "schema-version 1\nbase \"quay.io/rockylinux/rockylinux:10\"\nprovides \"rpm\"\ncomponent \"/bootc-base/rhel\"\n",
+        "schema-version 1\nbase \"quay.io/rockylinux/rockylinux:10\"\nprovides \"rpm\"\n\"/bootc-base/rhel\"\n",
     );
     // `bootc-base/rhel` provides `rpm` a second time. The catalogue lists the name once.
     library.component(
         true,
         "bootc-base/rhel",
-        "schema-version 1\nprovides \"selinux-policy\" \"rpm\"\ncomponent \"/bootc-base/shared\"\n",
+        "schema-version 1\nprovides \"selinux-policy\" \"rpm\"\n\"/bootc-base/shared\"\n",
     );
     library.component(
         true,

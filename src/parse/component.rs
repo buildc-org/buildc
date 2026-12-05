@@ -11,7 +11,7 @@ use crate::model::version::Version;
 use crate::parse::disk::Disk;
 use crate::parse::prop_span;
 use crate::parse::schema::{check_doc, Arg, Kind, Node, Prop, Say, FILE_SCHEMA_VERSION};
-use crate::parse::tree::{is_context, Props};
+use crate::parse::tree::{is_explicit_path, Props};
 use crate::parse::{asset, boolean, check_capability, check_path, child, flag, int_prop, kids};
 use crate::parse::{bool_arg, string_arg, string_args, syntax_issue};
 use crate::parse::{names, options, prop, text};
@@ -186,7 +186,6 @@ const GATED: &[Node] = &[
     SCRIPT,
     FILES,
     FINALIZE_SCRIPT,
-    crate::parse::tree::CONTEXT,
     crate::parse::tree::SEGMENT,
 ];
 
@@ -640,7 +639,6 @@ pub const COMPONENT: Node = Node::new("component",
                  `generic-image` and `admin-group`; the base facts are properties of the `base` \
                  node")),
 
-        crate::parse::tree::CONTEXT,
         crate::parse::tree::SEGMENT,
     ], Say::NONE)
     .notes(&[
@@ -813,43 +811,96 @@ fn tree_texts<'a>(node: &'a KdlNode, out: &mut Vec<(&'a str, Span)>) {
     }
 }
 
-fn tree_paths<'a>(nodes: impl IntoIterator<Item = &'a KdlNode>, at: &str) -> Vec<String> {
-    fn walk(node: &KdlNode, parent: &str, out: &mut Vec<String>) {
-        if is_context(node) {
-            let Some(arg) = string_arg(node) else {
-                return;
-            };
-            let Some(context) = crate::parse::tree::context(parent, arg).ok() else {
-                return;
-            };
-            let last = arg.rsplit('/').next().unwrap_or_default();
-            if !matches!(last, "" | "." | "..") {
-                out.push(context.clone());
+fn tree_paths<'a>(
+    nodes: impl IntoIterator<Item = &'a KdlNode>,
+    at: &str,
+    components: Option<&Path>,
+) -> Vec<String> {
+    fn walk(
+        node: &KdlNode,
+        parent: &str,
+        rooted: bool,
+        components: Option<&Path>,
+        out: &mut Vec<String>,
+    ) {
+        let name = node.name().value();
+        let explicit = is_explicit_path(name);
+        let (path, rooted) = match explicit {
+            true => match crate::parse::tree::context(parent, name) {
+                Ok(context) => (context, true),
+                Err(_) => return,
+            },
+            false => {
+                let slash = name.replace('.', "/");
+                let local = crate::parse::tree::join(parent, &slash);
+                let body = crate::parse::tree::body(node);
+                let here = components.is_some_and(|components| {
+                    let at = components.join(&local);
+                    at.is_dir() || !layout::manifests_at(&at).is_empty()
+                });
+                match body.inline.is_some() || rooted || here {
+                    true => (local, rooted),
+                    false => (slash, true),
+                }
             }
-            let body = crate::parse::tree::body(node);
-            for kid in body.nested {
-                walk(kid, &context, out);
-            }
-            return;
-        }
-        let path = crate::parse::tree::join(parent, node.name().value());
+        };
         let body = crate::parse::tree::body(node);
-        let organises = crate::parse::tree::organises(node, &body);
+        let organises =
+            !explicit && !name.contains('.') && crate::parse::tree::organises(node, &body);
         if !organises {
             out.push(path.clone());
         }
         for kid in body.nested {
-            walk(kid, &path, out);
+            walk(kid, &path, rooted, components, out);
         }
     }
     let mut out = Vec::new();
-    for node in nodes
-        .into_iter()
-        .filter(|node| is_tree_node(node) || is_context(node))
-    {
-        walk(node, at, &mut out);
+    for node in nodes.into_iter().filter(|node| is_tree_node(node)) {
+        walk(node, at, false, components, &mut out);
     }
     out
+}
+
+/// The components folder that holds the manifest at `file` for the component at `at`.
+/// A directory component's manifest sits one folder below the components folder for each path segment.
+/// A `<name>.kdl` component's manifest sits one folder less.
+fn components_root(file: &Path, at: &str) -> Option<PathBuf> {
+    let parts = at.split('/').filter(|part| !part.is_empty()).count();
+    let dir = file.file_name()? == std::ffi::OsStr::new(layout::MANIFEST_FILE);
+    let mut root = file.parent()?.to_path_buf();
+    let depth = match dir {
+        true => parts,
+        false => parts.saturating_sub(1),
+    };
+    for _ in 0..depth {
+        root.pop();
+    }
+    Some(root)
+}
+
+/// Refuse an option segment in a file outside every library, which reads the repository root.
+fn refuse_outside_option(
+    name: &str,
+    path: &str,
+    span: Span,
+    src: &Source,
+    issues: &mut Issues,
+) -> bool {
+    if crate::parse::tree::option_segments(path) == 0 {
+        return false;
+    }
+    issues.push(
+        Issue::new(
+            format!("`{name}` reads an option in a file outside every library"),
+            src,
+        )
+        .at(span, "an option in a component path")
+        .help(
+            "a `{option}` segment belongs in a component inside a library; a root \
+             file reads the repository root",
+        ),
+    );
+    true
 }
 
 fn listed<'a>(nodes: impl IntoIterator<Item = &'a KdlNode>, want: &str) -> Vec<String> {
@@ -887,7 +938,7 @@ fn check_references(top: &[KdlNode], options: &[Opt], src: &Source, issues: &mut
                     .into_iter()
                     .map(|named| (named.name, named.span)),
             ),
-            _ if is_tree_node(node) || is_context(node) => tree_texts(node, &mut texts),
+            _ if is_tree_node(node) => tree_texts(node, &mut texts),
             _ => {}
         }
     }
@@ -1100,10 +1151,11 @@ struct Place<'a> {
     root: &'a Path,
     library: Option<&'a str>,
     outside: bool,
+    build: bool,
     origins: Option<&'a Path>,
 }
 
-/// The root files that the file at `name` names with a `component` node.
+/// The root files that the file at `name` names with an explicit quoted path.
 /// A root file is outside every library. One root file can therefore bring another.
 /// `None` means the file could not be read or parsed, so the reach is unknown.
 pub(crate) fn root_imports(
@@ -1122,6 +1174,7 @@ pub(crate) fn root_imports(
         root,
         library: None,
         outside: true,
+        build: false,
         origins: None,
     };
     // This reach parse discards its issues because the load parses the file again for real.
@@ -1230,6 +1283,7 @@ impl Component {
             root,
             library,
             outside: entry.home.is_some(),
+            build: entry.build,
             origins: origins.as_deref(),
         };
         let present = image.present_before(&entry.path);
@@ -1286,8 +1340,9 @@ impl Component {
                             .help(format!(
                                 "give components/{dir_rel} a component.kdl, a component.sh, a \
                                  repo.sh, a packages.sh, a finalize.sh, a files/ directory, a \
-                                 Containerfile.inc or a file that another component collects, \
-                                 or define it inline with a manifest node such as `packages`"
+                                 Containerfile.inc or a file that another component collects. \
+                                 Or define an undotted name inline with a manifest node such as \
+                                 `packages`"
                             )),
                     );
                     return None;
@@ -1491,6 +1546,7 @@ impl Component {
             dir: place.path.to_string(),
             home: place.home.to_path_buf(),
             library: place.library.map(str::to_string),
+            build: place.build,
             description: String::new(),
             targets: Vec::new(),
             hidden: false,
@@ -1707,6 +1763,7 @@ impl Component {
                 root,
                 library: None,
                 outside: false,
+                build: false,
                 origins: Some(&origins),
             },
             text,
@@ -1790,7 +1847,7 @@ impl Component {
                 }
                 "variant" => {
                     if let Some(variant) = options::parse_variant(node) {
-                        if !crate::model::image::is_segment(&variant.name) {
+                        if !crate::model::image::is_variant(&variant.name) {
                             issues.push(
                                 Issue::new(
                                     format!("variant `{}` is not a usable name", variant.name),
@@ -1831,8 +1888,18 @@ impl Component {
                 "package-groups" => component.parse_package_groups(node, src, issues),
                 "satisfies" => component.satisfies.extend(coverages(node, src, issues)),
                 "component" => {
-                    let (at, top) = component.top();
-                    component.parse_context(node, &at, &top, src, issues);
+                    issues.push(
+                        Issue::new(
+                            "`component` is no longer a node. Write the path as the node name",
+                            src,
+                        )
+                        .at(node.name().span(), "the path belongs in the node name")
+                        .help(
+                            "`component \"/a/b\"` becomes `\"/a/b\"` and `component \"./shared\"` \
+                             becomes `\"./shared\"`. A bare child is written with dots, as `a.b`. \
+                             A `component \"/\"` block becomes a plain block in a build tree",
+                        ),
+                    );
                 }
                 name if crate::parse::image::is_field(name) => {
                     component.parse_field(node);
@@ -1890,7 +1957,7 @@ impl Component {
     /// A component file outside every library has no path in a library to read its bare children below.
     /// They read from the library root instead.
     fn top(&self) -> (String, Props) {
-        match self.outside {
+        match self.outside || self.build {
             true => (
                 String::new(),
                 Props {
@@ -2167,6 +2234,69 @@ impl Component {
         }
     }
 
+    fn parse_explicit(
+        &mut self,
+        node: &KdlNode,
+        parent: &str,
+        above: &Props,
+        src: &Source,
+        issues: &mut Issues,
+    ) {
+        let name = node.name().value();
+        let span: Span = node.name().span().into();
+        if self.outside && refuse_outside_option(name, name, span, src, issues) {
+            return;
+        }
+        let context = match crate::parse::tree::context(parent, name) {
+            Ok(context) => context,
+            Err(problem) => {
+                issues.push(
+                    Issue::new(problem, src)
+                        .at(span, "not a path in the library")
+                        .help(
+                            "`/` reads from the library root, `.` is the current context, and \
+                             each `..` goes up one segment",
+                        ),
+                );
+                return;
+            }
+        };
+        let last = name.rsplit('/').next().unwrap_or_default();
+        if matches!(last, "" | "." | "..") {
+            issues.push(
+                Issue::new(format!("`{name}` names no component"), src)
+                    .at(span, "a context, not a component")
+                    .help("a quoted path names a component; write the component's path"),
+            );
+            return;
+        }
+        if crate::parse::tree::option_segments(&context) > 1 {
+            issues.push(
+                Issue::new(
+                    format!("`{context}` reads more than one `{{option}}` segment"),
+                    src,
+                )
+                .at(span, "more than one reference")
+                .help("a component path reads one string option"),
+            );
+            return;
+        }
+        if !is_tree_path(&context) {
+            issues.push(
+                Issue::new(format!("`{context}` is not a component path"), src)
+                    .at(span, "not a path in a library")
+                    .help("a segment is lowercase letters, digits and dashes; a quoted path separates segments with `/`"),
+            );
+            return;
+        }
+        let mut props = Props::read(node, &context, above, src, issues);
+        // A quoted path that starts with `/` keeps its children at the root. A relative quoted path lets them resolve below it first.
+        props.rooted |= name.starts_with('/');
+        // A root file reaches another root file with an explicit path. A build is a root file too.
+        props.root_file = self.outside;
+        self.parse_instance(node, context, props, span, src, issues);
+    }
+
     fn parse_tree(
         &mut self,
         node: &KdlNode,
@@ -2177,20 +2307,43 @@ impl Component {
     ) {
         let name = node.name().value();
         let span: Span = node.name().span().into();
-        if crate::parse::tree::is_option_segment(name) {
+        if is_explicit_path(name) {
+            self.parse_explicit(node, parent, above, src, issues);
+            return;
+        }
+        let parts: Vec<&str> = name.split('.').collect();
+        let dotted = parts.len() > 1;
+        if parts.iter().any(|part| part.is_empty()) {
+            issues.push(
+                Issue::new(format!("`{name}` is not a component path"), src)
+                    .at(span, "not a path in a library")
+                    .help("a dot separates component path segments, so each side needs a name"),
+            );
+            return;
+        }
+        let slash = parts.join("/");
+        if self.outside && refuse_outside_option(name, &slash, span, src, issues) {
+            return;
+        }
+        if !dotted && crate::parse::tree::is_option_segment(parts[0]) {
+            issues.push(
+                Issue::new(format!("`{slash}` is not a component path"), src)
+                    .at(span, "not a path in a library")
+                    .help(
+                        "an `{option}` segment follows a component name, as in \
+                         `media-codecs.{repo}`",
+                    ),
+            );
+            return;
+        }
+        if crate::parse::tree::option_segments(&slash) > 1 {
             issues.push(
                 Issue::new(
-                    format!(
-                        "`{}` is not a component path",
-                        crate::parse::tree::join(parent, name)
-                    ),
+                    format!("`{slash}` reads more than one `{{option}}` segment"),
                     src,
                 )
-                .at(span, "not a path in a library")
-                .help(
-                    "a segment is lowercase letters, digits, dashes and dots; a \
-                     `{option}` segment belongs in a `component` path",
-                ),
+                .at(span, "more than one reference")
+                .help("a component path reads one string option"),
             );
             return;
         }
@@ -2226,17 +2379,74 @@ impl Component {
             );
             return;
         }
-        let path = crate::parse::tree::join(parent, name);
-        if !is_tree_path(&path) {
+        if !is_tree_path(&slash) {
             issues.push(
-                Issue::new(format!("`{path}` is not a component path"), src)
+                Issue::new(format!("`{slash}` is not a component path"), src)
                     .at(span, "not a path in a library")
-                    .help("a segment is lowercase letters, digits, dashes and dots"),
+                    .help("a segment is lowercase letters, digits and dashes; a dot separates segments"),
             );
             return;
         }
-        let props = Props::read(node, &path, above, src, issues);
+        let body = crate::parse::tree::body(node);
+        if dotted && body.inline.is_some() {
+            issues.push(
+                Issue::new(
+                    format!(
+                        "`{name}` is a dotted name. It therefore cannot define an inline component"
+                    ),
+                    src,
+                )
+                .at(span, "an inline definition")
+                .help(
+                    "a dotted name names a component path. Define that component in its own \
+                     file or use an undotted name for an inline component",
+                ),
+            );
+            return;
+        }
+        // A node that sets `library=` reads its path from that library's root. Its path is rooted.
+        let library = crate::parse::prop(node, "library").is_some();
+        let (path, rooted) = if body.inline.is_some() {
+            (crate::parse::tree::join(parent, &slash), above.rooted)
+        } else if above.rooted || above.inline || self.outside || above.library.is_some() || library
+        {
+            (crate::parse::tree::join(parent, &slash), true)
+        } else if self.local_tree(parent, &slash, above) {
+            (crate::parse::tree::join(parent, &slash), false)
+        } else {
+            (slash, true)
+        };
+        let mut props = Props::read(node, &path, above, src, issues);
+        props.rooted = rooted;
         self.parse_instance(node, path, props, span, src, issues);
+    }
+
+    /// Whether `path` names a component or a folder below the parent's path.
+    ///
+    /// The parent can be another component through a quoted relative path.
+    /// The lookup therefore starts at this component's library and not at its own directory.
+    fn local_tree(&self, parent: &str, path: &str, above: &Props) -> bool {
+        if above.rooted || above.inline || self.outside || above.library.is_some() {
+            return false;
+        }
+        if path.contains('{') {
+            return false;
+        }
+        let Some(root) = self.tree_root() else {
+            return false;
+        };
+        let at = root.join(parent).join(path);
+        !layout::manifests_at(&at).is_empty() || at.is_dir()
+    }
+
+    fn tree_root(&self) -> Option<std::path::PathBuf> {
+        let mut root = self.home.clone();
+        for _ in self.path.split('/').filter(|part| !part.is_empty()) {
+            if !root.pop() {
+                return None;
+            }
+        }
+        Some(root)
     }
 
     fn parse_instance(
@@ -2248,13 +2458,18 @@ impl Component {
         src: &Source,
         issues: &mut Issues,
     ) {
+        let name = node.name().value();
+        let dotted = !is_explicit_path(name) && name.contains('.');
         let body = crate::parse::tree::body(node);
-        let organises = crate::parse::tree::organises(node, &body);
+        // A dotted name never organises because it lists only its last component.
+        let organises = !dotted && crate::parse::tree::organises(node, &body);
         let crate::parse::tree::Body {
             settings: set,
             inline,
             nested,
         } = body;
+        let mut below = props.clone();
+        below.inline = inline.is_some();
         self.imports.push(Import {
             path: path.clone(),
             organises,
@@ -2277,116 +2492,8 @@ impl Component {
             span,
         });
         for kid in nested {
-            match is_context(kid) {
-                true => self.parse_context(kid, &path, &props, src, issues),
-                false => self.parse_tree(kid, &path, &props, src, issues),
-            }
+            self.parse_tree(kid, &path, &below, src, issues);
         }
-    }
-
-    fn parse_context(
-        &mut self,
-        node: &KdlNode,
-        at: &str,
-        above: &Props,
-        src: &Source,
-        issues: &mut Issues,
-    ) {
-        let span: Span = node.name().span().into();
-        let Some(arg) = string_arg(node) else {
-            return;
-        };
-        if self.outside && crate::parse::tree::option_segments(arg) > 0 {
-            issues.push(
-                Issue::new(
-                    format!("`{arg}` reads an option in a file outside every library"),
-                    src,
-                )
-                .at(span, "an option in a component path")
-                .help(
-                    "a `{option}` segment belongs in a component inside a library; a root \
-                     file reads the repository root",
-                ),
-            );
-            return;
-        }
-        let context = match crate::parse::tree::context(at, arg) {
-            Ok(context) => context,
-            Err(problem) => {
-                issues.push(
-                    Issue::new(problem, src)
-                        .at(span, "not a path in the library")
-                        .help(
-                            "`/` reads from the library root, `.` is the current context, and \
-                             each `..` goes up one segment",
-                        ),
-                );
-                return;
-            }
-        };
-        let mut props = Props::read(node, "component", above, src, issues);
-        props.rooted |= arg.starts_with('/');
-        // A path whose last segment is empty, `.` or `..` only moves the context. It takes no component facts.
-        let last = arg.rsplit('/').next().unwrap_or_default();
-        if matches!(last, "" | "." | "..") {
-            let facts: Vec<&str> = [
-                ("variant", props.variant.is_some()),
-                ("digest", props.digest.is_some()),
-                ("signed", props.signed.is_some()),
-                ("key", props.key.is_some()),
-                ("key-sha256", props.key_sha256.is_some()),
-                ("identity", props.identity.is_some()),
-                ("issuer", props.issuer.is_some()),
-            ]
-            .into_iter()
-            .filter_map(|(name, given)| given.then_some(name))
-            .collect();
-            if !facts.is_empty() {
-                issues.push(
-                    Issue::new(
-                        format!(
-                            "`component \"{arg}\"` sets {} on a context",
-                            facts.join(", ")
-                        ),
-                        src,
-                    )
-                    .at(span, "a context takes no component facts")
-                    .help(
-                        "a context takes `library=` and `pin=` alone; name the component to set \
-                         `variant=` or its base facts",
-                    ),
-                );
-            }
-            for kid in kids(node) {
-                match is_context(kid) {
-                    true => self.parse_context(kid, &context, &props, src, issues),
-                    false => self.parse_tree(kid, &context, &props, src, issues),
-                }
-            }
-            return;
-        }
-        if crate::parse::tree::option_segments(&context) > 1 {
-            issues.push(
-                Issue::new(
-                    format!("`{context}` reads more than one `{{option}}` segment"),
-                    src,
-                )
-                .at(span, "more than one reference")
-                .help("a component path reads one string option"),
-            );
-            return;
-        }
-        if !is_tree_path(&context) {
-            issues.push(
-                Issue::new(format!("`{context}` is not a component path"), src)
-                    .at(span, "not a path in a library")
-                    .help("a segment is lowercase letters, digits, dashes and dots"),
-            );
-            return;
-        }
-        // A component path in a file outside every library reads the repository root.
-        props.root_file = self.outside;
-        self.parse_instance(node, context, props, span, src, issues);
     }
 
     fn locate(
@@ -3046,10 +3153,14 @@ pub fn summary(file: &Path, at: &str) -> Summary {
                 ))
             })
             .collect(),
-        imports: tree_paths(nodes.iter().copied(), at)
-            .iter()
-            .map(|path| resolve_options::interpolate(path, |name| default(&doc, name)))
-            .collect(),
+        imports: tree_paths(
+            nodes.iter().copied(),
+            at,
+            components_root(file, at).as_deref(),
+        )
+        .iter()
+        .map(|path| resolve_options::interpolate(path, |name| default(&doc, name)))
+        .collect(),
         keys: strings("key"),
         args: strings("arg"),
         options: strings("option"),
@@ -3114,7 +3225,11 @@ pub fn offered_base(
         _ => String::new(),
     });
     Some(crate::model::component::BaseComponent {
-        imports: tree_paths(nodes.iter().copied(), &name),
+        imports: tree_paths(
+            nodes.iter().copied(),
+            &name,
+            components_root(&dir.join(layout::MANIFEST_FILE), &name).as_deref(),
+        ),
         name,
         owner,
         image,
@@ -3161,6 +3276,30 @@ pub fn check_unlisted(list: &List, root: &Path, disk: &Disk, issues: &mut Issues
     );
 
     for dir in disk.components() {
+        if !crate::model::image::is_local_path(dir) {
+            let file = layout::manifest(root, dir);
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            let src = Source::new(file.display().to_string(), text.clone());
+            let span = text
+                .parse::<KdlDocument>()
+                .ok()
+                .and_then(|doc| {
+                    doc.nodes()
+                        .first()
+                        .map(|node| Span::from(node.name().span()))
+                })
+                .unwrap_or_default();
+            issues.push(
+                Issue::new(format!("`{dir}` is not a component path"), &src)
+                    .at(span, "not a component path")
+                    .help(
+                        "A component directory name takes lowercase letters, digits and dashes \
+                         and may end in one `@<tag>`. A dot separates path segments. A component \
+                         directory or file name may not contain one.",
+                    ),
+            );
+            continue;
+        }
         if listed.contains(dir) {
             continue;
         }
@@ -3173,6 +3312,7 @@ pub fn check_unlisted(list: &List, root: &Path, disk: &Disk, issues: &mut Issues
                     root,
                     library: None,
                     outside: false,
+                    build: false,
                     origins: Some(&layout::origins(root)),
                 },
                 text,
@@ -3197,9 +3337,22 @@ mod tests {
             .parse()
             .unwrap();
         assert_eq!(
-            tree_paths(doc.nodes(), ""),
+            tree_paths(doc.nodes(), "", None),
             vec!["tools", "hardware/nvidia"]
         );
+    }
+
+    #[test]
+    fn a_sibling_file_component_is_found_below_the_component() {
+        let root =
+            std::env::temp_dir().join(format!("buildc-tree-paths-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::write(root.join("a/b.kdl"), "").unwrap();
+        let doc: KdlDocument = "b\n".parse().unwrap();
+        let paths = tree_paths(doc.nodes(), "a", Some(&root));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(paths, ["a/b"]);
     }
 
     fn messages(text: &str) -> Vec<String> {
@@ -3589,7 +3742,7 @@ refuses "grub2_nousb_argument" because="two"
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join(layout::MANIFEST_FILE),
-            "on \"fedora\" \"rhel\" {\n    component \"/build-environment/dnf\"\n}\non \"debian\" {\n    component \"/build-environment/apt\"\n}\nbase \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n",
+            "on \"fedora\" \"rhel\" {\n    \"/build-environment/dnf\"\n}\non \"debian\" {\n    \"/build-environment/apt\"\n}\nbase \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n",
         )
         .unwrap();
         let base = offered_base(&dir, "base-image/fedora-bootc".to_string(), None).unwrap();
@@ -3629,7 +3782,7 @@ refuses "grub2_nousb_argument" because="two"
     #[test]
     fn a_base_field_in_a_component_tree_points_at_the_base_block() {
         let mut issues = Issues::default();
-        let text = "schema-version 1\ncomponent \"/\" {\n    bootloader \"grub2\"\n}\n";
+        let text = "schema-version 1\nbootloader \"grub2\"\n";
         Component::parse(
             "a",
             "a",
@@ -3673,18 +3826,23 @@ on "fedora" {
     }
 
     #[test]
-    fn a_bare_child_is_below_the_component_and_a_component_node_sets_the_context() {
+    fn a_bare_child_is_read_below_the_component_then_at_the_library_root() {
+        let root = std::env::temp_dir().join(format!("buildc-bare-child-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("components/hardware/nvidia/local")).unwrap();
+        std::fs::create_dir_all(root.join("components/common")).unwrap();
         let mut issues = Issues::default();
-        let text = "schema-version 1\ncommon\ncomponent \"..\" library=\"upstream\" { shared }\ncomponent \"/fedora/build-environment\"\n";
+        let text = "schema-version 1\nlocal\ncommon\n\"../shared\" library=\"upstream\"\n\"/fedora/build-environment\"\n";
         let component = Component::parse(
             "hardware/nvidia",
             "hardware/nvidia",
-            Path::new("."),
+            &root,
             text.into(),
             None,
             &mut issues,
         )
         .expect("the manifest parses");
+        std::fs::remove_dir_all(&root).unwrap();
         assert!(issues.findings().is_empty(), "{:?}", issues.findings());
         let read: Vec<_> = component
             .imports
@@ -3694,7 +3852,8 @@ on "fedora" {
         assert_eq!(
             read,
             [
-                ("hardware/nvidia/common", None),
+                ("hardware/nvidia/local", None),
+                ("common", None),
                 ("hardware/shared", Some("upstream")),
                 ("fedora/build-environment", None),
             ]
@@ -3702,9 +3861,29 @@ on "fedora" {
     }
 
     #[test]
-    fn a_component_block_lists_the_component_it_names_and_its_children_below_it() {
+    fn a_quoted_relative_import_reads_its_children_below_it() {
+        let root =
+            std::env::temp_dir().join(format!("buildc-relative-child-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("components/component2/child")).unwrap();
         let mut issues = Issues::default();
-        let text = "schema-version 1\ncomponent \"/hardware\" {\n    version \"\"\n    nvidia\n}\n";
+        let text = "schema-version 1\n\"../component2\" {\n    child\n}\n";
+        let component = Component::parse("parent", "parent", &root, text.into(), None, &mut issues)
+            .expect("the manifest parses");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(issues.findings().is_empty(), "{:?}", issues.findings());
+        let read: Vec<_> = component
+            .imports
+            .iter()
+            .map(|import| import.path.as_str())
+            .collect();
+        assert_eq!(read, ["component2", "component2/child"]);
+    }
+
+    #[test]
+    fn a_quoted_component_block_lists_the_component_it_names_and_its_children_below_it() {
+        let mut issues = Issues::default();
+        let text = "schema-version 1\n\"/hardware\" {\n    version \"\"\n    nvidia\n}\n";
         let component = Component::parse(
             "desktop/workstation",
             "desktop/workstation",
@@ -3755,9 +3934,9 @@ on "fedora" {
     }
 
     #[test]
-    fn a_component_block_selects_a_variant() {
+    fn a_quoted_component_block_selects_a_variant() {
         let mut issues = Issues::default();
-        let text = "schema-version 1\ncomponent \"/hardware\" variant=\"fast\"\n";
+        let text = "schema-version 1\n\"/hardware\" variant=\"fast\"\n";
         let component = Component::parse(
             "desktop/workstation",
             "desktop/workstation",
@@ -3772,9 +3951,9 @@ on "fedora" {
     }
 
     #[test]
-    fn a_context_takes_no_variant_or_base_facts() {
+    fn a_quoted_path_that_names_no_component_is_refused() {
         let mut issues = Issues::default();
-        let text = "schema-version 1\ncomponent \"/\" variant=\"fast\" signed=#true\n";
+        let text = "schema-version 1\n\"/\"\n";
         Component::parse(
             "desktop/workstation",
             "desktop/workstation",
@@ -3788,15 +3967,15 @@ on "fedora" {
         assert!(
             found
                 .iter()
-                .any(|message| message.contains("sets variant, signed on a context")),
+                .any(|message| message.contains("`/` names no component")),
             "{found:?}"
         );
     }
 
     #[test]
-    fn a_component_path_of_dots_sets_the_context_alone() {
+    fn a_quoted_relative_path_names_a_component() {
         let mut issues = Issues::default();
-        let text = "schema-version 1\ncomponent \".\" { cuda }\ncomponent \"..\" { gnome }\ncomponent \"/\"\ncomponent \"/\" { }\n";
+        let text = "schema-version 1\n\"./cuda\"\n\"../gnome\"\n";
         let component = Component::parse(
             "desktop/kde",
             "desktop/kde",
@@ -3816,10 +3995,9 @@ on "fedora" {
     }
 
     #[test]
-    fn a_component_node_that_climbs_above_the_root_or_is_not_a_path_is_refused() {
+    fn a_quoted_path_that_climbs_above_the_root_or_is_not_a_path_is_refused() {
         let mut issues = Issues::default();
-        let text =
-            "schema-version 1\ncomponent \"../../..\" { one }\ncomponent \"/Bad_Name\" { two }\n";
+        let text = "schema-version 1\n\"../../..\" { one }\n\"/Bad_Name\" { two }\n";
         Component::parse("a/b", "a/b", Path::new("."), text.into(), None, &mut issues)
             .expect("the manifest parses");
         let found = issues.findings();
@@ -3837,7 +4015,7 @@ on "fedora" {
     #[test]
     fn a_tree_child_reads_the_library_and_pin_of_the_segment_above_it() {
         let mut issues = Issues::default();
-        let text = "schema-version 1\ncomponent \"/\" {\n    apps library=\"upstream\" pin=\"v1\" {\n        flatpak\n        browser pin=\"v2\"\n    }\n}\n";
+        let text = "schema-version 1\n\"/apps\" library=\"upstream\" pin=\"v1\" {\n    flatpak\n    browser pin=\"v2\"\n}\n";
         let component = Component::parse(
             "tree",
             "tree",
@@ -3944,7 +4122,7 @@ on "fedora" {
         ));
         std::fs::write(
             &file,
-            "schema-version 1\ncomponent \"/hardware\" {\n    version \"\"\n    nvidia\n}\n",
+            "schema-version 1\n\"/hardware\" {\n    version \"\"\n    nvidia\n}\n",
         )
         .unwrap();
         let summary = summary(&file, "");

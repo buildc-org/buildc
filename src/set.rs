@@ -1303,7 +1303,7 @@ mod tests {
     }
 
     fn build_on(base: &str) -> String {
-        format!("schema-version 1\n\ncomponent \"/\" {{\n    base-image {{\n        {base}\n    }}\n    editor\n}}\n")
+        format!("schema-version 1\n\nbase-image {{\n    {base}\n}}\neditor\n")
     }
 
     #[test]
@@ -1328,11 +1328,14 @@ mod tests {
         let root = claims_repo(
             "other",
             &[
-                ("repo.kdl", "schema-version 1\n\nbuilds {\n    one\n    two\n}\n"),
+                (
+                    "repo.kdl",
+                    "schema-version 1\n\nbuilds {\n    one\n    two\n}\n",
+                ),
                 ("components/one.kdl", &build_on("fedora")),
                 (
                     "components/two.kdl",
-                    "schema-version 1\n\ncomponent \"/\" {\n    base-image {\n        alma\n    }\n}\n",
+                    "schema-version 1\n\nbase-image {\n        alma\n    }\n",
                 ),
             ],
         );

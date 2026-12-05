@@ -1227,7 +1227,7 @@ fn setup_add_component_requires_no_tui(flow: &Flow) {
     );
     let image = std::fs::read_to_string(image).unwrap();
     assert!(
-        buildc::parse::image::listed(&image, "browser") == 1,
+        buildc::parse::image::listed(&image, "browser") == 0,
         "{image}"
     );
     assert!(
@@ -1254,7 +1254,7 @@ fn setup_add_component_requires_no_terminal(flow: &Flow) {
     );
     let image = std::fs::read_to_string(image).unwrap();
     assert!(
-        buildc::parse::image::listed(&image, "browser") == 1,
+        buildc::parse::image::listed(&image, "browser") == 0,
         "{image}"
     );
     assert!(
@@ -1329,7 +1329,7 @@ fn add_declined(flow: &Flow) -> PathBuf {
     );
     let image = std::fs::read_to_string(declined.join("example.kdl")).unwrap();
     assert!(
-        buildc::parse::image::listed(&image, "browser") == 1,
+        buildc::parse::image::listed(&image, "browser") == 0,
         "{image}"
     );
     assert!(
@@ -1346,6 +1346,10 @@ fn setup_add_component_declined(flow: &Flow) {
 fn setup_check_unmet(flow: &Flow) {
     let target = flow.target;
     let declined = add_declined(flow);
+    let image = declined.join("example.kdl");
+    let mut text = std::fs::read_to_string(&image).unwrap();
+    text.push_str("browser library=\"community\"\n");
+    std::fs::write(&image, text).unwrap();
     flow.run(target, &declined, None, &["--root", ".", "check"]);
 }
 

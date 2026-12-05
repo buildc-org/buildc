@@ -620,9 +620,12 @@ example/
 
 > [!NOTE]
 > A reference below the receiving component's own path is written as a bare
-> child. Every other reference is written inside `component "/"`. A nested path
-> such as `hardware/nvidia/cuda` brings each parent folder that is itself a
-> component.
+> child. Every other reference is written as a node name. The name is a dotted
+> name or a quoted name such as `"/hardware"` when the path starts at the root
+> or steps from the current context. The command writes a block for a directory
+> that is not a component, for a prefix the receiving component lists, and for a
+> required parent. It writes the dot form below a block. It writes a quoted path
+> when no block holds the reference.
 >
 > The command writes `library=` only where the path would resolve to another
 > library without it.

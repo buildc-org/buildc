@@ -28,9 +28,7 @@ base "quay.io/fedora/fedora-bootc:{version}" {
     }
     bootloader "grub2"
 }
-component "/" {
-    fedora-family
-}
+fedora-family
 
 option "version" type="string" {
     default "44"

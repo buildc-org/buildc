@@ -23,12 +23,11 @@ source: tests/golden/harness.rs
         "44" } }`, or define one inline with `base "<image reference>"`
 
   x `name` takes no argument
-   ,-[tests/repos/broken-image/components/broken-image.kdl:4:5]
- 3 | component "/" {
- 4 |     name "Broken Image"
-   :     ^^|^
-   :       `-- a path segment
- 5 | }
+   ,-[tests/repos/broken-image/components/broken-image.kdl:3:1]
+ 2 | 
+ 3 | name "Broken Image"
+   : ^^|^
+   :   `-- a path segment
    `----
   help: the os-release fields are options of the `os-release` component; list
         `os-release` in the image and set `name` in its block

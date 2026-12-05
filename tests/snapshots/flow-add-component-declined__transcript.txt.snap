@@ -12,7 +12,7 @@ Dependencies the images do not provide:
 Add these provider components? (Yes/No)
 No
 
+Error: nothing is added, because the required components were declined: `community/browser` requires `flatpak` in `example`.
 
-example/
-└── ~ example.kdl  `browser` added to `example`
-==== exit 0
+Run 'buildc --help' to list the commands
+==== exit 1

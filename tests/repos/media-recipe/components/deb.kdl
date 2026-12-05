@@ -1,11 +1,9 @@
 schema-version 1
 
-component "/" {
-    base-image {
-        debian-forky
-    }
+base-image {
+    debian-forky
+}
 
-    core {
-        luks
-    }
+core {
+    luks
 }

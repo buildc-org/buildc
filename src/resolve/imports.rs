@@ -152,8 +152,8 @@ fn listing(
                 )
                 .at(want.span, "not a component there")
                 .help(
-                    "a `component` path in a file outside every library reads the repository \
-                     root, as `component \"./<name>\"`",
+                    "a path in a file outside every library reads the repository root, as \
+                     `\"./<name>\"`",
                 ))
             }
         },
@@ -236,7 +236,7 @@ fn unresolved(by: &str, path: &str, why: Unresolved, src: &Source, span: Span) -
             )
             .at(span, "not in that library")
             .help(format!(
-                "a relative path stays in the library that lists it; write `component \"/\"` \
+                "a relative path stays in the library that lists it; write `\"/{path}\"` \
                  to read `{path}` from a library root, or name the `library=` that holds it \
                  after declaring that library in `libraries` in repo.kdl"
             )),
@@ -257,8 +257,9 @@ fn unresolved(by: &str, path: &str, why: Unresolved, src: &Source, span: Span) -
             )
             .at(span, "not in a library")
             .help(
-                "a path names a component below the components folder of a library that \
-                 repo.kdl declares, or of this repository",
+                "a name is a component path below the components folder of a library that \
+                 repo.kdl declares or of this repository. A dotted name is never an inline \
+                 component. An inline component takes an undotted name.",
             ),
             (None, names) => {
                 let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();

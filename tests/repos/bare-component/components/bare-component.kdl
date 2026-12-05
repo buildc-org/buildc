@@ -1,14 +1,12 @@
 schema-version 1
 
-component "/" {
-    base-image {
-        fedora-bootc-44
-    }
+base-image {
+    fedora-bootc-44
+}
 
-    hello
-    menu
-    apps
-    apps {
-        editor
-    }
+hello
+menu
+apps
+apps {
+    editor
 }

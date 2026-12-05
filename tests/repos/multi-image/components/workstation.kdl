@@ -2,12 +2,10 @@ schema-version 1
 
 conforms "standard"
 
-component "/" {
-    base-image {
-        fedora-bootc-44
-    }
+base-image {
+    fedora-bootc-44
+}
 
-    core {
-        shared
-    }
+core {
+    shared
 }

@@ -196,7 +196,7 @@ libraries default="local-library" {
 
 The `remote` entry is the `buildc` library. The `local` entry `local-library` names this repository's own components as a library.
 
-A path that one library holds reads that library, so `kde` still reads `components/kde`. When several libraries hold a path, it reads the library of the file that lists it. If that library does not hold it, `default=` names the library it reads instead.
+A path that one library holds reads that library, so `kde` still reads `components/kde`. When several libraries hold a path, the default library reads it, and `default=` names which one that is. A quoted relative path such as `"../shared"` stays in the library of the file that lists it.
 
 ## Create an image with the CLI
 
@@ -265,7 +265,7 @@ provides {
     // and the rest of what the base image ships
 }
 
-component "/build-environment/dnf"
+build-environment.dnf
 
 base "quay.io/fedora/fedora-bootc:{version}" {
     filesystem "xfs"
@@ -290,7 +290,7 @@ option "version" type="string" {
 
 `provides` lists capabilities that the base image already ships, one per line. Components that need those capabilities are satisfied by the base. `distro/fedora` names the package archive and `lineage/fedora` names the distribution that the system layout comes from. buildc gives these two names no meaning of its own. The base states what differs between distributions, and components gate on these names. A short list can go on one line, such as `provides "rechunking" "luks-initramfs"`. A `witness` names a path that proves the capability is there. The build checks the finished image for that path.
 
-`component "/build-environment/dnf"` lists the dnf build environment from the library root. Every image on this base therefore builds with the dnf build environment. `workstation-2.kdl` does not need to list it.
+`build-environment.dnf` lists the dnf build environment from the library root. Every image on this base therefore builds with the dnf build environment. `workstation-2.kdl` does not need to list it.
 
 `filesystem`, `composefs`, `generic-image` and `admin-group` answer the questions that the installer asks of the base. A build's own `install` block replaces them.
 
@@ -513,7 +513,7 @@ buildc add component flatpak --in workstation-2
 ```kdl
 provides "flatpak" witness="/usr/bin/flatpak"
 
-component "/flatpak/install"
+install
 ```
 
 This is part of the `flatpak/install` manifest:

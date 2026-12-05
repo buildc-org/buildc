@@ -845,7 +845,7 @@ impl List {
                     if git_ignores(root, &[&file, &home]) {
                         issues.push(
                             Issue::new(
-                                format!("`component \"./{child}\"` reads a file that git ignores"),
+                                format!("`\"./{child}\"` reads a file that git ignores"),
                                 &Source::new(file.display().to_string(), ""),
                             )
                             .help(
@@ -874,7 +874,7 @@ impl List {
                 let path = root.join(name).display().to_string();
                 issues.push(
                     Issue::new(format!("nothing reads `{name}`"), &Source::new(&path, "")).help(
-                        format!("a build reads a file at the repository root when `builds` names it, as in `{stem} \"./{stem}\"`. A root file that a build reaches names another root file with `component \"./{stem}\"`"),
+                        format!("a build reads a file at the repository root when `builds` names it, as in `{stem} \"./{stem}\"`. A root file that a build reaches names another root file as `\"./{stem}\"`"),
                     ),
                 );
             }
@@ -1280,6 +1280,7 @@ impl List {
             image.entries.push(crate::model::image::Entry {
                 path: rel.to_string(),
                 home: at_root.map(|_| dir.clone()),
+                build: true,
                 ..Default::default()
             });
             image.file = format!("./{}", layout::under(root, &file).display());
@@ -1918,9 +1919,7 @@ fn declares_own(
         .unwrap_or_default();
     nodes.iter().any(|node| {
         let name = node.name().value();
-        crate::parse::image::is_manifest_node(name)
-            && !crate::parse::image::is_header(name)
-            && !crate::parse::tree::is_context(node)
+        crate::parse::image::is_manifest_node(name) && !crate::parse::image::is_header(name)
     }) || layout::has_content(&entry.dir(root))
 }
 
@@ -2891,7 +2890,7 @@ library { path "src" }
         let dir = root_repository("root-reached");
         std::fs::write(
             dir.join("one.kdl"),
-            "schema-version 1\n\nimage-base\n\ncomponent \"./shared\"\n",
+            "schema-version 1\n\nimage-base\n\n\"./shared\"\n",
         )
         .unwrap();
         std::fs::write(
@@ -2928,12 +2927,12 @@ library { path "src" }
         let dir = root_repository("root-chain");
         std::fs::write(
             dir.join("one.kdl"),
-            "schema-version 1\n\nimage-base\n\ncomponent \"./between\"\n",
+            "schema-version 1\n\nimage-base\n\n\"./between\"\n",
         )
         .unwrap();
         std::fs::write(
             dir.join("between.kdl"),
-            "schema-version 1\n\ncomponent \"./shared\"\n",
+            "schema-version 1\n\n\"./shared\"\n",
         )
         .unwrap();
         std::fs::write(
@@ -2970,7 +2969,7 @@ library { path "src" }
         let dir = root_repository("root-missing");
         std::fs::write(
             dir.join("one.kdl"),
-            "schema-version 1\n\nimage-base\n\ncomponent \"./missing\"\n",
+            "schema-version 1\n\nimage-base\n\n\"./missing\"\n",
         )
         .unwrap();
 
@@ -2986,7 +2985,7 @@ library { path "src" }
         let dir = root_repository("root-rooted");
         std::fs::write(
             dir.join("one.kdl"),
-            "schema-version 1\n\nimage-base\n\ncomponent \"/shared\"\n",
+            "schema-version 1\n\nimage-base\n\n\"/shared\"\n",
         )
         .unwrap();
         std::fs::write(
@@ -3012,7 +3011,7 @@ library { path "src" }
         let dir = root_repository("root-inline");
         std::fs::write(
             dir.join("one.kdl"),
-            "schema-version 1\n\nimage-base\n\ncomponent \"shared\" { packages \"htop\" }\n",
+            "schema-version 1\n\nimage-base\n\nshared { packages \"htop\" }\n",
         )
         .unwrap();
         std::fs::write(
@@ -3030,12 +3029,12 @@ library { path "src" }
         let dir = root_repository("root-syntax");
         std::fs::write(
             dir.join("one.kdl"),
-            "schema-version 1\n\nimage-base\n\ncomponent \"./between\"\n",
+            "schema-version 1\n\nimage-base\n\n\"./between\"\n",
         )
         .unwrap();
         std::fs::write(
             dir.join("between.kdl"),
-            "schema-version 1\n\ncomponent \"./shared\"\npackages \"htop\n",
+            "schema-version 1\n\n\"./shared\"\npackages \"htop\n",
         )
         .unwrap();
         std::fs::write(
@@ -3054,7 +3053,7 @@ library { path "src" }
         let dir = root_repository("root-ignored");
         std::fs::write(
             dir.join("one.kdl"),
-            "schema-version 1\n\nimage-base\n\ncomponent \"./shared\"\n",
+            "schema-version 1\n\nimage-base\n\n\"./shared\"\n",
         )
         .unwrap();
         std::fs::write(

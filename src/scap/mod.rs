@@ -1232,7 +1232,7 @@ mod tests {
             &root,
             &[(
                 "example",
-                "conforms \"standard\"\ncomponent \"/\" {\n    base-image {\n        centos\n    }\n}\n",
+                "conforms \"standard\"\nbase-image {\n        centos\n    }\n",
             )],
         );
         let base = |content: &str| {

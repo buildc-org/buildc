@@ -1,8 +1,6 @@
 schema-version 1
 
-component "/" {
-    base-image {
-        fedora-bootc-44
-    }
-    uki { trust "shim" }
+base-image {
+    fedora-bootc-44
 }
+uki { trust "shim" }

@@ -17,7 +17,7 @@ pub fn is_name(name: &str) -> bool {
 }
 
 pub fn is_segment(segment: &str) -> bool {
-    segment.split('.').all(is_name_part) && segment.starts_with(|c: char| c.is_ascii_lowercase())
+    is_name(segment)
 }
 
 fn is_name_part(part: &str) -> bool {
@@ -25,6 +25,11 @@ fn is_name_part(part: &str) -> bool {
         && part
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// A variant name may hold dots because it names one directory below `variants/` and not a component path.
+pub fn is_variant(name: &str) -> bool {
+    name.split('.').all(is_name_part) && name.starts_with(|c: char| c.is_ascii_lowercase())
 }
 
 pub fn is_local_path(path: &str) -> bool {
@@ -286,6 +291,8 @@ pub struct Entry {
     pub inline: Option<Inline>,
     pub held: Option<Held>,
     pub home: Option<std::path::PathBuf>,
+    /// This entry is the build component that the image definition names.
+    pub build: bool,
 }
 
 impl Entry {
@@ -309,6 +316,7 @@ impl Entry {
             inline: self.inline.clone(),
             held: self.held.clone(),
             home: self.home.clone(),
+            build: self.build,
         }
     }
 }
@@ -713,6 +721,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_variant_name_may_hold_a_dot_and_a_component_path_may_not() {
+        assert!(is_variant("v1.0"));
+        assert!(is_variant("lean"));
+        assert!(!is_variant(".lean"));
+        assert!(!is_variant("Lean"));
+        assert!(!is_segment("v1.0"));
+        assert!(!is_local_path("foo.bar"));
+    }
+
+    #[test]
     fn a_build_publishes_under_its_registry_unless_publish_holds_a_reference() {
         let target = |publish: Option<&str>, registry: Option<&str>| Target {
             image: "work".into(),
@@ -744,7 +762,7 @@ mod tests {
         assert!(!is_local_path("desktop@1/kde"));
         assert!(!is_local_path("Browser"));
         assert!(!is_local_path("/browser"));
-        assert!(is_local_path("images/workstation.image"));
+        assert!(!is_local_path("images/workstation.image"));
         assert!(!is_local_path(".hidden"));
         assert!(!is_local_path("a..b"));
     }

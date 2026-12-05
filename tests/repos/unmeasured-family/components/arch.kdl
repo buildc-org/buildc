@@ -1,7 +1,5 @@
 schema-version 1
 
-component "/" {
-    base-image {
-        arch-bootc-latest
-    }
+base-image {
+    arch-bootc-latest
 }

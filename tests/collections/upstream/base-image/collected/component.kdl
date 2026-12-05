@@ -10,6 +10,4 @@ base "example.invalid/collected:1" {
     admin-group "wheel"
     bootloader "grub2"
 }
-component "/" {
-    fedora-family
-}
+fedora-family

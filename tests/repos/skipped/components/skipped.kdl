@@ -1,16 +1,14 @@
 schema-version 1
 
-component "/" {
-    base-image {
-        bazzite-stable
-    }
+base-image {
+    bazzite-stable
+}
 
-    apps {
-        flatpak variant="beta" {
-            system-wide #false
-        }
+apps {
+    flatpak variant="beta" {
+        system-wide #false
     }
-    apps {
-        browser
-    }
+}
+apps {
+    browser
 }

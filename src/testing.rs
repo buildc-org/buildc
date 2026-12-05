@@ -9,13 +9,7 @@ pub(crate) fn image_file(root: &Path, build: &str) -> PathBuf {
 pub(crate) fn images(root: &Path, images: &[(&str, &str)]) {
     let mut builds = String::new();
     for (build, body) in images {
-        let body = match body.is_empty() || body.contains("component \"") {
-            true => body.to_string(),
-            false => {
-                let tree: String = body.lines().map(|line| format!("    {line}\n")).collect();
-                format!("component \"/\" {{\n{tree}}}\n")
-            }
-        };
+        let body = body.to_string();
         crate::init::put(
             &image_file(root, build),
             &format!("schema-version 1\n\n{body}"),

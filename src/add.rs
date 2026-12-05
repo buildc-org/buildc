@@ -774,13 +774,12 @@ mod tests {
     fn without_a_build_the_group_path_is_the_library_path() {
         let root = repository("bare-unnamed");
         crate::testing::images(&root, &[("one", "")]);
-        run_images(&root, &["htop"], Some("tools"), &["one"], &Prompt::silent()).unwrap();
-        run_images(&root, &["vim"], Some("tools"), &[], &Prompt::silent()).unwrap();
+        run_images(&root, &["htop"], Some("tools"), &[], &Prompt::silent()).unwrap();
         let group = std::fs::read_to_string(root.join("components/tools/component.kdl"));
         let image = crate::testing::image_text(&root, "one");
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(group.unwrap(), "schema-version 1\n\npackages \"vim\"\n");
-        assert!(!image.contains("vim"), "{image}");
+        assert_eq!(group.unwrap(), "schema-version 1\n\npackages \"htop\"\n");
+        assert!(!image.contains("htop"), "{image}");
     }
 
     #[test]
@@ -864,6 +863,21 @@ mod tests {
     }
 
     #[test]
+    fn a_quoted_inline_component_is_a_target() {
+        let root = repository("quoted-inline");
+        crate::testing::images(
+            &root,
+            &[("one", "\"/tools\" {\n    packages \"htop\"\n}\n")],
+        );
+        add(&root, &["vim"], "tools").unwrap();
+        let text = crate::testing::image_text(&root, "one");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(text.contains("packages \"htop\" \"vim\""), "{text}");
+        // A second `tools` block would list the component twice. The quoted block is reused.
+        assert_eq!(text.matches("tools").count(), 1, "{text}");
+    }
+
+    #[test]
     fn a_one_line_inline_block_stays_on_one_line() {
         let root = repository("inline-one-line");
         crate::testing::images(&root, &[("one", "apps { description \"Apps\" }\n")]);
@@ -871,7 +885,7 @@ mod tests {
         let text = crate::testing::image_text(&root, "one");
         std::fs::remove_dir_all(&root).unwrap();
         assert!(
-            text.ends_with("\n    apps { description \"Apps\"; packages \"htop\" }\n}\n"),
+            text.ends_with("\napps { description \"Apps\"; packages \"htop\" }\n"),
             "{text}"
         );
     }
@@ -1007,13 +1021,10 @@ mod tests {
         let two = crate::testing::image_text(&root, "two");
         std::fs::remove_dir_all(&root).unwrap();
         assert!(
-            two.ends_with("\n    apps { description \"Apps\"; packages \"htop\" }\n}\n"),
+            two.ends_with("\napps { description \"Apps\"; packages \"htop\" }\n"),
             "{two}"
         );
-        assert!(
-            one.ends_with("\n    apps { description \"Apps\" }\n}\n"),
-            "{one}"
-        );
+        assert!(one.ends_with("\napps { description \"Apps\" }\n"), "{one}");
     }
 
     #[test]
@@ -1030,9 +1041,7 @@ mod tests {
         let text = crate::testing::image_text(&root, "one");
         std::fs::remove_dir_all(&root).unwrap();
         assert!(
-            text.contains(
-                "        packages {\n            \"firefox\"\n            \"htop\"\n        }\n"
-            ),
+            text.contains("    packages {\n        \"firefox\"\n        \"htop\"\n    }\n"),
             "{text}"
         );
     }

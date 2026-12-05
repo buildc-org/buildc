@@ -1,7 +1,5 @@
 schema-version 1
 
-component "/" {
-    base-image {
-        fedora-bootc-44
-    }
+base-image {
+    fedora-bootc-44
 }

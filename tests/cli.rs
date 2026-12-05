@@ -37,18 +37,24 @@ fn generate_leaves_the_image_file_byte_identical() {
         ),
         (
             "components/checked.kdl",
-            "schema-version 1\n\ncomponent \"/\" {\n    base-image {\n        example\n    }\n    consumer\n}\n",
+            "schema-version 1\n\nbase-image {\n    example\n}\nconsumer\n",
         ),
         (
             "components/consumer/component.kdl",
-            "schema-version 1\nrequires \"tool\"\ncomponent \"/\" { one; }\n",
+            "schema-version 1\nrequires \"tool\"\none\n",
         ),
         (
             "components/base-image/example/component.kdl",
             "schema-version 1\nbase \"example\"\nprovides \"rpm\" \"fedora\"\n",
         ),
-        ("components/one/component.kdl", "schema-version 1\nprovides \"tool\"\n"),
-        ("components/two/component.kdl", "schema-version 1\nprovides \"tool\"\n"),
+        (
+            "components/one/component.kdl",
+            "schema-version 1\nprovides \"tool\"\n",
+        ),
+        (
+            "components/two/component.kdl",
+            "schema-version 1\nprovides \"tool\"\n",
+        ),
     ];
     for (path, text) in files {
         let at = root.join(path);

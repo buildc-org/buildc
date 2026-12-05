@@ -2,7 +2,7 @@ use crate::error::Error;
 use crate::layout;
 use crate::model::image::{Image, List};
 use crate::parse::component::Summary;
-use crate::parse::declaration::{append, append_inside, placed, wrap};
+use crate::parse::declaration::{append, append_inside, wrap};
 use crate::parse::local::{Listed, Place};
 use common::prompt::Prompt;
 use common::ui::tree::Change;
@@ -45,6 +45,7 @@ struct Reference {
     library: Option<String>,
     written: Option<String>,
     pin: Option<String>,
+    requires: Vec<String>,
 }
 
 struct Owed {
@@ -167,6 +168,7 @@ impl Add {
                         (true, Some(pin)) => Some(pinned(list, offer, pin)?),
                         _ => None,
                     },
+                    requires: offer.declares.requires.clone(),
                 })
             })
             .collect::<Result<_, Error>>()?;
@@ -204,6 +206,7 @@ impl Add {
                 library: library.clone(),
                 written: written(list, &target.listed, &offer)?,
                 pin: pin.clone(),
+                requires: Vec::new(),
             });
         }
         Ok(Self {
@@ -279,29 +282,35 @@ impl Add {
                 kept.push((file.clone(), text));
             }
             let below = relative(&target.context, &reference.path);
-            let (mut chain, _) = placed(below.is_some(), below.unwrap_or(&reference.path), "");
+            let (mut chain, leaf_name, carried) = form(&list, &target, reference, below)?;
+            let chain_refs: Vec<&str> = chain.iter().map(String::as_str).collect();
             let (held, inherited) = match &target.place {
-                Place::Directory { .. } => crate::parse::declaration::held(&file, &chain)?,
+                Place::Directory { .. } => crate::parse::declaration::held(&file, &chain_refs)?,
                 Place::Inline { .. } => (0, None),
             };
-            let parent = parent(&list, &target, reference, &chain, held)?;
+            let parent = parent(&list, &target, reference, &chain_refs, held)?;
             let inherited = parent
                 .as_ref()
                 .map(|(_, library)| library.clone())
                 .or(inherited);
             let mut props = String::new();
-            if let Some(library) = leaf_library(&list, reference, inherited)? {
+            let library = leaf_library(&list, reference, inherited)?
+                .or_else(|| carried.as_ref().and_then(|shown| shown.library.clone()));
+            if let Some(library) = library {
                 props.push_str(&format!(" library=\"{library}\""));
             }
-            if let Some(pin) = &reference.pin {
+            let pin = reference
+                .pin
+                .as_ref()
+                .or_else(|| carried.as_ref().and_then(|shown| shown.pin.as_ref()));
+            if let Some(pin) = pin {
                 props.push_str(&format!(" pin=\"{pin}\""));
             }
-            let (_, leaf) = placed(below.is_some(), below.unwrap_or(&reference.path), &props);
-            let carried;
+            let leaf = format!("{leaf_name}{props}");
             if let Some((at, library)) = parent {
-                carried = format!("{} library=\"{library}\"", chain[at]);
-                chain[at] = &carried;
+                chain[at] = format!("{} library=\"{library}\"", chain[at]);
             }
+            let chain: Vec<&str> = chain.iter().map(String::as_str).collect();
             match &target.place {
                 Place::Directory { .. } => append(&file, &chain, &leaf)?,
                 Place::Inline { node, .. } => append_inside(&file, *node, &wrap(&chain, &leaf))?,
@@ -701,6 +710,92 @@ fn written(list: &List, target: &Listed, offer: &Offer) -> Result<Option<String>
     }
 }
 
+/// The block names that a reference opens above its leaf, the leaf's written name,
+/// and the listed node a dotted prefix already holds.
+fn form(
+    list: &List,
+    target: &Listed,
+    reference: &Reference,
+    below: Option<&str>,
+) -> Result<
+    (
+        Vec<String>,
+        String,
+        Option<crate::parse::declaration::Shown>,
+    ),
+    String,
+> {
+    let name = below.unwrap_or(&reference.path);
+    let segments: Vec<&str> = name.split('/').filter(|part| !part.is_empty()).collect();
+    let rooted = below.is_none() && !target.context.is_empty();
+    let mut chain: Vec<String> = Vec::new();
+    let mut carried = None;
+    for at in 0..segments.len().saturating_sub(1) {
+        let prefix = segments[..=at].join("/");
+        if let Some(shown) = crate::parse::declaration::shown(target.place.file(), &prefix) {
+            if shown.name.contains('.') && !shown.name.starts_with('/') {
+                carried = Some(shown);
+                break;
+            }
+        }
+        if !opens(list, target, reference, below, &prefix)? {
+            break;
+        }
+        // A rooted reference is quoted on its first block because a bare name would read the receiving component's directory first.
+        chain.push(match chain.is_empty() && rooted {
+            true => format!("/{prefix}"),
+            false => segments[at].to_string(),
+        });
+    }
+    let leaf = match chain.is_empty() && rooted && carried.is_none() {
+        true => format!("/{}", segments.join("/")),
+        false => segments[chain.len()..].join("."),
+    };
+    Ok((chain, leaf, carried))
+}
+
+fn opens(
+    list: &List,
+    target: &Listed,
+    reference: &Reference,
+    below: Option<&str>,
+    prefix: &str,
+) -> Result<bool, String> {
+    if crate::parse::declaration::lists_path(target.place.file(), prefix) {
+        return Ok(true);
+    }
+    let local = match below {
+        Some(_) => crate::parse::tree::join(&target.context, prefix),
+        None => prefix.to_string(),
+    };
+    let Some(components) = list
+        .resolver
+        .components_folder(reference.library.as_deref())
+    else {
+        return Ok(false);
+    };
+    let mut dir = components.join(&local);
+    // A prefix is tested at either place because a bare name reads the component's directory first and the library root second.
+    if !dir.is_dir() && local != prefix {
+        dir = components.join(prefix);
+    }
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    if !layout::is_component(&dir) {
+        return Ok(true);
+    }
+    let summary = crate::parse::component::summary(&layout::manifest_at(&dir), prefix);
+    // A component on the path opens a block only when it provides something the added component requires.
+    // The block lists that parent as well as the child.
+    Ok(summary.provides.iter().any(|name| {
+        reference
+            .requires
+            .iter()
+            .any(|want| crate::resolve::meets(name, want))
+    }))
+}
+
 fn parent(
     list: &List,
     target: &Listed,
@@ -714,9 +809,7 @@ fn parent(
         false => target.context.clone(),
     };
     for (at, link) in chain.iter().enumerate() {
-        if *link == crate::parse::image::ROOT {
-            continue;
-        }
+        let link = link.trim_start_matches('/');
         path = crate::parse::tree::join(&path, link);
         if at < held {
             continue;
@@ -724,7 +817,7 @@ fn parent(
         let settled = match list.resolver.resolve(&path, None, rooted, None) {
             Ok(held) => held.map(|held| held.library) == reference.library,
             Err(crate::resolve::library::Unresolved::Ambiguous(_)) => false,
-            // A segment that no library holds is a context and needs no `library=`.
+            // An absent path carries no library because it is an organising segment.
             Err(
                 crate::resolve::library::Unresolved::Absent { .. }
                 | crate::resolve::library::Unresolved::Undeclared(_),
@@ -828,6 +921,21 @@ fn owed(list: &List, targets: &[Target], offers: &[Offer], placed: &[(usize, usi
     out
 }
 
+fn missing(owed: &[Owed], offers: &[Offer], targets: &[Target], reason: &str) -> Error {
+    let needs: Vec<String> = owed
+        .iter()
+        .map(|owed| {
+            format!(
+                "`{}` requires `{}` in `{}`",
+                offers[owed.by].shown(),
+                owed.want,
+                targets[owed.target].listed.path
+            )
+        })
+        .collect();
+    Error::Operation(format!("{reason}: {}", needs.join(", ")))
+}
+
 fn settle(
     owed: &[Owed],
     offers: &[Offer],
@@ -876,8 +984,16 @@ fn settle(
             preferred[at]
         )));
     }
-    if owed.is_empty() || !(dependencies || prompt.asks()) {
+    if owed.is_empty() {
         return Ok(Vec::new());
+    }
+    if !dependencies && !prompt.asks() {
+        return Err(missing(
+            owed,
+            offers,
+            targets,
+            "Pass `--dependencies` to add them",
+        ));
     }
     if !dependencies {
         say(&format!("{}\n", crate::copy::REQUIRED));
@@ -906,7 +1022,12 @@ fn settle(
             crate::copy::YES,
             crate::copy::NO,
         )? {
-            return Ok(Vec::new());
+            return Err(missing(
+                owed,
+                offers,
+                targets,
+                "nothing is added, because the required components were declined",
+            ));
         }
     }
     for (at, owed) in owed.iter().enumerate() {
@@ -1048,7 +1169,7 @@ mod tests {
             ),
             (
                 "components/ws.kdl",
-                "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ncomponent \"/\" {\n    desktop\n}\n",
+                "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\n",
             ),
             ("components/desktop/component.kdl", "schema-version 1\n"),
             ("shelf/desktop/extras/component.kdl", "schema-version 1\n"),
@@ -1093,7 +1214,7 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             text,
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ncomponent \"/\" {\n    desktop\n    hardware {\n        nvidia\n    }\n}\n"
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\n\nhardware {\n    nvidia\n}\n"
         );
     }
 
@@ -1102,7 +1223,7 @@ mod tests {
         let root = repo("yield-path");
         crate::init::put(
             &root.join("components/ws.kdl"),
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ncomponent \"/\" {\n    podman\n}\n",
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\npodman\n",
         )
         .unwrap();
         crate::init::put(
@@ -1156,7 +1277,7 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             text,
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ncomponent \"/\" {\n    desktop\n    hardware {\n        nvidia {\n            cuda\n        }\n    }\n}\n"
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\n\nhardware {\n    nvidia.cuda\n}\n"
         );
     }
 
@@ -1196,14 +1317,14 @@ mod tests {
     fn a_new_parent_segment_takes_the_library_of_the_chosen_component() {
         let root = two_tools(
             "parent-new",
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ncomponent \"/\" {\n    desktop\n}\n",
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\n",
         );
         add_from(&root, "tools/podman", "up").unwrap();
         let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             text,
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ncomponent \"/\" {\n    desktop\n    tools library=\"up\" {\n        podman\n    }\n}\n"
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\ntools.podman library=\"up\"\n"
         );
     }
 
@@ -1211,14 +1332,14 @@ mod tests {
     fn a_listed_parent_segment_keeps_its_library_and_takes_the_child() {
         let root = two_tools(
             "parent-listed",
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ncomponent \"/\" {\n    desktop\n    tools library=\"shelf\"\n}\n",
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\ntools library=\"shelf\"\n",
         );
         add_from(&root, "tools/podman", "up").unwrap();
         let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             text,
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ncomponent \"/\" {\n    desktop\n    tools library=\"shelf\" {\n        podman library=\"up\"\n    }\n}\n"
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\ntools library=\"shelf\" {\n    podman library=\"up\"\n}\n"
         );
     }
 
@@ -1226,7 +1347,7 @@ mod tests {
     fn a_child_below_a_listed_parent_names_the_library_the_parent_does_not() {
         let root = two_tools(
             "parent-inherited",
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ncomponent \"/\" {\n    desktop\n    tools library=\"up\"\n}\n",
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\ntools library=\"up\"\n",
         );
         // Only `shelf` now holds `tools/podman` and the parent segment still names `up`.
         std::fs::remove_dir_all(root.join("up/tools/podman")).unwrap();
@@ -1235,7 +1356,7 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             text,
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ncomponent \"/\" {\n    desktop\n    tools library=\"up\" {\n        podman library=\"shelf\"\n    }\n}\n"
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\ntools library=\"up\" {\n    podman library=\"shelf\"\n}\n"
         );
     }
 
@@ -1265,6 +1386,29 @@ mod tests {
             !offered.iter().any(|path| path.contains("library")),
             "{offered:?}"
         );
+    }
+
+    #[test]
+    fn a_listed_dotted_prefix_takes_the_child_without_a_second_listing() {
+        let root = repo("dotted-listed");
+        crate::init::put(
+            &root.join("components/ws.kdl"),
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\nhardware.nvidia\n",
+        )
+        .unwrap();
+        crate::init::put(
+            &root.join("shelf/hardware/nvidia/cuda/component.kdl"),
+            "schema-version 1\n",
+        )
+        .unwrap();
+        add(&root, "hardware/nvidia/cuda", &[], None).unwrap();
+        let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
+        let loaded = loaded(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(text.contains("hardware.nvidia\n"), "{text}");
+        assert!(text.contains("hardware {\n    nvidia.cuda\n}\n"), "{text}");
+        assert!(!text.contains("nvidia {\n        cuda\n    }\n"), "{text}");
+        assert!(loaded.is_ok(), "{:?}", loaded.err());
     }
 
     #[test]
@@ -1306,7 +1450,7 @@ mod tests {
         let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
         assert!(refused);
-        assert!(text.contains("    flat {\n        b\n    }\n"), "{text}");
+        assert!(text.contains("flat {\n    b\n}\n"), "{text}");
         assert!(!text.contains("        a\n"), "{text}");
     }
 
@@ -1332,7 +1476,7 @@ mod tests {
             .unwrap();
         let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(text.contains("    flat {\n        b\n    }\n"), "{text}");
+        assert!(text.contains("flat {\n    b\n}\n"), "{text}");
         assert!(!text.contains("        a\n"), "{text}");
     }
 
@@ -1360,7 +1504,7 @@ mod tests {
             .unwrap();
         let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(text.contains("    flat {\n        b\n    }\n"), "{text}");
+        assert!(text.contains("flat {\n    b\n}\n"), "{text}");
         assert!(!text.contains("        a\n"), "{text}");
     }
 }

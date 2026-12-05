@@ -1,13 +1,11 @@
 schema-version 1
 
-component "/" {
-    base-image {
-        fedora-44
-    }
+base-image {
+    fedora-44
+}
 
-    fedora-family
+fedora-family
 
-    tool {
-        hello
-    }
+tool {
+    hello
 }

@@ -87,9 +87,13 @@ pub(crate) const INSTALL_ADMIN_GROUP: Node = Node::new("admin-group", "The group
 
 #[rustfmt::skip]
 pub(crate) const INSTALL: Node = Node::new("install", "What the installer lays down where the build's answer differs from the base's.")
-    .about("The block answers the install questions that the base leaves open, and its \
+    .about("The block answers the install questions that the base leaves open and its \
         answers replace the base's. If neither the base nor a UKI seal settles an answer, \
-        then the build has no install media unless the block gives it.")
+        then the build has no install media unless the block gives it. A UKI chain settles \
+        `filesystem`, `composefs`, `generic-image` and `bootloader`. A UKI build may leave \
+        these rows out or declare them as `filesystem \"btrfs\"`, `composefs #true`, \
+        `generic-image #true` and `bootloader \"systemd\"`. A row that disagrees with the \
+        UKI chain is refused. The UKI chain does not settle `admin-group`.")
     .scaffolds(&["bootloader"])
     .arg(Arg::None, Say::new("`install` takes no argument", "the declarations belong in the block",
         "`install { filesystem \"btrfs\" }`"))

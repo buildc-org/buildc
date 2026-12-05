@@ -2,7 +2,14 @@ schema-version 1
 name "UKI"
 builds default="shim" {
     shim
-    db
+    db {
+        install {
+            filesystem "btrfs"
+            composefs #true
+            generic-image #true
+            bootloader "systemd"
+        }
+    }
     plain
 }
 

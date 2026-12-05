@@ -206,7 +206,10 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": true,
       "allows": [],
-      "layout": null,
+      "layout": {
+        "filesystem": "btrfs",
+        "bootloader": "systemd"
+      },
       "base": {
         "path": "base-image/fedora-bootc-44",
         "defined": null,

@@ -212,7 +212,7 @@ Accepts: *string*
 
 #### `install` (optional)
 
-The block answers the install questions that the base leaves open, and its answers replace the base's. If neither the base nor a UKI seal settles an answer, then the build has no install media unless the block gives it.
+The block answers the install questions that the base leaves open and its answers replace the base's. If neither the base nor a UKI seal settles an answer, then the build has no install media unless the block gives it. A UKI chain settles `filesystem`, `composefs`, `generic-image` and `bootloader`. A UKI build may leave these rows out or declare them as `filesystem "btrfs"`, `composefs #true`, `generic-image #true` and `bootloader "systemd"`. A row that disagrees with the UKI chain is refused. The UKI chain does not settle `admin-group`.
 
 ```kdl
 builds default="workstation" {

@@ -84,30 +84,28 @@ fn access(root: &Path, opts: &Options) -> Access {
     if opts.image.is_some() {
         return Access::default();
     }
-    let list = crate::model::image::List::load(root).0;
+    let list = crate::load(root).list;
     let Some(target) = target(&list, opts) else {
         return Access::default();
     };
     let Some((_, entries)) = crate::emit::plan::of_target(&list, &target.to_string()) else {
         return Access::default();
     };
-    let dirs: Vec<_> = entries.iter().map(|entry| entry.path.clone()).collect();
-    let disk = crate::parse::disk::Disk::scan(root);
-    let keys: Vec<_> = disk
-        .keys
-        .get("ssh")
-        .into_iter()
-        .flatten()
-        .filter(|(dir, _)| dirs.contains(dir))
-        .map(|(_, key)| key)
-        .collect();
-    let existing: Vec<_> = keys
+    let components: Vec<_> = entries
         .iter()
+        .filter_map(|entry| entry.component.as_ref())
+        .collect();
+    let existing: Vec<_> = components
+        .iter()
+        .flat_map(|component| &component.keys)
+        .filter(|key| key.kind == "ssh")
         .map(|key| crate::layout::public_key(root, &key.public))
         .filter(|path| crate::layout::nonempty(path))
         .collect();
     Access {
-        login: dirs.iter().any(|dir| imports_passwords(root, dir)),
+        login: components
+            .iter()
+            .any(|component| imports_passwords(&component.home)),
         ssh_key: match existing.as_slice() {
             [path] => Some(path.display().to_string()),
             _ => None,
@@ -115,8 +113,8 @@ fn access(root: &Path, opts: &Options) -> Access {
     }
 }
 
-fn imports_passwords(root: &Path, component: &str) -> bool {
-    let mut dirs = vec![crate::layout::component(root, component).join(crate::layout::OVERLAY)];
+fn imports_passwords(home: &Path) -> bool {
+    let mut dirs = vec![home.join(crate::layout::OVERLAY)];
     while let Some(dir) = dirs.pop() {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
@@ -386,6 +384,64 @@ mod tests {
             assert_eq!(installer(&root, build, kind, &opts(None)), None);
         }
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_login_components_key_and_password_overlay_reach_access_from_its_library() {
+        let root =
+            std::env::temp_dir().join(format!("buildc-vm-held-login.{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let files = [
+            (
+                "repo.kdl",
+                "schema-version 1\n\nlibraries default=\"me\" {\n    local {\n        me { source \".\" }\n        shelf { source \"shelf\" }\n    }\n}\n\nbuilds {\n    ws\n}\n",
+            ),
+            (
+                "components/ws.kdl",
+                "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\nlogin\n",
+            ),
+            (
+                "shelf/login/component.kdl",
+                "schema-version 1\n\nkey \"ssh\" {\n    generator \"ssh-keygen\"\n    public \"/usr/lib/buildc/authorized_keys\"\n    private \"id_ed25519\"\n}\n",
+            ),
+        ];
+        for (path, text) in files {
+            crate::init::put(&root.join(path), text).unwrap();
+        }
+        let opts = Options {
+            target: None,
+            image: None,
+            tag: None,
+            ram: None,
+            rebuild: false,
+        };
+        let declared = access(&root, &opts);
+        assert!(!declared.login, "no password overlay is shipped yet");
+        assert!(declared.ssh_key.is_none(), "no key is written yet");
+        crate::init::put(
+            &root.join(
+                "shelf/login/files/usr/lib/systemd/system/systemd-sysusers.service.d/login.conf",
+            ),
+            "[Service]\nImportCredential=passwd.hashed-password.*\n",
+        )
+        .unwrap();
+        crate::init::put(
+            &crate::layout::public_key(&root, "/usr/lib/buildc/authorized_keys"),
+            "ssh-ed25519 AAAA test\n",
+        )
+        .unwrap();
+        let held = access(&root, &opts);
+        assert!(
+            held.login,
+            "the login component's password overlay lives in the shelf library \
+             and access must read it there"
+        );
+        assert!(
+            held.ssh_key.is_some(),
+            "the login component's ssh key lives in the shelf library \
+             and access must read it there"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

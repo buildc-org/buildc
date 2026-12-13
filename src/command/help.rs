@@ -322,7 +322,7 @@ pub(super) const ADD_COMPONENT_NOTES: &str = r#"> [!NOTE]
 > component that would satisfy it."#;
 
 pub(super) const ADD_PLUGIN: &str = r#"Enables a plugin from a declared library. The command writes the plugin's node
-in `plugins` in `repo.kdl` with `library=` and `version=`, records the plugin in
+in `plugins` in `repo.kdl` with the library and version that apply, records the plugin in
 `repo.lock.kdl`, and pulls the plugin's images by their digests.
 
 It asks for:

@@ -43,9 +43,9 @@ const LOCKED: Node = Node::new("component",
 
 #[rustfmt::skip]
 const BUILD: Node = Node::new("build", "The remote components of one build.")
-    .example("\"workstation\"").minimal()
+    .example("\"build-name\"").minimal()
     .arg(Arg::Str, Say::new("`build` needs the name of a build", "no name given",
-        "`build \"workstation\"`, a name in `builds` in `repo.kdl`"))
+        "`build \"build-name\"`, a name in `builds` in `repo.kdl`"))
     .unique(Say::new("`{}` is locked twice", "a second block would disagree",
         "the lock holds one block for each build; run `buildc generate` to rewrite it"))
     .children(&[LOCKED], Say::new("unknown node `{}` in a build's lock", "not part of the schema",
@@ -54,9 +54,9 @@ const BUILD: Node = Node::new("build", "The remote components of one build.")
 #[rustfmt::skip]
 const PLUGIN: Node = Node::new("plugin",
     "One plugin from a remote library, or one local plugin that names an image by its tag.")
-    .example("\"disk\" library=\"buildc\" source=\"https://github.com/buildc-org/library\" commit=\"0123456789abcdef0123456789abcdef01234567\" content=\"sha256:…\"").minimal()
+    .example("\"plugin-name\" library=\"buildc\" source=\"https://github.com/buildc-org/library\" commit=\"0123456789abcdef0123456789abcdef01234567\" content=\"sha256:…\"").minimal()
     .arg(Arg::Str, Say::new("`plugin` needs the name of the plugin", "no name given",
-        "`plugin \"disk\"`, the name in its library"))
+        "`plugin \"plugin-name\"`, the name in its library"))
     .unique(Say::new("`{}` is locked twice", "a second entry would disagree",
         "the lock holds one entry for each plugin; run `buildc generate` to rewrite it"))
     .props(&[
@@ -80,7 +80,7 @@ const PLUGIN: Node = Node::new("plugin",
         "a plugin entry takes `library`, `source`, `commit` and `content`"))
     .children(&[
         Node::new("image", "One image that the plugin or an enabled child runs.")
-            .example("\"ghcr.io/buildc-org/disk:1\" digest=\"sha256:…\"")
+            .example("\"ghcr.io/example/tool:1\" digest=\"sha256:…\"")
             .arg(Arg::Str, Say::new("`image` needs a reference", "no image given", ""))
             .props(&[
                 Prop { name: "digest", kind: Kind::Str,
@@ -91,7 +91,7 @@ const PLUGIN: Node = Node::new("plugin",
                 "a locked image takes `digest`")),
         Node::new("access", "The access of a remote plugin that the user agreed to.")
             .about("A child's entry starts with the child's name.")
-            .example("\"writes out/\" \"kvm\" \"image-builder: root\"")
+            .example("\"writes out/\" \"kvm\" \"child: root\"")
             .arg(Arg::Strs, Say::new("`access` needs its entries", "no entry given", ""))
             .once("a plugin's lock holds one `access` list"),
     ], Say::new("unknown node `{}` in a plugin's lock", "not part of the schema",

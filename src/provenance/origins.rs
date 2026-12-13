@@ -36,9 +36,9 @@ const COPIED: Node = Node::new("component",
 #[rustfmt::skip]
 const COPIED_PLUGIN: Node = Node::new("plugin",
     "One copy in this folder of plugins, by its name in the library it was copied from.")
-    .example("\"disk\" pin=\"0123456789abcdef0123456789abcdef01234567\" hash=\"b6c232b0…\"")
+    .example("\"plugin-name\" pin=\"0123456789abcdef0123456789abcdef01234567\" hash=\"b6c232b0…\"")
     .arg(Arg::Str, Say::new("`plugin` needs the name of the plugin", "no name given",
-        "`plugin \"disk\"`, the name in the library it was copied from"))
+        "`plugin \"plugin-name\"`, the name in the library it was copied from"))
     .unique(Say::new("`{}` is recorded twice from one origin", "a second entry would disagree",
         "an origin holds one entry for each copy; run `buildc copy plugin` again to rewrite it"))
     .props(&[

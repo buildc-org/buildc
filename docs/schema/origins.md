@@ -74,7 +74,7 @@ One copy in this folder of plugins, by its name in the library it was copied fro
 
 ```kdl
 origin "https://github.com/buildc-org/library" {
-    plugin "disk" pin="0123456789abcdef0123456789abcdef01234567" hash="b6c232b0…"
+    plugin "plugin-name" pin="0123456789abcdef0123456789abcdef01234567" hash="b6c232b0…"
 }
 ```
 

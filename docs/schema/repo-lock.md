@@ -7,10 +7,10 @@ Location: The root of the repository.
 `buildc update` moves each unpinned remote component to the commit of its library `version` and records the commit. `buildc generate` records an entry that is missing and moves no entry. Every other command reads a remote component at the commit its entry records.
 
 ```kdl
-build "workstation" {
+build "build-name" {
     component "hardware/nvidia/cuda" library="stable" source="https://github.com/buildc-org/library" pin="v2" commit="0123456789abcdef0123456789abcdef01234567" content="sha256:…"
 }
-plugin "disk" library="buildc" source="https://github.com/buildc-org/library" commit="0123456789abcdef0123456789abcdef01234567" content="sha256:…"
+plugin "plugin-name" library="buildc" source="https://github.com/buildc-org/library" commit="0123456789abcdef0123456789abcdef01234567" content="sha256:…"
 ```
 
 | Field | Accepts | Description |
@@ -48,7 +48,7 @@ plugin "disk" library="buildc" source="https://github.com/buildc-org/library" co
 The remote components of one build.
 
 ```kdl
-build "workstation" {
+build "build-name" {
     component "hardware/nvidia/cuda" library="stable" source="https://github.com/buildc-org/library" pin="v2" commit="0123456789abcdef0123456789abcdef01234567" content="sha256:…"
 }
 ```
@@ -68,7 +68,7 @@ Accepts: *string*, then {&nbsp;[fields](#build-fields)&nbsp;}
 One remote component that the build reads, by its path in its library.
 
 ```kdl
-build "workstation" {
+build "build-name" {
     component "hardware/nvidia/cuda" library="stable" source="https://github.com/buildc-org/library" pin="v2" commit="0123456789abcdef0123456789abcdef01234567" content="sha256:…"
 }
 ```
@@ -90,7 +90,7 @@ Accepts: *string*
 One plugin from a remote library, or one local plugin that names an image by its tag.
 
 ```kdl
-plugin "disk" library="buildc" source="https://github.com/buildc-org/library" commit="0123456789abcdef0123456789abcdef01234567" content="sha256:…"
+plugin "plugin-name" library="buildc" source="https://github.com/buildc-org/library" commit="0123456789abcdef0123456789abcdef01234567" content="sha256:…"
 ```
 
 Accepts: *string*, then optionally {&nbsp;[fields](#plugin-fields)&nbsp;}
@@ -116,8 +116,8 @@ Accepts: *string*, then optionally {&nbsp;[fields](#plugin-fields)&nbsp;}
 One image that the plugin or an enabled child runs.
 
 ```kdl
-plugin "disk" library="buildc" source="https://github.com/buildc-org/library" commit="0123456789abcdef0123456789abcdef01234567" content="sha256:…" {
-    image "ghcr.io/buildc-org/disk:1" digest="sha256:…"
+plugin "plugin-name" library="buildc" source="https://github.com/buildc-org/library" commit="0123456789abcdef0123456789abcdef01234567" content="sha256:…" {
+    image "ghcr.io/example/tool:1" digest="sha256:…"
 }
 ```
 
@@ -134,8 +134,8 @@ Accepts: *string*
 A child's entry starts with the child's name.
 
 ```kdl
-plugin "disk" library="buildc" source="https://github.com/buildc-org/library" commit="0123456789abcdef0123456789abcdef01234567" content="sha256:…" {
-    access "writes out/" "kvm" "image-builder: root"
+plugin "plugin-name" library="buildc" source="https://github.com/buildc-org/library" commit="0123456789abcdef0123456789abcdef01234567" content="sha256:…" {
+    access "writes out/" "kvm" "child: root"
 }
 ```
 

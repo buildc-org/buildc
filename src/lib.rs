@@ -22,9 +22,12 @@ pub mod layout;
 pub mod media;
 pub mod model;
 pub mod parse;
+pub mod pipeline;
 pub(crate) mod planned;
+pub mod plugin;
 pub mod provenance;
 pub mod provider;
+pub mod publish;
 pub mod registry;
 pub mod report;
 pub mod resolve;
@@ -34,6 +37,7 @@ pub mod scap;
 pub mod set;
 pub mod setup;
 pub mod sys;
+pub mod update;
 pub mod upgrade;
 pub mod vm;
 
@@ -224,15 +228,10 @@ pub(crate) struct Loaded {
 }
 
 pub(crate) fn load(root: &Path) -> Loaded {
-    load_with(root, false)
+    load_following(root, resolve::library::Follow::Nothing)
 }
 
-/// An unpinned remote component reads at its library version and passes over its locked commit.
-pub(crate) fn load_following(root: &Path) -> Loaded {
-    load_with(root, true)
-}
-
-fn load_with(root: &Path, follow: bool) -> Loaded {
+pub(crate) fn load_following(root: &Path, follow: resolve::library::Follow) -> Loaded {
     let (mut list, mut issues) = List::load_following(root, follow);
     let mut ungoverned: Vec<String> = Vec::new();
     let context = context(&list, root);
@@ -242,7 +241,12 @@ fn load_with(root: &Path, follow: bool) -> Loaded {
         &crate::layout::components(root),
         &libraries.collector_names(),
     );
-    let index = provider::Index::scan(root, &list.libraries, &disk, false);
+    let mut index = provider::Index::scan(root, &list.libraries, &disk, false);
+    index.add_plugins(
+        &libraries.plugin_manifests(list.schema_version, &list.repo_src),
+        list.root_library.as_deref(),
+    );
+    plugin::requirements(&list.plugins, &index, &mut issues);
     provenance::origins::check(root, &list.libraries, &mut issues);
     provenance::repo_lock::check(root, &mut issues);
 
@@ -405,7 +409,8 @@ pub(crate) fn verify(
         .filter_map(|path| path.strip_prefix(root).map(Path::to_path_buf).ok())
         .filter(|path| !files.iter().any(|(emitted, _)| emitted == path))
         .filter(|path| !copies.iter().any(|copied| copied.path == *path))
-        .chain(resolve::workflow::orphans(root, files));
+        .chain(resolve::workflow::orphans(root, files))
+        .chain(crate::plugin::hook::orphans(root, files));
     for path in stale {
         let name = path.display().to_string();
         issues.push(
@@ -462,11 +467,16 @@ pub fn write_generated(
     files: &[(PathBuf, String)],
     copies: &[crate::emit::resolved::CopyFile],
 ) -> Result<(), String> {
+    // The record of plugin files sits in the generated folder. The orphans are read from the record before that folder is removed.
+    let unwritten = crate::plugin::hook::orphans(root, files);
     let dir = layout::generated(root);
     if dir.is_dir() {
         std::fs::remove_dir_all(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
     }
-    for path in resolve::workflow::orphans(root, files) {
+    for path in resolve::workflow::orphans(root, files)
+        .into_iter()
+        .chain(unwritten)
+    {
         let path = root.join(path);
         std::fs::remove_file(&path).map_err(|err| format!("{}: {err}", path.display()))?;
     }
@@ -563,7 +573,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let file = PathBuf::from("generated/one/Containerfile");
         let mut files = vec![(file.clone(), String::from("FROM scratch\n"))];
-        let manifest = emit::snapshot::file(&files, &[]);
+        let manifest = emit::snapshot::file(&files, &[], &[]);
         files.push(manifest);
         for (path, body) in files {
             let path = root.join(path);

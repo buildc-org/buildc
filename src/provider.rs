@@ -35,6 +35,7 @@ impl Provider {
 
 pub struct Index {
     held: Vec<Provider>,
+    plugins: Vec<Provider>,
     unread: Vec<Unread>,
     sourced: bool,
     unreached: Option<String>,
@@ -49,6 +50,7 @@ impl Index {
     pub fn local(root: &Path, sources: &[Collection], disk: &Disk) -> Self {
         Self {
             held: own(root, disk),
+            plugins: Vec::new(),
             unread: Vec::new(),
             sourced: !sources.is_empty(),
             unreached: None,
@@ -66,6 +68,7 @@ impl Index {
         out.extend(found);
         Self {
             held: out,
+            plugins: Vec::new(),
             unreached,
             unread: match fetch && reached {
                 true => Vec::new(),
@@ -154,16 +157,47 @@ impl Index {
     }
 
     pub fn of(&self, capability: &str) -> Vec<&Provider> {
-        self.held
+        providing(&self.held, capability)
+    }
+
+    pub fn plugins_of(&self, capability: &str) -> Vec<&Provider> {
+        self.plugins
             .iter()
             .filter(|held| {
-                crate::resolve::answers(
-                    &held.name,
-                    held.declares.provides.iter().map(String::as_str),
-                    capability,
-                )
+                held.declares
+                    .provides
+                    .iter()
+                    .any(|name| crate::resolve::meets(name, capability))
             })
             .collect()
+    }
+
+    pub fn add_plugins(
+        &mut self,
+        plugins: &[(Option<String>, crate::plugin::Plugin)],
+        root_library: Option<&str>,
+    ) {
+        for (library, plugin) in plugins {
+            // Only an extension provides a capability here. A backend provides one only when `repo.kdl` names that backend.
+            let provides = std::iter::once(plugin)
+                .chain(plugin.extensions())
+                .flat_map(|held| held.provides.iter().cloned())
+                .collect();
+            self.plugins.push(Provider {
+                owner: Some(
+                    library
+                        .as_deref()
+                        .unwrap_or(crate::resolve::library::own_library(root_library))
+                        .to_string(),
+                ),
+                name: plugin.name.clone(),
+                here: library.is_none(),
+                declares: Summary {
+                    provides,
+                    ..Summary::default()
+                },
+            });
+        }
     }
 
     pub fn fitting(&self, capability: &str, present: &[impl AsRef<str>]) -> Vec<&Provider> {
@@ -263,6 +297,18 @@ fn own(root: &Path, disk: &Disk) -> Vec<Provider> {
         .collect()
 }
 
+fn providing<'a>(held: &'a [Provider], capability: &str) -> Vec<&'a Provider> {
+    held.iter()
+        .filter(|held| {
+            crate::resolve::answers(
+                &held.name,
+                held.declares.provides.iter().map(String::as_str),
+                capability,
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -271,6 +317,7 @@ pub(crate) mod tests {
     fn the_unsearched_note_names_each_library_and_its_fix() {
         let index = |unread: &[(&str, bool)], unreached: Option<&str>| Index {
             held: Vec::new(),
+            plugins: Vec::new(),
             unread: unread
                 .iter()
                 .map(|(name, remote)| Unread {

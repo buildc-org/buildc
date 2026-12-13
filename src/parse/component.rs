@@ -781,6 +781,16 @@ fn base_install(reference: &KdlNode, src: &Source) -> Option<crate::model::image
     Some(layout)
 }
 
+fn root_suffix(name: &str) -> (&str, Option<&str>) {
+    let last = name.rsplit('/').next().unwrap_or_default();
+    match last.split_once('.') {
+        Some((stem, suffix)) if !stem.is_empty() => {
+            (&name[..name.len() - suffix.len() - 1], Some(suffix))
+        }
+        _ => (name, None),
+    }
+}
+
 fn is_tree_path(path: &str) -> bool {
     let literal: Vec<&str> = path
         .split('/')
@@ -1161,16 +1171,16 @@ struct Place<'a> {
 pub(crate) fn root_imports(
     root: &Path,
     name: &str,
+    home: &Path,
     version: Option<u32>,
     repo_src: &Source,
-) -> Option<Vec<String>> {
-    let home = root.join(name);
-    let Ok(text) = std::fs::read_to_string(layout::manifest_at(&home)) else {
+) -> Option<Vec<(String, String)>> {
+    let Ok(text) = std::fs::read_to_string(layout::manifest_at(home)) else {
         return None;
     };
     let place = Place {
         path: name,
-        home: &home,
+        home,
         root,
         library: None,
         outside: true,
@@ -1193,8 +1203,8 @@ pub(crate) fn root_imports(
         component
             .imports
             .into_iter()
-            .filter(|import| import.root_file && import.inline.is_none())
-            .map(|import| import.path)
+            .filter(|import| import.inline.is_none())
+            .filter_map(|import| Some((import.path, import.root_file?)))
             .collect(),
     )
 }
@@ -2159,6 +2169,25 @@ impl Component {
     ) {
         for named in names(node) {
             let name = named.name.to_string();
+            let plugin = kind == "requires" && crate::plugin::is_capability(&name);
+            if plugin {
+                self.require_plugin(named.node, &name, named.span, src, issues);
+                continue;
+            }
+            if name.contains(':') && matches!(kind, "provides" | "removes") {
+                issues.push(
+                    Issue::new(
+                        format!("a component cannot provide or remove `{name}` because the name holds a colon"),
+                        src,
+                    )
+                    .at(named.span, "a name from outside the components")
+                    .help(
+                        "an enabled plugin provides its `plugin:` names to every image; a \
+                             component provides and removes names without a colon",
+                    ),
+                );
+                continue;
+            }
             check_capability(&name, named.span, src, issues);
             let decl = Decl {
                 name: name.clone(),
@@ -2234,6 +2263,31 @@ impl Component {
         }
     }
 
+    fn require_plugin(
+        &mut self,
+        node: &KdlNode,
+        name: &str,
+        span: Span,
+        src: &Source,
+        issues: &mut Issues,
+    ) {
+        for key in ["min", "prefer"] {
+            if prop(node, key).is_some() {
+                issues.push(
+                    Issue::new(format!("`{key}` has no meaning on `{name}`"), src)
+                        .at(span, "a plugin capability")
+                        .help("an enabled plugin provides the name to every image; require it by name alone"),
+                );
+            }
+        }
+        self.requires.push(Requirement {
+            name: name.to_string(),
+            span,
+            min: None,
+            prefer: None,
+        });
+    }
+
     fn parse_explicit(
         &mut self,
         node: &KdlNode,
@@ -2245,6 +2299,23 @@ impl Component {
         let name = node.name().value();
         let span: Span = node.name().span().into();
         if self.outside && refuse_outside_option(name, name, span, src, issues) {
+            return;
+        }
+        let (name, suffix) = match self.outside {
+            true => root_suffix(name),
+            false => (name, None),
+        };
+        if suffix.is_some_and(|suffix| !crate::model::image::is_name(suffix)) {
+            issues.push(
+                Issue::new(
+                    format!("`{}` is not a root file path", node.name().value()),
+                    src,
+                )
+                .at(span, "not a file name")
+                .help(
+                    "a root file's name may hold one suffix after a dot, as `./workstation.image`",
+                ),
+            );
             return;
         }
         let context = match crate::parse::tree::context(parent, name) {
@@ -2293,7 +2364,10 @@ impl Component {
         // A quoted path that starts with `/` keeps its children at the root. A relative quoted path lets them resolve below it first.
         props.rooted |= name.starts_with('/');
         // A root file reaches another root file with an explicit path. A build is a root file too.
-        props.root_file = self.outside;
+        props.root_file = self.outside.then(|| match suffix {
+            Some(suffix) => format!("{context}.{suffix}"),
+            None => context.clone(),
+        });
         self.parse_instance(node, context, props, span, src, issues);
     }
 
@@ -2475,7 +2549,7 @@ impl Component {
             organises,
             inline,
             rooted: props.rooted,
-            root_file: props.root_file,
+            root_file: props.root_file.clone(),
             digest: props.digest.clone(),
             signed: props.signed,
             key: props.key.clone(),
@@ -4446,5 +4520,15 @@ asset "starship"
             found,
             ["`pcr-signing` writes a PEM public key, and `format` says der"]
         );
+    }
+
+    #[test]
+    fn a_root_file_name_keeps_a_suffix_only_after_a_stem() {
+        assert_eq!(
+            root_suffix("./ci/nightly.pipeline"),
+            ("./ci/nightly", Some("pipeline"))
+        );
+        assert_eq!(root_suffix("./ci/.hidden"), ("./ci/.hidden", None));
+        assert_eq!(root_suffix("./plain"), ("./plain", None));
     }
 }

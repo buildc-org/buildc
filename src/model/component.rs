@@ -48,7 +48,7 @@ pub struct Import {
     pub organises: bool,
     /// The path was written from a library root.
     pub rooted: bool,
-    pub root_file: bool,
+    pub root_file: Option<String>,
     pub digest: Option<(String, Span)>,
     pub signed: Option<(bool, Span)>,
     pub key: Option<(String, Span)>,

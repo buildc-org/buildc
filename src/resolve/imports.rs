@@ -309,7 +309,7 @@ fn wanted(component: &[Import]) -> Vec<Wanted> {
             span: import.span,
             organises: import.organises,
             rooted: import.rooted,
-            root_file: import.root_file,
+            root_file: import.root_file.is_some(),
             inline: import.inline.clone(),
             digest: import.digest.clone(),
             signed: import.signed,

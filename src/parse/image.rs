@@ -340,6 +340,7 @@ impl Image {
             entries: Vec::new(),
             skipped: Vec::new(),
             presence: std::collections::BTreeMap::new(),
+            plugin_capabilities: Vec::new(),
             outside,
             span: Span::default(),
             fields: Vec::new(),

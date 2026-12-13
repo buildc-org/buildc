@@ -6,6 +6,7 @@ mod read;
 mod scap;
 mod set;
 mod tool;
+mod update;
 
 #[cfg(test)]
 pub(crate) use read::picker_options;
@@ -67,6 +68,9 @@ pub struct Flags {
     pub with: Vec<(String, String)>,
     pub cache_to: bool,
     pub no_cache_from: bool,
+    pub stage: bool,
+    pub agree: bool,
+    pub all: bool,
     pub rebuild: bool,
     pub dependencies: bool,
     pub providers: Vec<String>,
@@ -186,22 +190,30 @@ pub fn dispatch(
         flags,
     };
     match verb {
-        Verb::Upgrade => tool::upgrade(call),
+        Verb::Update => update::update(call),
+        Verb::UpdateComponent => update::component(call),
+        Verb::UpdatePlugin => update::plugin(call),
+        Verb::UpdateBuildc => update::buildc(call),
         Verb::CreateRepo => create::repo(call),
         Verb::CreateGit => create::git(call),
         Verb::CreateImage => create::image(call),
         Verb::CreateModule => create::component(call),
         Verb::AddPackage => create::add_package(call),
         Verb::AddComponent => create::add_component(call),
+        Verb::AddPlugin => copy::add_plugin(call),
         Verb::CreateKey => create::key(call),
         Verb::CreateScripts => create::scripts(call),
         Verb::SetKey => set::key(call),
         Verb::CopyComponent => copy::copy_component(call),
+        Verb::CopyPlugin => copy::copy_plugin(call),
         Verb::SetWorkflows => set::workflows(call),
+        Verb::SetPipelines => set::pipelines(call),
         Verb::SetLibrary => set::library(call),
         Verb::SetConforms => set::conforms(call),
         Verb::SetClaims => set::claims(call),
         Verb::Build => build::image(call),
+        Verb::Push => build::push(call),
+        Verb::Promote => build::promote(call),
         Verb::Validate => build::validate(call),
         Verb::Attribute => build::attribute(call),
         Verb::VmBuild | Verb::VmRun | Verb::VmSpawn => build::vm(call),

@@ -32,6 +32,22 @@ pub fn is_variant(name: &str) -> bool {
     name.split('.').all(is_name_part) && name.starts_with(|c: char| c.is_ascii_lowercase())
 }
 
+pub fn is_root_path(path: &str) -> bool {
+    let (parents, last) = match path.rsplit_once('/') {
+        Some((parents, last)) => (Some(parents), last),
+        None => (None, path),
+    };
+    let last = match last.split_once('.') {
+        Some((stem, suffix)) => is_name(stem) && is_name(suffix),
+        None => is_segment(last),
+    };
+    last && parents.is_none_or(|parents| parents.split('/').all(is_segment))
+}
+
+pub fn root_name(path: &str) -> &str {
+    path.split_once('.').map_or(path, |(name, _)| name)
+}
+
 pub fn is_local_path(path: &str) -> bool {
     let (parents, last) = match path.rsplit_once('/') {
         Some((parents, last)) => (Some(parents), last),
@@ -101,6 +117,7 @@ pub struct Image {
     pub skipped: Vec<Skipped>,
     /// The capabilities present before each component builds, keyed by the component path.
     pub presence: std::collections::BTreeMap<String, Vec<Provided>>,
+    pub plugin_capabilities: Vec<String>,
     pub outside: bool,
     pub span: Span,
     pub fields: Vec<FieldSource>,
@@ -411,6 +428,15 @@ pub struct Build {
     pub span: Span,
 }
 
+impl Build {
+    pub fn path(&self) -> &str {
+        match self.component.strip_prefix("./") {
+            Some(file) => root_name(file),
+            None => &self.component,
+        }
+    }
+}
+
 pub(crate) fn child(scope: Option<&str>, name: &str) -> String {
     match scope {
         Some(scope) => format!("{scope}/{name}"),
@@ -430,6 +456,10 @@ pub struct List {
     pub root_library: Option<String>,
     pub default_library: Option<(String, Span)>,
     pub resolver: crate::resolve::library::Libraries,
+    pub(crate) wanted_plugins: Vec<crate::plugin::Wanted>,
+    pub plugins: Vec<crate::plugin::Enabled>,
+    pub(crate) wanted_pipelines: Vec<crate::pipeline::Wanted>,
+    pub pipelines: Vec<crate::pipeline::Resolved>,
     pub default_image_id: Option<String>,
     pub seed: Option<Seed>,
     pub manifest_label: bool,
@@ -492,6 +522,7 @@ impl Image {
             .chain(self.components().flat_map(|component| &component.provides))
             .map(|decl| decl.name.as_str())
             .filter(|name| self.remover(name).is_none())
+            .chain(self.plugin_capabilities.iter().map(String::as_str))
     }
 
     pub fn provides(&self, capability: &str) -> bool {
@@ -538,6 +569,10 @@ impl Image {
                     provider: base.path.clone(),
                 })
             })
+            .chain(self.plugin_capabilities.iter().map(|name| Provided {
+                capability: name.clone(),
+                provider: name.clone(),
+            }))
             .collect()
     }
 
@@ -595,11 +630,15 @@ impl Image {
     }
 
     pub fn base_meets(&self, required: &str) -> bool {
-        self.base.as_ref().is_some_and(|base| {
-            base.provides.iter().any(|decl| {
-                crate::resolve::meets(&decl.name, required) && self.remover(&decl.name).is_none()
+        self.plugin_capabilities
+            .iter()
+            .any(|name| crate::resolve::meets(name, required))
+            || self.base.as_ref().is_some_and(|base| {
+                base.provides.iter().any(|decl| {
+                    crate::resolve::meets(&decl.name, required)
+                        && self.remover(&decl.name).is_none()
+                })
             })
-        })
     }
 
     pub fn component_meets(&self, component: &Component, required: &str) -> bool {

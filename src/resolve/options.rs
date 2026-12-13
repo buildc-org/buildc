@@ -154,7 +154,7 @@ fn apply_variant(
                 continue;
             }
         };
-        if !check_values(name, opt.ty, &values, src, *span, issues) {
+        if !check_values(name, opt.ty, &opt.choices, &values, src, *span, issues) {
             continue;
         }
         if let Some(slot) = resolved.iter_mut().find(|(n, _)| n == name) {
@@ -265,7 +265,7 @@ fn layered(
                     continue;
                 }
             };
-            if !check_values(name, opt.ty, &values, list_src, span, issues) {
+            if !check_values(name, opt.ty, &opt.choices, &values, list_src, span, issues) {
                 continue;
             }
             let Some((_, slot)) = resolved.iter_mut().find(|(n, _)| n == name) else {

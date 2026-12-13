@@ -1265,6 +1265,6 @@ component.
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "beb20d9bb85fe24a63aa73e179f021eacc43991236e4048585651afed9e87f22",
+  "root": "8a06a148d3cf56b94fc89688b37d2e4b29bb2a0b411db4c3f19369dbf9276cb3",
   "files": 25
 }

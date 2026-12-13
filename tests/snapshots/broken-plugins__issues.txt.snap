@@ -1,0 +1,146 @@
+---
+source: tests/golden/harness.rs
+---
+  x child plugin `qemu` declares its own `version`
+   ,-[tests/repos/broken-plugins/plugins/disk/qemu/plugin.kdl:3:1]
+ 2 | description "Boots the disk image under qemu"
+ 3 | version "9.9"
+   : ^^^|^^^
+   :    `-- on a child plugin
+ 4 | 
+   `----
+  help: a child plugin is released with its parent; declare `version` in the
+        parent's plugin.kdl alone
+
+  x `docker.io/library/qemu@latest` is not an image reference
+   ,-[tests/repos/broken-plugins/plugins/disk/qemu/plugin.kdl:6:5]
+ 5 | run {
+ 6 |     image "docker.io/library/qemu@latest"
+   :     ^^|^^
+   :       `-- not a tag or a digest
+ 7 | }
+   `----
+  help: write `<name>:<tag>` or `<name>@sha256:<digest>`
+
+  x repo.kdl pins plugin `disk` to version 0.2.0 and its plugin.kdl declares
+  | 0.1.0
+    ,-[tests/repos/broken-plugins/repo.kdl:17:5]
+ 16 | plugins {
+ 17 |     disk version="0.2.0" {
+    :     ^^|^
+    :       `-- a different release
+ 18 |         timeout "90"
+    `----
+  help: set `version="0.1.0"` or read the library at the commit that releases
+        0.2.0
+
+  x child `bootc` of plugin `disk` is private and repo.kdl cannot name it
+    ,-[tests/repos/broken-plugins/repo.kdl:19:9]
+ 18 |         timeout "90"
+ 19 |         bootc
+    :         ^^|^^
+    :           `-- a private child
+ 20 |         image-builder
+    `----
+  help: set the option of `disk` that names `bootc`
+
+  x plugin `disk` has no child plugin `floppy`
+    ,-[tests/repos/broken-plugins/repo.kdl:24:9]
+ 23 |         }
+ 24 |         floppy
+    :         ^^^|^^
+    :            `-- no such child
+ 25 |     }
+    `----
+  help: the children of `disk` that repo.kdl can name are `image-builder` and
+        `qemu`
+
+  x "90" is not a valid option of `timeout`
+    ,-[tests/repos/broken-plugins/repo.kdl:18:9]
+ 17 |     disk version="0.2.0" {
+ 18 |         timeout "90"
+    :         ^^^|^^^
+    :            `-- not usable as this option's value
+ 19 |         bootc
+    `----
+  help: `timeout` accepts `60` and `120`
+
+  x plugin `qemu` has no option `speed`
+    ,-[tests/repos/broken-plugins/repo.kdl:22:13]
+ 21 |         qemu {
+ 22 |             speed "fast"
+    :             ^^|^^
+    :               `-- no such option
+ 23 |         }
+    `----
+  help: `qemu` declares no option
+
+  x plugin `twin` is held by `extra` and `spare`
+    ,-[tests/repos/broken-plugins/repo.kdl:26:5]
+ 25 |     }
+ 26 |     twin
+    :     ^^|^
+    :       `-- more than one library
+ 27 |     other library="spare"
+    `----
+  help: `library="extra"` or `library="spare"` chooses the library and
+        `libraries default=` settles every such name
+
+  x no library holds plugin `absent`
+    ,-[tests/repos/broken-plugins/repo.kdl:28:5]
+ 27 |     other library="spare"
+ 28 |     absent
+    :     ^^^|^^
+    :        `-- not found
+ 29 |     wrong
+    `----
+  help: a plugin is a directory in the plugins folder of a library that holds
+        `plugin.kdl`
+
+  x plugin `wrong` declares no `licence`
+  help: the plugin at the top of its directory declares `licence` and `buildc
+        check` names it beside the plugin
+
+  x `disk` is not a plugin capability
+   ,-[tests/repos/broken-plugins/plugins/wrong/plugin.kdl:5:1]
+ 4 | 
+ 5 | provides "disk"
+   : ^^^^|^^^
+   :     `-- outside `plugin:`
+   `----
+  help: a plugin provides only names that start with `plugin:`, as
+        `plugin:tool`
+
+  x `min` has no meaning on `plugin:installer-media`
+   ,-[tests/repos/broken-plugins/components/core/needs-plugins/component.kdl:5:10]
+ 4 | requires "plugin:absent"
+ 5 | requires "plugin:installer-media" min="1.0"
+   :          ^^^^^^^^^^^^|^^^^^^^^^^^
+   :                      `-- a plugin capability
+ 6 | provides "plugin:fake"
+   `----
+  help: an enabled plugin provides the name to every image; require it by name
+        alone
+
+  x a component cannot provide or remove `plugin:fake` because the name holds
+  | a colon
+   ,-[tests/repos/broken-plugins/components/core/needs-plugins/component.kdl:6:10]
+ 5 | requires "plugin:installer-media" min="1.0"
+ 6 | provides "plugin:fake"
+   :          ^^^^^^|^^^^^^
+   :                `-- a name from outside the components
+   `----
+  help: an enabled plugin provides its `plugin:` names to every image; a
+        component provides and removes names without a colon
+
+  x `core/needs-plugins` requires `plugin:absent` and nothing enabled provides
+  | it
+   ,-[tests/repos/broken-plugins/components/core/needs-plugins/component.kdl:4:10]
+ 3 | requires "plugin:disk"
+ 4 | requires "plugin:absent"
+   :          ^^^^^^^|^^^^^^^
+   :                 `-- unsatisfied
+ 5 | requires "plugin:installer-media" min="1.0"
+   `----
+  help: no declared library holds a plugin that provides `plugin:absent`;
+        enable one under `plugins` in repo.kdl

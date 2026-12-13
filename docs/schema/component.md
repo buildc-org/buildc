@@ -673,6 +673,7 @@ Accepts: *string*, then {&nbsp;[fields](#option-fields)&nbsp;}
 | --- | --- | --- |
 | [`description`](#option-description) (optional) | *string* | What the option does. |
 | [`default`](#option-default) (required) | *list of strings* | The value that the component builds with if no image sets one. A string default may read `{image-id}` alone. `buildc generate` writes the id in place of the `{image-id}` reference. |
+| [`choices`](#option-choices) (optional) | *list of strings* | The values that the option accepts. |
 | [`renovate`](#option-renovate) (optional) |  | What keeps the value of a `version` option current. |
 
 > [!NOTE]
@@ -705,6 +706,20 @@ The value that the component builds with if no image sets one. A string default 
 ```kdl
 option "version" type="string" {
     default "128.0"
+}
+```
+
+Accepts: *list of strings*
+
+<a id="option-choices"></a>
+
+### `choices` (optional)
+
+`buildc check` refuses a default, a variant's value or an image's value outside the list. A `list` option checks each of its values. A `bool` option takes no `choices`.
+
+```kdl
+option "version" type="string" {
+    choices "stable" "beta"
 }
 ```
 

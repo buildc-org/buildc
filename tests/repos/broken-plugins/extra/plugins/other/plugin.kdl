@@ -1,0 +1,4 @@
+schema-version 1
+description "The other plugin of extra"
+version "0.1.0"
+licence "MIT"

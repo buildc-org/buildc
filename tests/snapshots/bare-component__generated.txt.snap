@@ -1302,7 +1302,7 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "2d7c4e049007ebcc57bf3165eb2e62e44f7815412afe73226305a70d1cc7abe9",
+  "root": "201ed060815e504123f6fe970ff9bf60d82747c40a127c7605c1c8fe3e575a39",
   "files": 31
 }
 ==== generated/bare-component/components/hello/component.sh

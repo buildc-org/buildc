@@ -57,6 +57,7 @@ pub struct Opt {
     pub name: String,
     pub ty: OptType,
     pub default: Vec<Value>,
+    pub choices: Vec<String>,
     pub span: Span,
     pub renovate: Option<VersionTracker>,
 }
@@ -140,6 +141,7 @@ pub(crate) fn env_value(ty: OptType, values: &[Value]) -> String {
 pub(crate) fn check_values(
     name: &str,
     ty: OptType,
+    choices: &[String],
     values: &[Value],
     src: &Source,
     span: Span,
@@ -190,6 +192,19 @@ pub(crate) fn check_values(
                     );
                     ok = false;
                 }
+            }
+        }
+    }
+
+    if !choices.is_empty() {
+        let listed: Vec<String> = choices.iter().map(|choice| format!("`{choice}`")).collect();
+        for value in values.iter().filter_map(Value::as_string) {
+            if !choices.iter().any(|choice| choice == value) {
+                bad(
+                    format!("{value:?} is not a valid option of `{name}`"),
+                    &format!("`{name}` accepts {}", crate::said(&listed)),
+                );
+                ok = false;
             }
         }
     }

@@ -27,6 +27,7 @@ jobs:
       - name: Move the remote components to their library versions
         run: |
           set -euo pipefail
+          ./scripts/buildc.sh update --all
           ./scripts/buildc.sh generate
 
       - name: Open or update the pull request

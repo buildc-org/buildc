@@ -1274,7 +1274,7 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "fd33f8d7af261bb1862b1e562f67986d0bfc37d493abf6d4464686ae7648ba9f",
+  "root": "cbe7d10269857523def431b8e452f9599134a62c322255aa2ed41e722fe0da16",
   "files": 27
 }
 ==== generated/minimal/components/fedora-family/lib/packages.helper.sh

@@ -1,0 +1,1328 @@
+use crate::diag::{Issue, Issues, Source, Span};
+use crate::layout;
+use crate::model::image::is_name;
+use crate::model::options::{check_values, OptType, Value};
+use crate::parse::options::{args, is_setting, parse_option, setting};
+use crate::parse::schema::{check_doc, Arg, Kind, Node, Prop, Say, FILE_SCHEMA_VERSION};
+use crate::parse::{child, kids, prop, string_arg, string_args, syntax_issue};
+use crate::plugin::{
+    is_capability, Access, Command, Hook, Param, Plugin, Requirement, Run, Selection, Wanted,
+};
+use kdl::{KdlDocument, KdlNode};
+use std::path::{Path, PathBuf};
+
+pub(crate) const TARGET_IMAGE: &str = "{target-image}";
+
+const BARE: Say = Say::new(
+    "an access entry takes no value",
+    "unexpected value",
+    "write the entry alone, as `kvm`",
+);
+
+#[rustfmt::skip]
+const VALUE_DESCRIPTION: Node = Node::new("description", "What the value sets.")
+    .example("\"The format of the output\"")
+    .arg(Arg::Str, Say::new("`description` needs a string", "no description given", ""))
+    .once("");
+
+#[rustfmt::skip]
+const CHOICES: Node = Node::new("choices", "The values that the option or the argument accepts.")
+    .about("`buildc check` refuses a default or a `repo.kdl` value outside the list. A plugin \
+        command refuses a value outside the list when the user gives it. A `list` checks each \
+        of its values. A `bool` takes no `choices`.")
+    .example("\"json\" \"text\" \"yaml\"")
+    .arg(Arg::Strs, Say::new("`choices` needs at least one value", "nothing listed",
+        "`choices \"json\" \"text\"`"))
+    .once("");
+
+#[rustfmt::skip]
+const VALUE_TYPE: Prop = Prop { name: "type", kind: Kind::One(&["string", "bool", "list"]),
+    desc: "The type of the value.",
+    say: Say::new("unknown type `{}`", "not a type", "string, bool or list"),
+    missing: Say::new("this `{}` declares no `type`", "type= is required",
+        "string, bool or list; an untyped value cannot be checked") };
+
+#[rustfmt::skip]
+const FROM: Prop = Prop { name: "from", kind: Kind::One(&["builds"]),
+    desc: "Where the accepted values come from. `builds` offers the builds that `repo.kdl` declares.",
+    say: Say::new("`{}` is not a source of values", "not a source", "`from` takes `builds`"),
+    missing: Say::NONE };
+
+#[rustfmt::skip]
+const ARG_DEFAULT: Node = Node::new("default", "The value that the command takes when the user gives none.")
+    .example("\"example\"")
+    .arg(Arg::Strs, Say::NONE)
+    .once("");
+
+#[rustfmt::skip]
+const PARAM_TYPE: Prop = Prop { name: "type", kind: Kind::One(&["string", "bool", "list"]),
+    desc: "The type of the value. A value with no `type` is a `string`.",
+    say: Say::new("unknown type `{}`", "not a type", "string, bool or list"),
+    missing: Say::NONE };
+
+#[rustfmt::skip]
+const PARAM: Node = Node::new("", "One value of the command, named by its node.")
+    .example("type")
+    .arg(Arg::None, Say::new("the node names the value and takes nothing on its line",
+        "unexpected value", "write the fields in a block, as `type { default \"example\" }`"))
+    .once("")
+    .props(&[PARAM_TYPE, FROM], Say::new("unknown property `{}`", "not part of the schema",
+        "a value carries `type` and `from`"))
+    .children(&[VALUE_DESCRIPTION, ARG_DEFAULT, CHOICES], Say::new("unknown node `{}` in a value",
+        "not part of the schema", "a value holds `description`, `default` and `choices`"));
+
+#[rustfmt::skip]
+const ARGS: Node = Node::new("args", "The positional arguments of the command, in the order that the user gives them.")
+    .about("If `run` names no `args`, then the executable takes the words of the command, then \
+        each argument in the order of `args`, then each flag in the order of `flags` as \
+        `--<name>=<value>`.")
+    .arg(Arg::None, Say::new("`args` holds its values in a block", "not a block",
+        "write `args { type }`, with one value on each line"))
+    .once("")
+    .empty(Say::new("`args` has no values in it", "empty block",
+        "omit the block; a command with no positional arguments declares nothing here"))
+    .children(&[PARAM], Say::NONE);
+
+#[rustfmt::skip]
+const FLAGS: Node = Node::new("flags", "The named arguments of the command, each given as `--<name>`.")
+    .arg(Arg::None, Say::new("`flags` holds its values in a block", "not a block",
+        "write `flags { size }`, with one value on each line"))
+    .once("")
+    .empty(Say::new("`flags` has no values in it", "empty block",
+        "omit the block; a command with no named arguments declares nothing here"))
+    .children(&[PARAM.example("size")], Say::NONE);
+
+#[rustfmt::skip]
+const COMMAND_DESCRIPTION: Node = Node::new("description", "The help line of the command.")
+    .example("\"writes the result for the target under out/\"")
+    .arg(Arg::Str, Say::new("`description` needs a string", "no description given", ""))
+    .once("");
+
+#[rustfmt::skip]
+const EXEC: Prop = Prop { name: "exec", kind: Kind::Str,
+    desc: "The executable that the command runs in place of the one that `run` names. A subcommand inherits it. \
+        If a child plugin serves the call, then the child runs its own `exec`.",
+    say: Say::new("`exec` must be a path", "not a string", ""),
+    missing: Say::NONE };
+
+#[rustfmt::skip]
+const SELECTION: Node = Node::new("", "A node whose name is one `{<option>}` segment runs the backend child that the option names.")
+    .about("The parent option names the child for this call. `repo.kdl` sets the option. \
+        `--backend=<child>` sets it for one call. A property names an argument of \
+        the command and the value that a call gives it for the node to serve the call. A node \
+        with no property serves every call of its command. Each child node in the block sets an \
+        option of the backend child. A value may read an argument or flag of the command, \
+        `{target-image}`, `{filesystem}` and `{bootloader}`.")
+    .example("\"{choice}\" kind=\"one\"")
+    .arg(Arg::None, Say::NONE)
+    .props(&[], Say::NONE)
+    .children(&[], Say::NONE)
+    .notes(&[
+        "A backend child declares no `hooks`, and `repo.kdl` neither names it nor sets its options.",
+        "`buildc check` refuses two nodes that one call can meet, an option value that names no \
+         child folder, and a value that a backend's option does not accept.",
+    ]);
+
+#[rustfmt::skip]
+const NESTED: Node = Node::new("command", "A subcommand of the subcommand. It holds the nodes of a subcommand.")
+    .example("\"grandchild\"")
+    .arg(Arg::Str, Say::new("`command` needs a name", "no name given", "`command \"grandchild\"`"))
+    .unique(Say::new("command `{}` is declared twice", "already declared above", ""));
+
+#[rustfmt::skip]
+const SUBCOMMAND: Node = Node::new("command", "A subcommand of the command.")
+    .example("\"child\"")
+    .arg(Arg::Str, Say::new("`command` needs a name", "no name given", "`command \"child\"`"))
+    .unique(Say::new("command `{}` is declared twice", "already declared above", ""))
+    .props(&[EXEC], Say::new("unknown command property `{}`", "not part of the schema",
+        "a command carries `exec`"))
+    .children(&[COMMAND_DESCRIPTION, ARGS, FLAGS, NESTED, SELECTION], Say::NONE);
+
+#[rustfmt::skip]
+const COMMAND: Node = Node::new("command", "A command that the plugin adds to `buildc`.")
+    .about("`buildc --help` lists the command without running the plugin. A command name cannot \
+        be the name of a `buildc` command or of another enabled plugin's command.")
+    .example("\"example\"")
+    .arg(Arg::Str, Say::new("`command` needs a name", "no name given", "`command \"example\"`"))
+    .unique(Say::new("command `{}` is declared twice", "already declared above", ""))
+    .props(&[EXEC], Say::new("unknown command property `{}`", "not part of the schema",
+        "a command carries `exec`"))
+    .children(&[COMMAND_DESCRIPTION, ARGS, FLAGS, SUBCOMMAND, SELECTION], Say::NONE);
+
+#[rustfmt::skip]
+const RUN: Node = Node::new("run", "The image that the plugin runs in and the executable inside it.")
+    .about("Every plugin runs in a container because the container grants only what `access` names.")
+    .once("")
+    .children(&[
+        Node::new("image", "The image that the container runs.")
+            .about("The reference names a tag or a digest. `repo.lock.kdl` records the digest of a tag, and every run uses that digest. `{target-image}` runs the image of the build that the command names.")
+            .example("\"ghcr.io/example/tool:1\"")
+            .arg(Arg::Str, Say::new("`image` needs a reference", "no image given",
+                "`image \"<name>:<tag>\"` or `image \"<name>@sha256:<digest>\"`"))
+            .once("")
+            .missing(Say::new("`run` names no `{}`", "no image",
+                "`image \"<name>:<tag>\"`, the image that the container runs")),
+        Node::new("exec", "The executable that the hooks and the commands run.")
+            .example("\"/usr/bin/tool\"")
+            .arg(Arg::Str, Say::new("`exec` needs a path", "no path given", ""))
+            .once(""),
+        Node::new("args", "The arguments that the executable takes.")
+            .about("`buildc` fills each `{<argument>}`, each install answer such as `{filesystem}` \
+                and `{target-image}` before it starts the container.")
+            .example("\"--kind\" \"{kind}\" \"{target-image}\"")
+            .arg(Arg::Strs, Say::new("`args` needs at least one value", "nothing listed", ""))
+            .once(""),
+        Node::new("init", "Starts the container with systemd as PID 1.")
+            .about("The command then runs inside the running container. A tool that talks to a system bus needs it.")
+            .arg(Arg::None, BARE)
+            .once(""),
+    ], Say::new("unknown node `{}` in `run`", "not part of the schema",
+        "`run` holds `image`, `exec`, `args` and `init`"));
+
+#[rustfmt::skip]
+const ACCESS: Node = Node::new("access", "What the container of the plugin gets.")
+    .about("The container gets each entry here and nothing else. Without an entry it runs \
+        rootless with a read-only root, no capabilities and no network. An entry belongs to the \
+        plugin that declares it. A repository that enables only rootless child plugins grants no \
+        root.")
+    .once("")
+    .children(&[
+        Node::new("network", "The network.")
+            .about("The entry may name the hosts that the plugin reaches. `buildc` grants the whole \
+                network either way because no container flag limits a container to named hosts.")
+            .example("\"example.com\"")
+            .arg(Arg::Many(None), Say::new("`{}` is not a host name", "not a string", ""))
+            .once(""),
+        Node::new("reads", "Repository paths that the container reads.").example("\"out/\"")
+            .arg(Arg::Strs, Say::new("`reads` needs a path", "nothing listed", "`reads \"out/\"`"))
+            .once(""),
+        Node::new("writes", "Repository paths that the container writes.").example("\"out/\"")
+            .arg(Arg::Strs, Say::new("`writes` needs a path", "nothing listed", "`writes \"out/\"`"))
+            .once(""),
+        Node::new("image-store", "The local container images.").arg(Arg::None, BARE).once(""),
+        Node::new("kvm", "Hardware virtualisation through `/dev/kvm`.").arg(Arg::None, BARE).once(""),
+        Node::new("display", "A window on the user's display.").arg(Arg::None, BARE).once(""),
+        Node::new("root", "Rootful podman.")
+            .about("`buildc` asks for root through polkit in a desktop session and through `sudo` otherwise.")
+            .arg(Arg::None, BARE).once(""),
+        Node::new("privileged", "Every device of the host and none of the limits of the container.").arg(Arg::None, BARE).once(""),
+        Node::new("secret", "The secrets that the container reads, by name.").example("\"REGISTRY_TOKEN\"")
+            .arg(Arg::Strs, Say::new("`secret` needs a name", "nothing listed", ""))
+            .once(""),
+    ], Say::new("unknown node `{}` in `access`", "not part of the schema",
+        "`access` holds `network`, `reads`, `writes`, `image-store`, `kvm`, `display`, `root`, \
+         `privileged` and `secret`"));
+
+#[rustfmt::skip]
+const PLUGIN_OPTION: Node = Node::new("option", "One value that `repo.kdl` can set on the plugin.")
+    .about("The value reaches the container as `OPT_<NAME>`. `<NAME>` is the option name in upper \
+        case with each dash as an underscore. An option of a child plugin reaches it as \
+        `OPT_<CHILD>_<NAME>`.")
+    .example("\"timeout\" type=\"string\"")
+    .arg(Arg::Str, Say::new("`option` needs a name", "no name given",
+        "`option \"timeout\" type=\"string\" { default \"60\" }`"))
+    .unique(Say::new("option `{}` is declared twice", "already declared above", ""))
+    .props(&[VALUE_TYPE, Prop { name: "env", kind: Kind::Str,
+        desc: "The variable that the container reads the value from, in place of `OPT_<NAME>`. \
+            A tool that reads its own variable then needs no wrapper.",
+        say: Say::new("`{}` must be a variable name", "not a string", "`env=\"TIMEOUT\"`"),
+        missing: Say::NONE }], Say::new("unknown option property `{}`", "not part of the schema",
+        "an option carries `type` and `env` and holds every other field as a child node"))
+    .children(&[
+        VALUE_DESCRIPTION,
+        Node::new("default", "The value that the plugin takes when `repo.kdl` sets none.")
+            .about("Every option that `repo.kdl` can set declares one. A backend's option may \
+                omit it because the selection node of its parent passes the value.")
+            .example("\"60\"")
+            .arg(Arg::Strs, Say::NONE)
+            .once(""),
+        CHOICES,
+    ], Say::new("unknown node `{}` in an option", "not part of the schema",
+        "an option holds `description`, `default` and `choices`"));
+
+#[rustfmt::skip]
+const ENABLED: Node = Node::new("", "One plugin to enable, named by its directory.")
+    .about("A block under the plugin enables the plugin and the children that the block names. If the \
+        block names no child, then every child that extends the plugin is enabled. A dotted name \
+        such as `parent.child` enables the child alone, as a dotted component path lists the child \
+        alone. `repo.kdl` never names a private child because the plugin reaches it through its own \
+        options. A child node with a value sets an option of the plugin or of the child that \
+        holds the node.")
+    .example("plugin-name version=\"0.1.0\"")
+    .props(&[
+        Prop { name: "library", kind: Kind::Str,
+            desc: "The library that holds the plugin. If it is absent, then the plugin resolves \
+                as a component path does: from the one library that holds it, or from the \
+                default library when several do.",
+            say: Say::new("`{}` must be a library name", "not a string", ""),
+            missing: Say::NONE },
+        Prop { name: "version", kind: Kind::Str,
+            desc: "The release that the plugin's `plugin.kdl` must declare. If it is absent, then \
+                the plugin follows the commit of its library.",
+            say: Say::new("`{}` must be a release", "not a string", "`version=\"0.1.0\"`"),
+            missing: Say::NONE },
+    ], Say::new("unknown plugin property `{}`", "not part of the schema",
+        "a plugin takes `library` and `version`"));
+
+#[rustfmt::skip]
+pub const PLUGINS: Node = Node::new("plugins", "The plugins that this repository enables.")
+    .about("A plugin runs only when this block names it. Its tree follows the plugin's \
+        directories, as a build's tree follows the component directories.")
+    .example("")
+    .once("a second block would split one set of plugins in two")
+    .empty(Say::new("`plugins` has no plugins in it", "empty block",
+        "omit the block entirely; a repository that enables no plugin declares nothing here"))
+    .children(&[ENABLED], Say::NONE)
+    .notes(&[
+        "An enabled plugin provides each `plugin:` name of its `provides`, and of each enabled \
+         child's, to every image of the repository.",
+        "`buildc check` names each enabled plugin with its version, its library, its licence and \
+         its pin.",
+    ]);
+
+#[rustfmt::skip]
+pub const PLUGIN: Node = Node::new("plugin",
+    "A plugin declares what it adds to `buildc`, the image it runs in and what that image may reach.")
+    .about("A plugin is a directory in the plugins folder of a library, and `plugin.kdl` is its \
+        manifest. A subdirectory that holds its own `plugin.kdl` is a child plugin. A child \
+        that a selection node of a command names is a backend, and the parent owns its \
+        interface. Any other child extends its parent with its own interface.")
+    .scaffolds(&["schema-version", "description", "version", "licence"])
+    .children(&[
+        FILE_SCHEMA_VERSION,
+        Node::new("description", "One line that names the plugin when `buildc add plugin` lists it.")
+            .example("\"Runs a tool on the build\"")
+            .arg(Arg::Str, Say::new("`description` needs a string", "no description given", ""))
+            .once("")
+            .missing(Say::new("this plugin declares no `{}`", "no description",
+                "`description \"<one line>\"` for `buildc add plugin` to show beside the name")),
+        Node::new("version", "The release of the plugin.")
+            .about("The plugin at the top of its directory declares it. A child plugin declares \
+                none because it is released with its parent.")
+            .example("\"0.1.0\"")
+            .arg(Arg::Str, Say::new("`version` needs a release", "no release given", "`version \"0.1.0\"`"))
+            .once(""),
+        Node::new("licence", "The licence of the plugin, as an SPDX expression.")
+            .about("The plugin at the top of its directory declares it. A child plugin that wraps \
+                a tool under another licence may declare its own. Any other child takes the licence of its parent.")
+            .example("\"Apache-2.0\"")
+            .arg(Arg::Str, Say::new("`licence` needs an SPDX expression", "no licence given",
+                "`licence \"Apache-2.0\"`"))
+            .once(""),
+        Node::new("provides", "Capabilities that the plugin provides to every image of the repository.")
+            .about("Each name starts with `plugin:` and the rest is one or more lowercase \
+                segments joined by `/`. A component requires the name as it requires any \
+                capability. Two plugins can provide one name. A component then requires a \
+                function and leaves the choice of plugin to the repository.")
+            .example("\"plugin:tool\"")
+            .arg(Arg::Strs, Say::new("`provides` needs a capability name", "nothing named",
+                "`provides \"plugin:tool\"`")),
+        Node::new("requires", "Capabilities of other plugins that this plugin needs.")
+            .about("Each name starts with `plugin:`. `buildc check` refuses the plugin while no \
+                enabled plugin provides the name. A plugin serves every image, so it requires \
+                plugin capabilities alone.")
+            .example("\"plugin:other\"")
+            .arg(Arg::Strs, Say::new("`requires` needs a capability name", "nothing named",
+                "`requires \"plugin:other\"`")),
+        Node::new("private", "Marks a child plugin that only its parent reaches.")
+            .about("A selection node of the parent runs a private child as a backend. `repo.kdl` \
+                cannot name it. A child without `private` may be named in `repo.kdl`.")
+            .arg(Arg::None, Say::new("`private` takes no value", "unexpected value", "write `private` alone"))
+            .once(""),
+        PLUGIN_OPTION,
+        RUN,
+        ACCESS,
+        Node::new("hooks", "The hooks that the plugin answers.")
+            .about("`buildc` runs the plugin for these hooks alone. `check` adds findings to \
+                `buildc check` and `generate` adds files to `buildc generate`.")
+            .example("\"check\" \"generate\"")
+            .arg(Arg::Many(Some(&["check", "generate"])), Say::new("`{}` is not a hook",
+                "not a hook", "`hooks` takes `check` and `generate`"))
+            .once(""),
+        Node::new("commands", "The commands that the plugin adds to `buildc`.")
+            .once("")
+            .children(&[COMMAND], Say::new("unknown node `{}` in `commands`", "not part of the schema",
+                "each command is `command \"<name>\"` because a node named for the command \
+                 would collide with the nodes of the schema")),
+    ], Say::new("unknown node `{}` in plugin.kdl", "not part of the schema",
+        "plugin.kdl holds `schema-version`, `description`, `version`, `licence`, `provides`, \
+         `requires`, `private`, `option`, `run`, `access`, `hooks` and `commands`"));
+
+pub fn load(
+    dir: &Path,
+    schema_version: Option<u32>,
+    repo_src: &Source,
+    issues: &mut Issues,
+) -> Option<Plugin> {
+    read(dir, true, schema_version, repo_src, issues)
+}
+
+fn read(
+    dir: &Path,
+    top: bool,
+    schema_version: Option<u32>,
+    repo_src: &Source,
+    issues: &mut Issues,
+) -> Option<Plugin> {
+    let file = dir.join(layout::PLUGIN_FILE);
+    let shown = file.display().to_string();
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(err) => {
+            issues.push(Issue::new(
+                format!("cannot read {shown}: {err}"),
+                &Source::new(&shown, ""),
+            ));
+            return None;
+        }
+    };
+    let src = Source::new(&shown, text.clone());
+    let doc: KdlDocument = match text.parse() {
+        Ok(doc) => doc,
+        Err(err) => {
+            issues.push(syntax_issue(&err, &shown, &src));
+            return None;
+        }
+    };
+    check_doc(&doc, &PLUGIN, &src, issues);
+    crate::parse::check_file_version(&doc, schema_version, repo_src, &src, issues);
+    let nodes = |name: &'static str| {
+        doc.nodes()
+            .iter()
+            .filter(move |node| node.name().value() == name)
+    };
+    let text_of = |name| {
+        nodes(name)
+            .next()
+            .and_then(string_arg)
+            .filter(|text| !text.chars().any(char::is_control))
+            .map(str::to_string)
+    };
+    let name = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    for field in ["version", "licence"] {
+        match (top, nodes(field).next()) {
+            (true, None) => issues.push(
+                Issue::new(format!("plugin `{name}` declares no `{field}`"), &src).help(format!(
+                    "the plugin at the top of its directory declares `{field}` and \
+                         `buildc check` names it beside the plugin"
+                )),
+            ),
+            (false, Some(node)) if field == "version" => issues.push(
+                Issue::new(
+                    format!("child plugin `{name}` declares its own `{field}`"),
+                    &src,
+                )
+                .at(node.name().span(), "on a child plugin")
+                .help(format!(
+                    "a child plugin is released with its parent; declare `{field}` in the \
+                     parent's plugin.kdl alone"
+                )),
+            ),
+            (_, Some(node)) => {
+                if string_arg(node).is_some_and(|text| text.chars().any(char::is_control)) {
+                    issues.push(
+                        Issue::new(format!("the `{field}` of plugin `{name}` holds a control character"), &src)
+                            .at(node.name().span(), "not printable")
+                            .help(format!(
+                                "`buildc check` prints the `{field}` on the terminal; write it with printable characters alone"
+                            )),
+                    );
+                }
+            }
+            (false, None) => {}
+        }
+    }
+
+    let mut provides = Vec::new();
+    for node in nodes("provides") {
+        for capability in string_args(node) {
+            if !is_capability(capability) {
+                issues.push(
+                    Issue::new(format!("`{capability}` is not a plugin capability"), &src)
+                        .at(node.name().span(), "outside `plugin:`")
+                        .help(
+                            "a plugin provides only names that start with `plugin:`, as \
+                             `plugin:tool`",
+                        ),
+                );
+                continue;
+            }
+            provides.push(capability.to_string());
+        }
+    }
+
+    let requires = requires_of(nodes("requires"), &src, issues);
+    let private = private_of(nodes("private").next(), top, &name, &src, issues);
+
+    let run = nodes("run").next().and_then(|run| {
+        let node = child(run, "image")?;
+        let image = string_arg(node)?;
+        if !referenced(image) {
+            issues.push(
+                Issue::new(
+                    format!("`{}` is not an image reference", image.escape_debug()),
+                    &src,
+                )
+                .at(node.name().span(), "not a tag or a digest")
+                .help("write `<name>:<tag>` or `<name>@sha256:<digest>`"),
+            );
+            return None;
+        }
+        Some(Run {
+            image: image.to_string(),
+            digest: None,
+            exec: child(run, "exec").and_then(string_arg).map(str::to_string),
+            args: child(run, "args")
+                .map(|node| string_args(node).into_iter().map(str::to_string).collect())
+                .unwrap_or_default(),
+            init: child(run, "init").is_some(),
+        })
+    });
+
+    let access = nodes("access")
+        .next()
+        .map(|node| access(node, &src, issues))
+        .unwrap_or_default();
+
+    let hooks = nodes("hooks")
+        .flat_map(string_args)
+        .filter_map(|hook| match hook {
+            "check" => Some(Hook::Check),
+            "generate" => Some(Hook::Generate),
+            _ => None,
+        })
+        .collect();
+
+    let options = nodes("option")
+        .filter_map(|node| parse_option(node, &src, issues))
+        .collect();
+    let env_names = nodes("option")
+        .filter_map(|node| {
+            let env = prop(node, "env")?;
+            let name = string_arg(node)?;
+            variable(env, node, &src, issues).then(|| (name.to_string(), env.to_string()))
+        })
+        .collect();
+
+    let commands = nodes("commands")
+        .flat_map(kids)
+        .filter(|node| node.name().value() == "command")
+        .filter_map(|node| command(node, 1, &src, issues))
+        .collect();
+
+    let mut children = Vec::new();
+    if top {
+        for child in child_dirs(dir, &src, issues) {
+            let named = child
+                .file_name()
+                .is_some_and(|name| crate::model::image::is_name(&name.to_string_lossy()));
+            if !named {
+                issues.push(
+                Issue::new(
+                    format!("plugin `{name}` holds a child plugin whose folder name is not a name"),
+                    &src,
+                )
+                .help("a child plugin's folder name starts with a lowercase letter and holds lowercase letters, digits and `-`"),
+            );
+                continue;
+            }
+            children.extend(read(&child, false, schema_version, repo_src, issues));
+        }
+    }
+
+    let plugin = Plugin {
+        name,
+        dir: dir.to_path_buf(),
+        description: text_of("description").unwrap_or_default(),
+        version: text_of("version"),
+        licence: text_of("licence"),
+        provides,
+        requires,
+        private,
+        run,
+        access,
+        hooks,
+        options,
+        env_names,
+        commands,
+        children,
+    };
+    if top {
+        backends_fit(&plugin, &src, issues);
+    }
+    Some(plugin)
+}
+
+fn requires_of<'a>(
+    nodes: impl Iterator<Item = &'a KdlNode>,
+    src: &Source,
+    issues: &mut Issues,
+) -> Vec<Requirement> {
+    let mut requires = Vec::new();
+    for node in nodes {
+        for capability in string_args(node) {
+            if !is_capability(capability) {
+                issues.push(
+                    Issue::new(format!("`{capability}` is not a plugin capability"), src)
+                        .at(node.name().span(), "outside `plugin:`")
+                        .help("a plugin requires only names that start with `plugin:` because it serves every image"),
+                );
+                continue;
+            }
+            requires.push(Requirement {
+                name: capability.to_string(),
+                span: node.name().span().into(),
+            });
+        }
+    }
+    requires
+}
+
+fn private_of(
+    node: Option<&KdlNode>,
+    top: bool,
+    name: &str,
+    src: &Source,
+    issues: &mut Issues,
+) -> bool {
+    match node {
+        Some(node) if top => {
+            issues.push(
+                Issue::new(format!("plugin `{name}` is at the top of its directory and declares `private`"), src)
+                    .at(node.name().span(), "on a top plugin")
+                    .help("only `repo.kdl` reaches the plugin at the top of its directory; `private` marks a child that only its parent reaches"),
+            );
+            false
+        }
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn printable(node: &KdlNode, field: &str, src: &Source, issues: &mut Issues) -> String {
+    let Some(text) = child(node, field).and_then(string_arg) else {
+        return String::new();
+    };
+    if !text.chars().any(char::is_control) {
+        return text.to_string();
+    }
+    issues.push(
+        Issue::new(
+            format!(
+                "the `{field}` of `{}` holds a control character",
+                string_arg(node).unwrap_or_default().escape_debug()
+            ),
+            src,
+        )
+        .at(node.name().span(), "not printable")
+        .help(format!(
+            "write the `{field}` with printable characters alone"
+        )),
+    );
+    String::new()
+}
+
+fn named(node: &KdlNode, src: &Source, issues: &mut Issues) -> Option<String> {
+    checked_name(string_arg(node)?, node, src, issues)
+}
+
+fn checked_name(name: &str, node: &KdlNode, src: &Source, issues: &mut Issues) -> Option<String> {
+    if is_name(name) {
+        return Some(name.to_string());
+    }
+    issues.push(
+        Issue::new(format!("`{}` is not a name", name.escape_debug()), src)
+            .at(node.name().span(), "not a name")
+            .help("a name starts with a lowercase letter and holds lowercase letters, digits and dashes"),
+    );
+    None
+}
+
+const COMMAND_NODES: [&str; 4] = ["description", "args", "flags", "command"];
+
+pub(crate) const PROVIDED: [&str; 3] = ["target-image", "filesystem", "bootloader"];
+
+fn selection(
+    node: &KdlNode,
+    command: &str,
+    src: &Source,
+    issues: &mut Issues,
+) -> Option<Selection> {
+    let name = node.name().value();
+    let span = node.name().span();
+    let Some(option) =
+        crate::parse::tree::is_option_segment(name).then(|| &name[1..name.len() - 1])
+    else {
+        issues.push(
+            Issue::new(format!("unknown node `{}` in command `{command}`", name.escape_debug()), src)
+                .at(span, "not part of the schema")
+                .help("a command holds `description`, `args`, `flags`, `command` and a node such as `\"{choice}\"` that names the option that picks a backend"),
+        );
+        return None;
+    };
+    if node.entries().iter().any(|entry| entry.name().is_none()) {
+        issues.push(
+            Issue::new(format!("`{name}` takes no value on its line"), src)
+                .at(span, "a value on the line")
+                .help("a property names the argument value that the node serves, as `\"{choice}\" kind=\"one\"`"),
+        );
+    }
+    let mut when = Vec::new();
+    for entry in node.entries() {
+        let Some(arg) = entry.name().map(|key| key.value()) else {
+            continue;
+        };
+        match entry.value().as_string() {
+            Some(value) => when.push((arg.to_string(), value.to_string())),
+            None => issues.push(
+                Issue::new(format!("`{arg}=` on `{name}` must be a string"), src)
+                    .at(entry.span(), "not a string"),
+            ),
+        }
+    }
+    let mut settings = Vec::new();
+    for kid in kids(node) {
+        let set = setting(kid, src, issues);
+        if set.values.is_empty() || !set.removes.is_empty() {
+            issues.push(
+                Issue::new(
+                    format!("`{}` in `{name}` passes no single value", set.name),
+                    src,
+                )
+                .at(kid.name().span(), "no value to pass")
+                .help(format!(
+                    "write the value that the backend's option takes, as `{} \"<value>\"`",
+                    set.name
+                )),
+            );
+            continue;
+        }
+        settings.push(set);
+    }
+    Some(Selection {
+        option: option.to_string(),
+        when,
+        settings,
+        span: span.into(),
+    })
+}
+
+fn placeholders(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    crate::resolve::options::interpolate(text, |name| {
+        out.push(name.to_string());
+        String::new()
+    });
+    out
+}
+
+fn text(value: &Value) -> Option<&str> {
+    match value {
+        Value::String(text) => Some(text),
+        _ => None,
+    }
+}
+
+fn backends_fit(plugin: &Plugin, src: &Source, issues: &mut Issues) {
+    fn visit(plugin: &Plugin, command: &Command, src: &Source, issues: &mut Issues) {
+        for (at, selection) in command.selections.iter().enumerate() {
+            selection_fits(plugin, command, selection, src, issues);
+            if let Some(first) = command.selections[..at]
+                .iter()
+                .find(|first| first.overlaps(selection))
+            {
+                issues.push(
+                    Issue::new(
+                        format!("`{{{}}}` and `{{{}}}` in command `{}` both serve one call", first.option, selection.option, command.name),
+                        src,
+                    )
+                    .at(first.span, "serves it first")
+                    .at(selection.span, "and serves it again")
+                    .help("give each node a property that names a different argument value, as `kind=\"one\"`"),
+                );
+            }
+        }
+        if !command.selections.is_empty() {
+            if let Some(param) = command
+                .params
+                .iter()
+                .find(|param| param.flag && param.name == BACKEND_FLAG)
+            {
+                issues.push(
+                    Issue::new(
+                        format!("command `{}` declares `--{}` and buildc adds that flag to each command that picks a backend", command.name, param.name),
+                        src,
+                    )
+                    .help("rename the flag"),
+                );
+            }
+        }
+        for sub in &command.commands {
+            visit(plugin, sub, src, issues);
+        }
+    }
+    for command in &plugin.commands {
+        visit(plugin, command, src, issues);
+    }
+    let backends = plugin.backends();
+    let settable = std::iter::once(plugin).chain(
+        plugin
+            .children
+            .iter()
+            .filter(|child| !backends.contains(&child.name.as_str())),
+    );
+    for held in settable {
+        for option in held
+            .options
+            .iter()
+            .filter(|option| option.default.is_empty())
+        {
+            let issue = match std::ptr::eq(held, plugin) {
+                true => Issue::new("this option declares no `default`", src)
+                    .at(option.span, "every option needs one"),
+                false => Issue::new(
+                    format!(
+                        "option `{}` of child `{}` declares no `default`",
+                        option.name, held.name
+                    ),
+                    &Source::new(held.dir.join(layout::PLUGIN_FILE).display().to_string(), ""),
+                ),
+            };
+            issues.push(issue.help("the container reads every option that `repo.kdl` can set and needs a value for each one"));
+        }
+    }
+    for child in &plugin.children {
+        let file = child.dir.join(layout::PLUGIN_FILE).display().to_string();
+        let child_src = Source::new(&file, "");
+        let picked = backends.contains(&child.name.as_str());
+        if child.private && !picked {
+            issues.push(
+                Issue::new(format!("child `{}` of plugin `{}` is private and no selection node picks it", child.name, plugin.name), &child_src)
+                    .help(format!("a private child runs only as a backend of `{}`; name it in the `choices` of an option that a selection node reads, or drop `private`", plugin.name)),
+            );
+        }
+        if child.commands.iter().any(has_selection) {
+            issues.push(
+                Issue::new(format!("child `{}` of plugin `{}` holds a selection node", child.name, plugin.name), &child_src)
+                    .help("a child has no backends of its own; a selection node sits in a command of the plugin at the top of its directory"),
+            );
+        }
+        if !picked {
+            continue;
+        }
+        if child.private && !child.hooks.is_empty() {
+            issues.push(
+                Issue::new(format!("private backend `{}` of plugin `{}` declares `hooks`", child.name, plugin.name), &child_src)
+                    .help("a private backend runs only inside a command of its parent; declare the hooks in the parent"),
+            );
+        }
+        let Some(run) = &child.run else {
+            continue;
+        };
+        for name in std::iter::once(&run.image)
+            .chain(&run.args)
+            .flat_map(|text| placeholders(text))
+        {
+            if !PROVIDED.contains(&name.as_str())
+                && !child.options.iter().any(|option| option.name == name)
+            {
+                issues.push(
+                    Issue::new(format!("backend `{}` reads `{{{name}}}` and declares no option of that name", child.name), &child_src)
+                        .help(format!("declare `option \"{name}\"` in the backend, or read `{{target-image}}`, `{{filesystem}}` or `{{bootloader}}`")),
+                );
+            }
+        }
+    }
+}
+
+pub(crate) const BACKEND_FLAG: &str = "backend";
+
+fn has_selection(command: &Command) -> bool {
+    !command.selections.is_empty() || command.commands.iter().any(has_selection)
+}
+
+fn selection_fits(
+    plugin: &Plugin,
+    command: &Command,
+    selection: &Selection,
+    src: &Source,
+    issues: &mut Issues,
+) {
+    let at = selection.span;
+    let Some(option) = plugin
+        .options
+        .iter()
+        .find(|option| option.name == selection.option)
+    else {
+        issues.push(
+            Issue::new(
+                format!(
+                    "`{{{}}}` reads an option that plugin `{}` does not declare",
+                    selection.option, plugin.name
+                ),
+                src,
+            )
+            .at(at, "no such option")
+            .help(format!(
+                "declare `option \"{}\" type=\"string\"` with `choices` that name the backends",
+                selection.option
+            )),
+        );
+        return;
+    };
+    if option.ty != OptType::String || option.choices.is_empty() {
+        issues.push(
+            Issue::new(
+                format!(
+                    "option `{}` picks a backend and needs `choices` that name its backends",
+                    option.name
+                ),
+                src,
+            )
+            .at(at, "picks a backend")
+            .help(format!(
+                "declare `option \"{}\" type=\"string\" {{ choices \"<child>\" }}`",
+                option.name
+            )),
+        );
+        return;
+    }
+    for (arg, value) in &selection.when {
+        let Some(param) = command
+            .params
+            .iter()
+            .find(|param| !param.flag && param.name == *arg)
+        else {
+            issues.push(
+                Issue::new(
+                    format!("`{arg}=` names no argument of command `{}`", command.name),
+                    src,
+                )
+                .at(at, "no such argument")
+                .help("a property names an argument in the command's `args` block"),
+            );
+            continue;
+        };
+        if !param.choices.is_empty() && !param.choices.contains(value) {
+            issues.push(
+                Issue::new(
+                    format!(
+                        "argument `{arg}` of command `{}` does not take `{value}`",
+                        command.name
+                    ),
+                    src,
+                )
+                .at(at, "not one of the choices")
+                .help(format!(
+                    "`{arg}` takes {}",
+                    crate::said(
+                        &param
+                            .choices
+                            .iter()
+                            .map(|choice| format!("`{choice}`"))
+                            .collect::<Vec<_>>()
+                    )
+                )),
+            );
+        }
+    }
+    for set in &selection.settings {
+        for name in set.values.iter().filter_map(text).flat_map(placeholders) {
+            if !PROVIDED.contains(&name.as_str())
+                && !command.params.iter().any(|param| param.name == name)
+            {
+                issues.push(
+                    Issue::new(format!("`{}` passes `{{{name}}}` and command `{}` has no argument or flag of that name", set.name, command.name), src)
+                        .at(set.span, "an unknown value")
+                        .help("a passed value reads an argument or flag of the command, `{target-image}`, `{filesystem}` or `{bootloader}`"),
+                );
+            }
+        }
+    }
+    for choice in &option.choices {
+        let Some(child) = plugin.children.iter().find(|child| child.name == *choice) else {
+            issues.push(
+                Issue::new(
+                    format!(
+                        "option `{}` names `{choice}` and plugin `{}` has no child folder of that name",
+                        option.name, plugin.name
+                    ),
+                    src,
+                )
+                .at(at, "no such backend")
+                .help(format!(
+                    "a backend is a child folder of `{}` that holds its own plugin.kdl",
+                    plugin.name
+                )),
+            );
+            continue;
+        };
+        for set in &selection.settings {
+            let Some(held) = child.options.iter().find(|held| held.name == set.name) else {
+                issues.push(
+                    Issue::new(
+                        format!(
+                            "`{{{}}}` passes `{}` and backend `{choice}` has no such option",
+                            selection.option, set.name
+                        ),
+                        src,
+                    )
+                    .at(set.span, "no such option")
+                    .help(format!(
+                        "declare `option \"{}\"` in backend `{choice}`",
+                        set.name
+                    )),
+                );
+                continue;
+            };
+            let Some(raw) = set.values.first().and_then(text) else {
+                continue;
+            };
+            let passed = match raw
+                .strip_prefix('{')
+                .and_then(|rest| rest.strip_suffix('}'))
+            {
+                Some(arg) => selection
+                    .when
+                    .iter()
+                    .find(|(held, _)| held == arg)
+                    .map(|(_, value)| value.as_str()),
+                // If the value mixes text with a placeholder, then only the call knows the value.
+                None => (!raw.contains('{')).then_some(raw),
+            };
+            if let Some(passed) = passed.filter(|passed| {
+                !held.choices.is_empty() && !held.choices.iter().any(|choice| choice == passed)
+            }) {
+                issues.push(
+                    Issue::new(format!("backend `{choice}` does not accept `{}` `{passed}`", set.name), src)
+                        .at(at, "a backend that cannot serve this call")
+                        .help(format!(
+                            "`{choice}` takes {} for `{}`; drop `{choice}` from the choices of option `{}`",
+                            crate::said(&held.choices.iter().map(|value| format!("`{value}`")).collect::<Vec<_>>()),
+                            set.name,
+                            option.name
+                        )),
+                );
+            }
+        }
+        for held in child.options.iter().filter(|held| held.default.is_empty()) {
+            if !selection.settings.iter().any(|set| set.name == held.name) {
+                issues.push(
+                    Issue::new(
+                        format!(
+                            "`{{{}}}` passes no `{}` and backend `{choice}` has no default for it",
+                            selection.option, held.name
+                        ),
+                        src,
+                    )
+                    .at(at, "a value is missing")
+                    .help(format!(
+                        "pass it in the block, as `{} \"<value>\"`",
+                        held.name
+                    )),
+                );
+            }
+        }
+    }
+}
+
+fn command(node: &KdlNode, depth: usize, src: &Source, issues: &mut Issues) -> Option<Command> {
+    let name = named(node, src, issues)?;
+    let params = [("args", false), ("flags", true)]
+        .into_iter()
+        .flat_map(|(block, flag)| {
+            child(node, block)
+                .map(kids)
+                .unwrap_or_default()
+                .iter()
+                .map(move |kid| (kid, flag))
+        })
+        .filter_map(|(kid, flag)| param(kid, flag, src, issues))
+        .collect();
+    let selections = kids(node)
+        .iter()
+        .filter(|kid| !COMMAND_NODES.contains(&kid.name().value()))
+        .filter_map(|kid| selection(kid, &name, src, issues))
+        .collect();
+    Some(Command {
+        description: printable(node, "description", src, issues),
+        exec: prop(node, "exec").map(str::to_string),
+        params,
+        selections,
+        commands: kids(node)
+            .iter()
+            .filter(|kid| kid.name().value() == "command")
+            .filter_map(|kid| {
+                // A const cannot name itself. The schema of a nested command therefore lists no nodes.
+                // Each command below the second level is checked against the subcommand schema here.
+                if depth >= 2 {
+                    crate::parse::schema::check(kid, &SUBCOMMAND, src, issues);
+                }
+                command(kid, depth + 1, src, issues)
+            })
+            .collect(),
+        name,
+    })
+}
+
+fn param(node: &KdlNode, flag: bool, src: &Source, issues: &mut Issues) -> Option<Param> {
+    let name = checked_name(node.name().value(), node, src, issues)?;
+    let ty = match prop(node, "type") {
+        Some(ty) => OptType::parse(ty)?,
+        None => OptType::String,
+    };
+    let default = child(node, "default").map(args).unwrap_or_default();
+    let choices: Vec<String> = child(node, "choices")
+        .map(|choices| {
+            string_args(choices)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if choices
+        .iter()
+        .any(|choice| choice.chars().any(char::is_control))
+    {
+        issues.push(
+            Issue::new(
+                format!("a choice of `{name}` holds a control character"),
+                src,
+            )
+            .at(node.name().span(), "not printable")
+            .help("write each choice with printable characters alone"),
+        );
+        return None;
+    }
+    if !default.is_empty() {
+        check_values(
+            &name,
+            ty,
+            &choices,
+            &default,
+            src,
+            node.name().span().into(),
+            issues,
+        );
+    }
+    Some(Param {
+        flag,
+        ty,
+        description: printable(node, "description", src, issues),
+        default,
+        choices,
+        from_builds: prop(node, "from") == Some("builds"),
+        name,
+    })
+}
+
+pub(crate) fn inside(path: &str) -> bool {
+    crate::provenance::origins::inside(path)
+        && !path.chars().any(char::is_control)
+        && Path::new(path)
+            .components()
+            .all(|part| part.as_os_str() != ".git")
+}
+
+fn access(node: &KdlNode, src: &Source, issues: &mut Issues) -> Access {
+    let mut paths = |name| {
+        let Some(entry) = child(node, name) else {
+            return Vec::new();
+        };
+        string_args(entry)
+            .into_iter()
+            .filter(|path| {
+                if path.chars().any(char::is_control) {
+                    issues.push(
+                        Issue::new(format!("a `{name}` path holds a control character"), src)
+                            .at(entry.name().span(), "not printable")
+                            .help("`buildc add plugin` prints each path on the terminal; write it with printable characters alone"),
+                    );
+                    return false;
+                }
+                let inside = inside(path);
+                if !inside {
+                    issues.push(
+                        Issue::new(format!("`{path}` is not a path inside the repository"), src)
+                            .at(entry.name().span(), "outside the repository")
+                            .help("`reads` and `writes` take paths below the repository root and outside `.git`, such as `out/`"),
+                    );
+                }
+                inside
+            })
+            .map(str::to_string)
+            .collect()
+    };
+    let has = |name| child(node, name).is_some();
+    Access {
+        network: has("network"),
+        reads: paths("reads"),
+        writes: paths("writes"),
+        image_store: has("image-store"),
+        kvm: has("kvm"),
+        display: has("display"),
+        root: has("root"),
+        privileged: has("privileged"),
+        secrets: child(node, "secret")
+            .map(|entry| {
+                string_args(entry)
+                    .into_iter()
+                    .filter(|name| variable(name, entry, src, issues))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+fn variable(name: &str, node: &KdlNode, src: &Source, issues: &mut Issues) -> bool {
+    let valid = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid {
+        issues.push(
+            Issue::new(format!("`{name}` is not a variable name"), src)
+                .at(node.name().span(), "not a variable")
+                .help(
+                    "a variable name starts with a letter or `_` and holds letters, digits and `_`",
+                ),
+        );
+    }
+    valid
+}
+
+fn child_dirs(dir: &Path, src: &Source, issues: &mut Issues) -> Vec<PathBuf> {
+    let unread = |err: std::io::Error| {
+        Issue::new(
+            format!("cannot read the plugin folder {}: {err}", dir.display()),
+            src,
+        )
+    };
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) => {
+            issues.push(unread(err));
+            return Vec::new();
+        }
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) if entry.path().join(layout::PLUGIN_FILE).is_file() => {
+                found.push(entry.path())
+            }
+            Ok(_) => {}
+            Err(err) => issues.push(unread(err)),
+        }
+    }
+    found.sort();
+    found
+}
+
+fn referenced(image: &str) -> bool {
+    let named = |name: &str| {
+        !name.is_empty()
+            // The container tool reads an image name that starts with a dash as a flag.
+            && !name.starts_with('-')
+            && name.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '@' | '{' | '}'))
+    };
+    image == TARGET_IMAGE
+        || match image.rsplit_once("@sha256:") {
+            Some((name, digest)) => named(name) && crate::plugin::is_digest(digest),
+            None => named(image),
+        }
+}
+
+pub fn wanted(block: &KdlNode, src: &Source, issues: &mut Issues) -> Vec<Wanted> {
+    let mut found: Vec<Wanted> = Vec::new();
+    for node in kids(block) {
+        let one = one(node, node.name().value(), true, src, issues);
+        if let Some(first) = found.iter().find(|held| held.name == one.name) {
+            issues.push(
+                Issue::new(format!("plugin `{}` is enabled twice", one.name), src)
+                    .at(first.span, "first here")
+                    .at(one.span, "and again here")
+                    .help("one node enables a plugin and all of its children"),
+            );
+            continue;
+        }
+        found.push(one);
+    }
+    found
+}
+
+fn one(node: &KdlNode, written: &str, top: bool, src: &Source, issues: &mut Issues) -> Wanted {
+    let span: Span = node.name().span().into();
+    if let Some((parent, child)) = written.split_once('.').filter(|_| top) {
+        if child.contains('.')
+            || !crate::model::image::is_segment(parent)
+            || !crate::model::image::is_segment(child)
+        {
+            issues.push(
+                Issue::new(
+                    format!("`{written}` is not a plugin and one of its children"),
+                    src,
+                )
+                .at(span, "not two plugin names")
+                .help("a dotted name joins a plugin and one child, as `parent.child`"),
+            );
+        }
+        let inner = one(node, child, false, src, issues);
+        return Wanted {
+            name: parent.to_string(),
+            library: prop(node, "library").map(str::to_string),
+            version: prop(node, "version").map(str::to_string),
+            span,
+            children: vec![inner],
+            settings: Vec::new(),
+            alone: true,
+        };
+    }
+    let name = written.to_string();
+    if !is_name(&name) {
+        issues.push(
+            Issue::new(format!("`{name}` is not a plugin name"), src)
+                .at(span, "not a directory name")
+                .help("a plugin is named by its directory: lowercase letters, digits and dashes, starting with a letter"),
+        );
+    }
+    // A dotted name carries the properties of its parent plugin.
+    if !top && written == node.name().value() {
+        for key in ["library", "version"] {
+            if prop(node, key).is_some() {
+                issues.push(
+                    Issue::new(
+                        format!("`{key}=` on the child `{name}` belongs on its parent plugin"),
+                        src,
+                    )
+                    .at(span, "on a child plugin")
+                    .help("a child plugin comes from its parent's library at its parent's release"),
+                );
+            }
+        }
+    }
+    let mut wanted = Wanted {
+        library: prop(node, "library").map(str::to_string),
+        version: prop(node, "version").map(str::to_string),
+        name,
+        span,
+        children: Vec::new(),
+        settings: Vec::new(),
+        alone: false,
+    };
+    for kid in kids(node) {
+        match is_setting(kid) {
+            true => wanted.settings.push(setting(kid, src, issues)),
+            false => wanted
+                .children
+                .push(one(kid, kid.name().value(), false, src, issues)),
+        }
+    }
+    wanted
+}

@@ -10,6 +10,7 @@ use crate::parse::{
     bool_arg, check_sha256, child, int_arg, kids, prop, prop_span, string_arg, string_args,
     syntax_issue,
 };
+use crate::resolve::library::Follow;
 use common::json::Json;
 use kdl::{KdlDocument, KdlNode};
 use std::path::Path;
@@ -394,9 +395,12 @@ pub const REPO: Node = Node::new("repo",
                 "`buildc` never reads the `libraries` block of a library, so the repository declares \
                  every library its builds use.",
             ]),
-        Node::new("library", "Where this repository keeps the components it offers as a library.")
+        crate::parse::plugin::PLUGINS,
+        crate::parse::pipeline::PIPELINES,
+        Node::new("library", "Where this repository keeps the components, plugins and pipelines it offers as a library.")
             .about("A repository that another repository declares as a library offers the \
-                components in this folder. The repository's own builds read them from there too.")
+                components, plugins and pipelines in these folders. The repository's own builds \
+                read them from there too.")
             .once("a second block would split one library in two")
             .empty(Say::new("`library` has nothing in it", "empty block",
                 "omit the block entirely; the components then live in `components/`"))
@@ -404,13 +408,30 @@ pub const REPO: Node = Node::new("repo",
                 Node::new("components", "The folder that holds the components, relative to the repository root.")
                     .about("If `components` is absent, then the components live in `components/`. \
                         With no argument, or with a path that resolves to `.`, the block names the repository root, so every component directory sits at the top level. \
-                        The path is relative to the repository root; `.` and `..` segments are resolved, and a path that leaves the repository is refused.")
+                        The path is relative to the repository root; `.` and `..` segments are resolved, and a path that leaves the repository is refused. \
+                        A value that holds `://` names another repository and must be an HTTPS URL. A repository that declares this one as a library reads the named repository at the same `version`. \
+                        This repository's own builds read `components/` in that case.")
                     .example("")
                     .arg(Arg::MaybeStr, Say::new("`components` needs a folder name", "not a string",
                         "`components \"src/components\"` names a folder, and `components` alone names the repository root"))
                     .once(""),
+                Node::new("plugins", "The folder that holds the plugins, relative to the repository root.")
+                    .about("If `plugins` is absent, then the plugins live in `plugins/`. A plugin is \
+                        a directory that holds `plugin.kdl`. The path or the repository follows \
+                        the rules of `components`.")
+                    .example("\"src/plugins\"")
+                    .arg(Arg::MaybeStr, Say::new("`plugins` needs a folder name", "not a string",
+                        "`plugins \"src/plugins\"` names a folder, and `plugins` alone names the repository root"))
+                    .once(""),
+                Node::new("pipelines", "The folder that holds the pipelines, relative to the repository root.")
+                    .about("If `pipelines` is absent, then the pipelines live in `pipelines/`. The \
+                        path or the repository follows the rules of `components`.")
+                    .example("\"src/pipelines\"")
+                    .arg(Arg::MaybeStr, Say::new("`pipelines` needs a folder name", "not a string",
+                        "`pipelines \"src/pipelines\"` names a folder, and `pipelines` alone names the repository root"))
+                    .once(""),
             ], Say::new("unknown node `{}` in `library`", "not part of the schema",
-                "a library block holds `components`")),
+                "a library block holds `components`, `plugins` and `pipelines`")),
         Node::new("manifest",
             "Whether a build stamps the generated manifest onto the image as an OCI label.")
             .about("The block holds one `label`, and a build without the block stamps no label. \
@@ -489,7 +510,7 @@ pub const REPO: Node = Node::new("repo",
     ], Say::new("unknown node `{}` in repo.kdl", "not part of the schema",
         "repo.kdl holds `schema-version`, `buildc-version`, `name`, `base-url`, `registry`, \
          `backend`, `seed`, a `builds` block, a `github` block, \
-         a `libraries` block, a `library` block, a `renovate` block, a `manifest` block, an `audit` block and a \
+         a `libraries` block, a `library` block, a `plugins` block, a `pipelines` block, a `renovate` block, a `manifest` block, an `audit` block and a \
          `security-policy` block. These nodes state what is true of the repository. An image \
          is the component that a build in `builds` names"));
 
@@ -625,7 +646,7 @@ pub fn default_library_in(text: &str) -> Option<String> {
     prop(doc.get("libraries")?, "default").map(str::to_string)
 }
 
-fn resolve_folder(path: &str) -> Option<layout::ComponentsFolder> {
+fn resolve_folder(path: &str) -> Option<layout::LibraryFolder> {
     if path.is_empty() || Path::new(path).is_absolute() {
         return None;
     }
@@ -640,37 +661,58 @@ fn resolve_folder(path: &str) -> Option<layout::ComponentsFolder> {
         }
     }
     Some(match parts.is_empty() {
-        true => layout::ComponentsFolder::Root,
-        false => layout::ComponentsFolder::Folder(parts.join("/")),
+        true => layout::LibraryFolder::Root,
+        false => layout::LibraryFolder::Folder(parts.join("/")),
     })
 }
 
-fn check_components_folder(components: &KdlNode, src: &Source, issues: &mut Issues) {
-    let Some(folder) = string_arg(components).filter(|folder| !folder.is_empty()) else {
+fn is_repository(value: &str) -> bool {
+    value.contains("://")
+}
+
+fn check_library_folder(node: &KdlNode, src: &Source, issues: &mut Issues) {
+    let Some(folder) = string_arg(node).filter(|folder| !folder.is_empty()) else {
         return;
     };
-    if resolve_folder(folder).is_none() {
+    if is_repository(folder) && !folder.starts_with("https://") {
+        issues.push(
+            Issue::new(format!("`{folder}` is not an HTTPS URL"), src)
+                .at(node.name().span(), "not HTTPS")
+                .help("a repository that a library names is fetched over HTTPS alone, as `https://github.com/owner/plugins`"),
+        );
+        return;
+    }
+    if !is_repository(folder) && resolve_folder(folder).is_none() {
         issues.push(
             Issue::new(
                 format!("`{folder}` is not a folder inside the repository"),
                 src,
             )
-            .at(components.name().span(), "outside the repository")
+            .at(node.name().span(), "outside the repository")
             .help("name a relative path that stays inside the repository; `.` and `..` segments are resolved, and `..` never rises above the repository root"),
         );
     }
 }
 
-pub fn components_folder(text: &str) -> Option<layout::ComponentsFolder> {
+pub fn library_folder(text: &str, kind: &str) -> Option<layout::LibraryFolder> {
     let doc: KdlDocument = text.parse().ok()?;
     let library = doc.nodes().iter().find(|n| n.name().value() == "library")?;
-    let node = child(library, "components")?;
+    let node = child(library, kind)?;
     let given = node.entries().iter().any(|entry| entry.name().is_none());
     match (given, string_arg(node)) {
-        (false, _) => Some(layout::ComponentsFolder::Root),
+        (false, _) => Some(layout::LibraryFolder::Root),
+        (true, Some(folder)) if is_repository(folder) => None,
         (true, Some(folder)) => resolve_folder(folder),
         (true, None) => None,
     }
+}
+
+pub fn library_repository(text: &str, kind: &str) -> Option<String> {
+    let doc: KdlDocument = text.parse().ok()?;
+    let library = doc.nodes().iter().find(|n| n.name().value() == "library")?;
+    string_arg(child(library, kind)?)
+        .filter(|value| is_repository(value))
+        .map(str::to_string)
 }
 
 pub fn base_url(text: &str) -> Option<String> {
@@ -684,10 +726,10 @@ pub fn base_url(text: &str) -> Option<String> {
 
 impl List {
     pub fn load(root: &Path) -> (Self, Issues) {
-        Self::load_following(root, false)
+        Self::load_following(root, Follow::Nothing)
     }
 
-    pub(crate) fn load_following(root: &Path, follow: bool) -> (Self, Issues) {
+    pub(crate) fn load_following(root: &Path, follow: Follow) -> (Self, Issues) {
         let issues = compatible(root);
         match issues.is_empty() {
             true => Self::read(root, follow),
@@ -717,6 +759,10 @@ impl List {
             root_library: None,
             default_library: None,
             resolver: crate::resolve::library::Libraries::read(root, &[], None, None, Vec::new()),
+            wanted_plugins: Vec::new(),
+            plugins: Vec::new(),
+            wanted_pipelines: Vec::new(),
+            pipelines: Vec::new(),
             default_image_id: None,
             seed: None,
             manifest_label: false,
@@ -730,7 +776,7 @@ impl List {
         }
     }
 
-    fn read(root: &Path, follow: bool) -> (Self, Issues) {
+    fn read(root: &Path, follow: Follow) -> (Self, Issues) {
         let mut issues = Issues::default();
         let mut list = Self::empty(root);
 
@@ -805,48 +851,37 @@ impl List {
         for image in &mut list.images {
             image.repo_base_url.clone_from(&list.base_url);
         }
-        let mut root_files: Vec<(String, std::path::PathBuf)> = list
-            .images
-            .iter()
-            .filter_map(|image| {
-                let home = image.entries.first()?.home.clone()?;
-                Some((
-                    image
-                        .component
-                        .strip_prefix("./")
-                        .unwrap_or(&image.component)
-                        .to_string(),
-                    home,
-                ))
-            })
-            .collect();
+        let mut root_files: Vec<(String, std::path::PathBuf)> = Vec::new();
+        for image in &list.images {
+            if let Some(home) = image.entries.first().and_then(|entry| entry.home.clone()) {
+                hold_root_file(&mut root_files, &image.component, home, &mut issues);
+            }
+        }
         let mut at = 0;
         let mut reached = true;
         while at < root_files.len() {
-            let name = root_files[at].0.clone();
+            let (name, home) = root_files[at].clone();
             at += 1;
             let Some(children) = crate::parse::component::root_imports(
                 root,
                 &name,
+                &home,
                 list.schema_version,
                 &list.repo_src,
             ) else {
                 reached = false;
                 break;
             };
-            for child in children {
-                if root_files.iter().any(|(held, _)| held == &child) {
-                    continue;
-                }
-                let home = root.join(&child);
+            for (child, file) in children {
+                let home = root.join(&file);
                 // The reach skips a missing root file so the resolver reports the reference.
                 if layout::manifest_at(&home).is_file() {
-                    let file = layout::manifest_at(&home);
-                    if git_ignores(root, &[&file, &home]) {
+                    let manifest = layout::manifest_at(&home);
+                    if git_ignores(root, &[&manifest, &home]) {
                         issues.push(
                             Issue::new(
-                                format!("`\"./{child}\"` reads a file that git ignores"),
-                                &Source::new(file.display().to_string(), ""),
+                                format!("`\"./{file}\"` reads a file that git ignores"),
+                                &Source::new(manifest.display().to_string(), ""),
                             )
                             .help(
                                 "a build reads a file that the repository carries, so CI reads \
@@ -854,27 +889,31 @@ impl List {
                             ),
                         );
                     }
-                    root_files.push((child, home));
+                    hold_root_file(&mut root_files, &child, home, &mut issues);
                 }
             }
         }
         if reached {
             for name in strays {
                 let stem = name.trim_end_matches(".kdl");
-                if root_files.iter().any(|(held, _)| held == stem) {
+                if root_files.iter().any(|(_, home)| *home == root.join(stem)) {
                     continue;
                 }
                 if list
                     .builds
                     .iter()
                     .any(|build| build.component.strip_prefix("./") == Some(stem))
+                    || list
+                        .wanted_pipelines
+                        .iter()
+                        .any(|want| want.path.strip_prefix("./") == Some(stem))
                 {
                     continue;
                 }
                 let path = root.join(name).display().to_string();
                 issues.push(
                     Issue::new(format!("nothing reads `{name}`"), &Source::new(&path, "")).help(
-                        format!("a build reads a file at the repository root when `builds` names it, as in `{stem} \"./{stem}\"`. A root file that a build reaches names another root file as `\"./{stem}\"`"),
+                        format!("a build reads a file at the repository root when `builds` names it, as in `{} \"./{stem}\"`. A root file that a build reaches names another root file as `\"./{stem}\"`", crate::model::image::root_name(stem)),
                     ),
                 );
             }
@@ -887,6 +926,24 @@ impl List {
             root_files,
         );
         list.resolver.follow = follow;
+        list.plugins = crate::plugin::enable(
+            &list.wanted_plugins,
+            &list.resolver,
+            list.schema_version,
+            &list.repo_src,
+            &mut issues,
+        );
+        let provided: Vec<String> = list
+            .plugins
+            .iter()
+            .flat_map(crate::plugin::Enabled::provides)
+            .map(str::to_string)
+            .collect();
+        for image in &mut list.images {
+            image.plugin_capabilities.clone_from(&provided);
+        }
+        // Pipelines resolve after the plugins because a `plugin:` requirement reads the enabled plugins.
+        list.pipelines = crate::pipeline::resolve(&list, root, &mut issues);
         list.load_bases(root, &mut issues);
         list.check_backend(&mut issues);
         list.check_names(root, &mut issues);
@@ -1030,9 +1087,13 @@ impl List {
                         self.parse_library(library, kind, src, issues);
                     }
                 }
+                "plugins" => self.wanted_plugins = crate::parse::plugin::wanted(node, src, issues),
+                "pipelines" => {
+                    self.wanted_pipelines = crate::parse::pipeline::wanted(node, src, issues);
+                }
                 "library" => {
-                    if let Some(kid) = child(node, "components") {
-                        check_components_folder(kid, src, issues);
+                    for kid in kids(node) {
+                        check_library_folder(kid, src, issues);
                     }
                 }
                 "backend" => {
@@ -1110,8 +1171,11 @@ impl List {
             return;
         }
         let component = string_arg(node).map_or_else(|| name.clone(), str::to_string);
-        let path = component.strip_prefix("./").unwrap_or(&component);
-        if !path.split('/').all(crate::model::image::is_segment) {
+        let valid = match component.strip_prefix("./") {
+            Some(path) => crate::model::image::is_root_path(path),
+            None => component.split('/').all(crate::model::image::is_segment),
+        };
+        if !valid {
             issues.push(
                 Issue::new(format!("`{component}` is not a component path"), src)
                     .at(span, "not a path inside the repository")
@@ -1213,9 +1277,9 @@ impl List {
     fn load_images(&mut self, root: &Path, issues: &mut Issues) {
         for build in &self.builds {
             let at_root = build.component.strip_prefix("./");
-            let rel = at_root.unwrap_or(&build.component);
+            let rel = build.path();
             let dir = match at_root {
-                Some(path) => root.join(path),
+                Some(file) => root.join(file),
                 None => layout::component(root, rel),
             };
             let files = layout::manifests_at(&dir);
@@ -1703,6 +1767,29 @@ fn schedule_time(node: &KdlNode, src: &Source, issues: &mut Issues) -> Option<(u
         );
     }
     parsed
+}
+
+fn hold_root_file(
+    held: &mut Vec<(String, std::path::PathBuf)>,
+    name: &str,
+    home: std::path::PathBuf,
+    issues: &mut Issues,
+) {
+    match held.iter().find(|(other, _)| other == name) {
+        Some((_, at)) if *at == home => {}
+        Some((_, at)) => issues.push(
+            Issue::new(
+                format!(
+                    "`{}` and `{}` are both the root file `{name}`",
+                    layout::manifest_at(at).display(),
+                    layout::manifest_at(&home).display()
+                ),
+                &Source::new(layout::manifest_at(&home).display().to_string(), ""),
+            )
+            .help("a root file's name ends at the first dot of its file name; rename one file"),
+        ),
+        None => held.push((name.to_string(), home)),
+    }
 }
 
 fn git_ignores(root: &Path, paths: &[&Path]) -> bool {
@@ -2831,44 +2918,54 @@ library { path "src" }
 
     #[test]
     fn the_components_folder_is_read_and_resolved_from_the_library_node() {
-        let folder =
-            |value: &str| components_folder(&format!("library {{ components \"{value}\" }}\n"));
+        let folder = |value: &str| {
+            library_folder(
+                &format!("library {{ components \"{value}\" }}\n"),
+                layout::COMPONENTS,
+            )
+        };
         assert_eq!(
-            components_folder("library { components }\n"),
-            Some(layout::ComponentsFolder::Root)
+            library_folder("library { components }\n", layout::COMPONENTS),
+            Some(layout::LibraryFolder::Root)
         );
         assert_eq!(
             folder("src/components"),
-            Some(layout::ComponentsFolder::Folder(
-                "src/components".to_string()
-            ))
+            Some(layout::LibraryFolder::Folder("src/components".to_string()))
         );
         assert_eq!(
             folder("./src"),
-            Some(layout::ComponentsFolder::Folder("src".to_string()))
+            Some(layout::LibraryFolder::Folder("src".to_string()))
         );
         assert_eq!(
             folder("src/"),
-            Some(layout::ComponentsFolder::Folder("src".to_string()))
+            Some(layout::LibraryFolder::Folder("src".to_string()))
         );
         assert_eq!(
             folder("src//"),
-            Some(layout::ComponentsFolder::Folder("src".to_string()))
+            Some(layout::LibraryFolder::Folder("src".to_string()))
         );
         assert_eq!(
             folder("src/."),
-            Some(layout::ComponentsFolder::Folder("src".to_string()))
+            Some(layout::LibraryFolder::Folder("src".to_string()))
         );
         assert_eq!(
             folder("foo/../bar"),
-            Some(layout::ComponentsFolder::Folder("bar".to_string()))
+            Some(layout::LibraryFolder::Folder("bar".to_string()))
         );
-        assert_eq!(folder("foo/.."), Some(layout::ComponentsFolder::Root));
+        assert_eq!(folder("foo/.."), Some(layout::LibraryFolder::Root));
         assert_eq!(folder("../src"), None);
         assert_eq!(folder("../../outside"), None);
         assert_eq!(folder("/abs"), None);
         assert_eq!(folder(""), None);
-        assert_eq!(components_folder("name \"x\"\n"), None);
+        assert_eq!(library_folder("name \"x\"\n", layout::COMPONENTS), None);
+        assert_eq!(
+            library_folder("library { components \"src\" }\n", layout::PLUGINS),
+            None
+        );
+        assert_eq!(
+            library_folder("library { plugins \"tools\" }\n", layout::PLUGINS),
+            Some(layout::LibraryFolder::Folder("tools".to_string()))
+        );
     }
 
     fn root_repository(name: &str) -> std::path::PathBuf {
@@ -2952,6 +3049,73 @@ library { path "src" }
             .find(|image| image.id == "one")
             .expect("the build is declared");
         assert!(one.components().any(|component| component.path == "shared"));
+    }
+
+    #[test]
+    fn a_root_file_name_ends_at_the_first_dot() {
+        let dir = root(
+            "root-suffix",
+            "schema-version 1\nname \"Root\"\nbuilds { one \"./one.image\" }\n",
+        );
+        std::fs::create_dir_all(dir.join("components/image-base")).unwrap();
+        std::fs::write(
+            dir.join("components/image-base/component.kdl"),
+            "schema-version 1\n\nbase \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("one.image.kdl"),
+            "schema-version 1\n\nimage-base\n\n\"./shared.part\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("shared.part.kdl"),
+            "schema-version 1\n\npackages \"htop\"\n",
+        )
+        .unwrap();
+
+        let loaded = crate::load(&dir);
+        let issues = loaded.issues.plain();
+        assert!(!issues.contains("nothing reads"), "{issues}");
+        let one = &loaded.list.images[0];
+        assert_eq!(one.component, "one");
+        let shared = one
+            .components()
+            .find(|component| component.path == "shared")
+            .expect("the suffixed root file is the component `shared`");
+        assert_eq!(shared.packages[0].packages, ["htop"]);
+    }
+
+    #[test]
+    fn two_root_files_with_one_name_are_refused() {
+        let dir = root_repository("root-clash");
+        std::fs::write(
+            dir.join("one.kdl"),
+            "schema-version 1\n\nimage-base\n\n\"./shared.a\"\n\"./shared.b\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("shared.a.kdl"), "schema-version 1\n").unwrap();
+        std::fs::write(dir.join("shared.b.kdl"), "schema-version 1\n").unwrap();
+
+        let issues = List::load(&dir).1.plain();
+        assert!(
+            issues.contains("are both the root file `shared`"),
+            "{issues}"
+        );
+    }
+
+    #[test]
+    fn a_root_file_name_holds_one_suffix() {
+        let dir = root(
+            "root-two-suffixes",
+            "schema-version 1\nname \"Root\"\nbuilds { one \"./one.a.b\" }\n",
+        );
+
+        let issues = List::load(&dir).1.plain();
+        assert!(
+            issues.contains("`./one.a.b` is not a component path"),
+            "{issues}"
+        );
     }
 
     #[test]
@@ -3071,5 +3235,35 @@ library { path "src" }
 
         let issues = List::load(&dir).1.plain();
         assert!(issues.contains("reads a file that git ignores"), "{issues}");
+    }
+
+    #[test]
+    fn a_library_names_a_repository_over_https_and_a_folder_inside_the_repository() {
+        let root = std::env::temp_dir().join(format!("buildc-repo-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let text = "schema-version 1\nname \"Root\"\nlibrary {\n    plugins \"https://example.invalid/plugins\"\n    pipelines \"http://example.invalid/pipelines\"\n    components \"../outside\"\n}\n";
+        crate::init::put(&root.join("repo.kdl"), text).unwrap();
+        let (_, issues) = crate::model::image::List::load(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        let said = issues.plain();
+        let headlines: Vec<&str> = said
+            .lines()
+            .filter(|line| line.trim_start().starts_with("x "))
+            .collect();
+        assert!(
+            !headlines
+                .iter()
+                .any(|line| line.contains("example.invalid/plugins")),
+            "{said}"
+        );
+        assert!(
+            said.contains("`http://example.invalid/pipelines` is not an HTTPS URL"),
+            "{said}"
+        );
+        assert!(
+            said.contains("`../outside` is not a folder inside the repository"),
+            "{said}"
+        );
+        assert!(library_folder(text, "plugins").is_none());
     }
 }

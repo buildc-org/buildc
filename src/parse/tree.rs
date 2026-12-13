@@ -185,7 +185,7 @@ pub(crate) struct Props {
     pub identity: Option<(String, Span)>,
     pub issuer: Option<(String, Span)>,
     pub rooted: bool,
-    pub root_file: bool,
+    pub root_file: Option<String>,
     pub inline: bool,
 }
 

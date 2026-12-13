@@ -1280,7 +1280,7 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "ac23adbf299898635d3794bf0b413b1fe416fd9116d4f5e422ef011d3a469310",
+  "root": "b9a0bd94e7aea38a26b811a1dae668ba14f49657accda82f5b9ae4a140c62438",
   "files": 30
 }
 ==== generated/broken-overlay/components/core/first/files/etc/sudoers.d/99-hardening

@@ -1,0 +1,66 @@
+---
+source: tests/golden/harness.rs
+---
+### Base Image
+FROM ${BASE} AS rootfs
+
+## Component layers
+
+# ---- /opt build root ----
+RUN mv /opt /opt.bak && mkdir /opt
+
+# ---- /usr/local build root ----
+RUN if [ -L /usr/local ]; then mv /usr/local /usr/local.bak && \
+    mkdir -p /usr/local/bin /usr/local/etc /usr/local/games /usr/local/include \
+    /usr/local/lib /usr/local/lib64 /usr/local/libexec /usr/local/share /usr/local/src; fi
+
+# ---- image version ----
+ARG IMAGE_VERSION=dev
+
+# ---- image identity ----
+ARG IMAGE_ID="broken-plugins"
+ARG IMAGE_REGISTRY=""
+
+# ---- finalize ----
+RUN --mount=type=bind,from=ctx,source=/generated/broken-plugins/finalize.sh,target=/generated/broken-plugins/finalize.sh \
+    --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
+    --mount=type=cache,target=/var/cache \
+    --mount=type=cache,target=/var/log \
+    --mount=type=tmpfs,target=/tmp \
+    IMAGE_VERSION="${IMAGE_VERSION}" IMAGE_ID="${IMAGE_ID}" IMAGE_REGISTRY="${IMAGE_REGISTRY}" bash /generated/broken-plugins/finalize.sh
+
+
+COPY --from=ctx /generated/plan.json /usr/share/buildc/manifest.json
+
+ARG BASE
+ARG BASE_DECLARED=""
+ARG BASE_SIGNED=""
+ARG BASE_ATTESTATION_PREDICATE=""
+ARG BASE_ATTESTATION_SUBJECT=""
+ARG BASE_ATTESTATION_SHA256=""
+ARG BASE_ATTESTATION_PAYLOAD_SHA256=""
+ARG BASE_SBOM_PACKAGES=""
+ARG BASE_VERIFIED_SIGNATURE=""
+ARG BASE_VERIFIED_ATTESTATION=""
+ARG TARGET=""
+ARG SOURCE_COMMIT=""
+ARG BUILD_BACKEND=""
+ARG COMPONENT_HASHES=""
+ARG ASSET_RESOLUTIONS=""
+ARG BUILDC_VERSION=""
+RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
+    BASE="${BASE}" BASE_DECLARED="${BASE_DECLARED}" TARGET="${TARGET}" \
+    BASE_SIGNED="${BASE_SIGNED}" \
+    BASE_ATTESTATION_PREDICATE="${BASE_ATTESTATION_PREDICATE}" \
+    BASE_ATTESTATION_SUBJECT="${BASE_ATTESTATION_SUBJECT}" \
+    BASE_ATTESTATION_SHA256="${BASE_ATTESTATION_SHA256}" \
+    BASE_ATTESTATION_PAYLOAD_SHA256="${BASE_ATTESTATION_PAYLOAD_SHA256}" \
+    BASE_SBOM_PACKAGES="${BASE_SBOM_PACKAGES}" \
+    BASE_VERIFIED_SIGNATURE="${BASE_VERIFIED_SIGNATURE}" \
+    BASE_VERIFIED_ATTESTATION="${BASE_VERIFIED_ATTESTATION}" \
+    SOURCE_COMMIT="${SOURCE_COMMIT}" BUILD_BACKEND="${BUILD_BACKEND}" \
+    COMPONENT_HASHES="${COMPONENT_HASHES}" \
+    ASSET_RESOLUTIONS="${ASSET_RESOLUTIONS}" BUILDC_VERSION="${BUILDC_VERSION}" \
+    IMAGE_ID="${IMAGE_ID}" IMAGE_VERSION="${IMAGE_VERSION}" bash /ctx/lib/build-record.sh
+
+RUN --mount=type=tmpfs,target=/run --network=none bootc container lint

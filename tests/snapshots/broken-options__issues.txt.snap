@@ -1,6 +1,26 @@
 ---
 source: tests/golden/harness.rs
 ---
+  x "dim" is not a valid option of `shade`
+    ,-[tests/repos/broken-options/components/core/configurable/component.kdl:23:1]
+ 22 | 
+ 23 | option "shade" type="string" {
+    : ^^^|^^
+    :    `-- not usable as this option's value
+ 24 |     description "A default outside its own choices"
+    `----
+  help: `shade` accepts `light` and `dark`
+
+  x option `compact` is a bool and a bool takes no `choices`
+    ,-[tests/repos/broken-options/components/core/configurable/component.kdl:31:5]
+ 30 |     description "A bool that lists choices"
+ 31 |     choices "yes" "no"
+    :     ^^^|^^^
+    :        `-- not usable on a bool
+ 32 |     default #false
+    `----
+  help: a bool already accepts only #true and #false
+
   x `core/configurable` has no variant `nonexistent`
   help: declared variants: lean
 
@@ -31,16 +51,26 @@ source: tests/golden/harness.rs
  11 |         colour "blue"
     :         ^^^|^^
     :            `-- not declared by this component
- 12 |         starship #true
+ 12 |         theme "solarized"
     `----
-  help: declared options: fonts, starship
+  help: declared options: fonts, starship, theme, shade, compact
 
-  x `starship` is set twice on `core/configurable`
+  x "solarized" is not a valid option of `theme`
     ,-[tests/repos/broken-options/components/broken-options.kdl:12:9]
  11 |         colour "blue"
- 12 |         starship #true
+ 12 |         theme "solarized"
+    :         ^^|^^
+    :           `-- not usable as this option's value
+ 13 |         starship #true
+    `----
+  help: `theme` accepts `light` and `dark`
+
+  x `starship` is set twice on `core/configurable`
+    ,-[tests/repos/broken-options/components/broken-options.kdl:13:9]
+ 12 |         theme "solarized"
+ 13 |         starship #true
     :         ^^^^|^^^
     :             `-- set again here
- 13 |     }
+ 14 |     }
     `----
   help: one segment sets each option once; keep one of the two values

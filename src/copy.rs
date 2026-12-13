@@ -60,6 +60,22 @@ pub fn which_library(path: &str) -> String {
     format!("library to read `{path}` from")
 }
 pub const COPY_COMPONENTS: &str = "Copy the components?";
+pub const WHICH_PLUGIN: &str = "plugin to enable";
+pub const WHICH_PLUGIN_TO_COPY: &str = "plugin to copy";
+pub fn which_plugin_library(name: &str) -> String {
+    format!("library to read plugin `{name}` from")
+}
+pub const AGREE_MOVED: &str = "Agree to this access?";
+pub const WHAT_TO_UPDATE: &str = "What should buildc update?";
+pub const UPDATE_EVERYTHING: &str = "Everything in this repository";
+pub const UPDATE_COMPONENT: &str = "A component";
+pub const UPDATE_PLUGIN: &str = "A plugin";
+pub const UPDATE_BUILDC: &str = "buildc itself";
+pub const WHICH_COMPONENT_TO_UPDATE: &str = "component to update";
+pub const WHICH_PLUGIN_TO_UPDATE: &str = "plugin to update";
+pub fn enable_plugin(name: &str) -> String {
+    format!("Enable {name} with this access?")
+}
 pub const LIST_IN_BUILDS: &str = "builds that list it";
 
 pub fn list_in(target: &str) -> String {

@@ -1275,7 +1275,7 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "b8cc532369aa6c0e9c7b9678773a90a13ae8261ec0bda20a6223865b672fb6e6",
+  "root": "fc2778917322918857a2f372fd52959291eed79d42b65b8e0af3792384efb9e9",
   "files": 29
 }
 ==== generated/collecting/components/core/power/justfile.inc

@@ -1344,7 +1344,7 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "a8fcebe1c0354b5cf45ad4c91d3b6af88caf808b42144c3c40f151152d15c105",
+  "root": "1d52ed6639eae9a7c8e33c23947f12dfb34a045f3f6d1734f1228df71d67980e",
   "files": 29
 }
 ==== generated/broken-graph/components/core/one/lib/one/shared.sh

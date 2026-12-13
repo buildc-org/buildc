@@ -424,7 +424,7 @@ fn an_unmet_requirement_fails_while_its_provider_sits_unlisted() {
     let _ = std::fs::remove_dir_all(root);
     assert!(!plan.contains("\"path\": \"provider\""), "{plan}");
     assert!(
-        issues.contains("`consumer` requires `tool`, which nothing enabled provides"),
+        issues.contains("`consumer` requires `tool` and nothing enabled provides"),
         "{issues}"
     );
     assert!(
@@ -835,7 +835,7 @@ fn a_requirement_never_keeps_a_skipped_component() {
     let plan = buildc::run(Command::Plan, None, &root).report.stdout;
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        issues.contains("`consumer` requires `helper`, which nothing enabled provides"),
+        issues.contains("`consumer` requires `helper` and nothing enabled provides"),
         "{issues}"
     );
     assert!(
@@ -878,7 +878,7 @@ fn a_declared_name_meets_its_ancestor_and_a_component_path_does_not() {
         &[("consumer", "requires \"pkg\""), ("pkg/dnf5", "")],
     );
     assert!(
-        pathed.contains("`consumer` requires `pkg`, which nothing enabled provides"),
+        pathed.contains("`consumer` requires `pkg` and nothing enabled provides"),
         "{pathed}"
     );
 }
@@ -899,7 +899,7 @@ fn two_unlisted_candidates_fail_naming_both() {
     let _ = std::fs::remove_dir_all(root);
     let issues = run.problems.issues.plain();
     assert!(
-        issues.contains("`consumer` requires `tool`, which nothing enabled provides"),
+        issues.contains("`consumer` requires `tool` and nothing enabled provides"),
         "{issues}"
     );
     assert!(
@@ -4164,7 +4164,7 @@ fn removing_the_only_lower_name_leaves_the_broader_requirement_unmet() {
         .plain();
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        issues.contains("`consumer` requires `pkg`, which nothing enabled provides"),
+        issues.contains("`consumer` requires `pkg` and nothing enabled provides"),
         "{issues}"
     );
 }
@@ -4274,7 +4274,7 @@ fn a_component_whose_lower_name_is_removed_no_longer_meets_the_broader_one() {
         ],
     );
     assert!(
-        issues.contains("`consumer` requires `pm`, which nothing enabled provides"),
+        issues.contains("`consumer` requires `pm` and nothing enabled provides"),
         "{issues}"
     );
 }
@@ -5633,7 +5633,14 @@ fn lock(root: &std::path::Path) -> bool {
         "{}",
         run.problems.issues.plain()
     );
-    buildc::provenance::repo_lock::of(&run.reading.list.images)
+    let list = &run.reading.list;
+    let agreed: Vec<&str> = list
+        .plugins
+        .iter()
+        .map(|enabled| enabled.plugin.name.as_str())
+        .collect();
+    let before = buildc::provenance::repo_lock::Lock::read(root);
+    buildc::provenance::repo_lock::of(list, &before, &agreed)
         .write(root)
         .expect("the lock is writable")
 }
@@ -5648,6 +5655,50 @@ fn generate(root: &std::path::Path) {
         &buildc::command::Context::Repo(root.to_path_buf()),
     )
     .unwrap_or_else(|err| panic!("{}", err.message()));
+}
+
+fn update(
+    root: &std::path::Path,
+    verb: buildc::command::Verb,
+    rest: &[&str],
+    agree: bool,
+) -> Result<(), String> {
+    buildc::dispatch::dispatch(
+        verb,
+        "update",
+        rest,
+        buildc::dispatch::Flags {
+            agree,
+            all: verb == buildc::command::Verb::Update,
+            ..buildc::dispatch::Flags::default()
+        },
+        &common::prompt::Prompt::silent(),
+        &buildc::command::Context::Repo(root.to_path_buf()),
+    )
+    .map(|_| ())
+    .map_err(|err| err.message().to_string())
+}
+
+fn update_asking(
+    root: &std::path::Path,
+    verb: buildc::command::Verb,
+    rest: &[&str],
+    prompt: &common::prompt::Prompt,
+) -> Result<(), String> {
+    buildc::dispatch::dispatch(
+        verb,
+        "update",
+        rest,
+        buildc::dispatch::Flags::default(),
+        prompt,
+        &buildc::command::Context::Repo(root.to_path_buf()),
+    )
+    .map(|_| ())
+    .map_err(|err| err.message().to_string())
+}
+
+fn update_all(root: &std::path::Path) {
+    update(root, buildc::command::Verb::Update, &[], false).unwrap_or_else(|err| panic!("{err}"));
 }
 
 fn locked_commit(root: &std::path::Path) -> Option<String> {
@@ -5685,23 +5736,132 @@ fn a_remote_base_component_is_locked_at_its_commit() {
 }
 
 #[test]
-fn a_locked_component_keeps_its_commit_until_generate_moves_it() {
+fn a_locked_component_keeps_its_commit_until_update_moves_it() {
     let root = remote_repo("lock-moves", "    podman\n", &[]);
     let first = remote_at(&root, "v1", 'a');
     assert!(lock(&root));
     assert!(!lock(&root));
-    assert_eq!(locked_commit(&root), Some(first));
+    assert_eq!(locked_commit(&root), Some(first.clone()));
 
     let second = remote_at(&root, "v1", 'b');
     assert!(why_of(&root, "podman").contains("Podman a"));
     assert_eq!(problems(&root), "");
 
     generate(&root);
+    let generated = locked_commit(&root);
+    update_all(&root);
     let found = why_of(&root, "podman");
     let held = locked_commit(&root);
     let _ = std::fs::remove_dir_all(root);
+    assert_eq!(generated, Some(first));
     assert!(found.contains("Podman b"), "{found}");
     assert_eq!(held, Some(second));
+}
+
+#[test]
+fn update_component_moves_that_path_alone() {
+    let root = remote_repo("update-one-component", "    podman\n    kit.podman\n", &[]);
+    let first = remote_at(&root, "v1", 'a');
+    assert!(lock(&root));
+    let second = remote_at(&root, "v1", 'b');
+    update_asking(
+        &root,
+        buildc::command::Verb::UpdateComponent,
+        &["podman"],
+        &common::prompt::Prompt::silent(),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    let lock = buildc::provenance::repo_lock::Lock::read(&root);
+    let _ = std::fs::remove_dir_all(root);
+    let commit = |path: &str| {
+        lock.builds["checked"]
+            .iter()
+            .find(|held| held.path == path)
+            .map(|held| held.commit.clone())
+    };
+    assert_eq!(commit("podman"), Some(second));
+    assert_eq!(commit("kit/podman"), Some(first));
+}
+
+#[test]
+fn update_component_refuses_a_path_that_no_build_reads_from_a_remote_library() {
+    let root = remote_repo("update-unread-component", "    podman\n", &[]);
+    remote_at(&root, "v1", 'a');
+    let refused = update_asking(
+        &root,
+        buildc::command::Verb::UpdateComponent,
+        &["cuda"],
+        &common::prompt::Prompt::silent(),
+    );
+    let _ = std::fs::remove_dir_all(root);
+    let refused = refused.expect_err("a path that no build reads remotely has no commit");
+    assert!(
+        refused.contains(
+            "`cuda` has no commit to move because no build reads it from a remote library"
+        ),
+        "{refused}"
+    );
+}
+
+#[test]
+fn the_update_menu_moves_the_component_that_the_user_picks() {
+    let root = remote_repo("update-menu-component", "    podman\n", &[]);
+    remote_at(&root, "v1", 'a');
+    assert!(lock(&root));
+    let second = remote_at(&root, "v1", 'b');
+    // The scripted answers count the menu options from one.
+    let picks = common::prompt::Prompt::scripted(vec!["2".into(), "1".into()]);
+    update_asking(&root, buildc::command::Verb::Update, &[], &picks)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let picked = locked_commit(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(picked, Some(second));
+}
+
+#[test]
+fn cancelling_the_update_menu_moves_nothing() {
+    let root = remote_repo("update-menu-cancel", "    podman\n", &[]);
+    let first = remote_at(&root, "v1", 'a');
+    assert!(lock(&root));
+    remote_at(&root, "v1", 'b');
+    // A scripted 0 cancels the menu.
+    let cancel = common::prompt::Prompt::scripted(vec!["0".into()]);
+    update_asking(&root, buildc::command::Verb::Update, &[], &cancel)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let kept = locked_commit(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(kept, Some(first));
+}
+
+#[test]
+fn update_without_a_form_or_a_terminal_names_its_forms() {
+    let root = remote_repo("update-bare", "    podman\n", &[]);
+    let refused = update_asking(
+        &root,
+        buildc::command::Verb::Update,
+        &[],
+        &common::prompt::Prompt::silent(),
+    );
+    let _ = std::fs::remove_dir_all(root);
+    let refused = refused.expect_err("a bare update without a terminal is refused");
+    assert!(
+        refused.contains("takes `--all`, `component <path>`"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn update_buildc_refuses_a_word_after_it() {
+    let root = remote_repo("update-buildc-word", "    podman\n", &[]);
+    let refused = update_asking(
+        &root,
+        buildc::command::Verb::UpdateBuildc,
+        &["now"],
+        &common::prompt::Prompt::silent(),
+    );
+    let _ = std::fs::remove_dir_all(root);
+    let refused = refused.expect_err("update buildc takes no word");
+    assert!(refused.contains("does not take now"), "{refused}");
 }
 
 #[test]
@@ -5800,6 +5960,49 @@ fn podman_commit(upstream: &std::path::Path, mark: &str) {
     git(upstream, &["commit", "--quiet", "-m", mark]);
 }
 
+fn forget_refreshes(root: &std::path::Path) {
+    for marker in
+        std::fs::read_dir(root.join(buildc::layout::SOURCES_CACHE)).expect("the cache exists")
+    {
+        let marker = marker.expect("the cache is readable").path();
+        if marker.extension().is_some_and(|ext| ext == "run") {
+            std::fs::remove_file(marker).expect("the cache is writable");
+        }
+    }
+}
+
+#[test]
+fn update_reads_the_branch_of_a_library_again_and_moves_an_unpinned_component() {
+    let root = with_libraries(
+        "lock-branch-remote",
+        "",
+        &format!("{BASE}    podman\n"),
+        &[],
+    );
+    let upstream = root.join("upstream");
+    std::fs::create_dir_all(upstream.join("components/podman"))
+        .expect("the test repository is writable");
+    std::fs::write(
+        upstream.join("repo.kdl"),
+        "schema-version 1\nname \"Upstream\"\n",
+    )
+    .expect("the test repository is writable");
+    git(&upstream, &["init", "--quiet", "--initial-branch=main"]);
+    podman_commit(&upstream, "a");
+    std::fs::write(
+        root.join("repo.kdl"),
+        "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    remote {\n        stable { source \"upstream\"; version \"main\" }\n    }\n}\n",
+    )
+    .expect("the test repository is writable");
+    generate(&root);
+    podman_commit(&upstream, "b");
+    forget_refreshes(&root);
+    update_all(&root);
+    let moved_on = why_of(&root, "podman");
+    let _ = std::fs::remove_dir_all(root);
+    assert!(moved_on.contains("Podman b"), "{moved_on}");
+}
+
 #[test]
 fn check_names_a_tag_pin_that_moved_and_leaves_it_out_of_the_version() {
     let root = with_libraries(
@@ -5835,16 +6038,10 @@ fn check_names_a_tag_pin_that_moved_and_leaves_it_out_of_the_version() {
     let check = buildc::run(Command::Check, None, &root);
     let tag_moved = buildc::provenance::repo_lock::moved(&root, &check.reading.list);
     let read = why_of(&root, "podman");
-    for marker in
-        std::fs::read_dir(root.join(buildc::layout::SOURCES_CACHE)).expect("the cache exists")
-    {
-        let marker = marker.expect("the cache is readable").path();
-        // A library refresh runs once in each process. Removing the markers makes the next generate read the remote again.
-        if marker.extension().is_some_and(|ext| ext == "run") {
-            std::fs::remove_file(marker).expect("the cache is writable");
-        }
-    }
+    forget_refreshes(&root);
     generate(&root);
+    let generated = why_of(&root, "podman");
+    update_all(&root);
     let moved_on = why_of(&root, "podman");
     let _ = std::fs::remove_dir_all(root);
     assert!(version_moved.is_empty(), "{version_moved:?}");
@@ -5854,11 +6051,12 @@ fn check_names_a_tag_pin_that_moved_and_leaves_it_out_of_the_version() {
         "{tag_moved:?}"
     );
     assert!(read.contains("Podman a"), "{read}");
+    assert!(generated.contains("Podman a"), "{generated}");
     assert!(moved_on.contains("Podman b"), "{moved_on}");
 }
 
 #[test]
-fn a_locked_tag_pin_keeps_its_commit_until_generate_moves_it() {
+fn a_locked_tag_pin_keeps_its_commit_until_update_moves_it() {
     let root = remote_repo("lock-tag-moves", "    podman pin=\"v2\"\n", &[]);
     remote_at(&root, "v1", 'a');
     remote_at(&root, "refs/tags/v2", 'd');
@@ -5867,10 +6065,13 @@ fn a_locked_tag_pin_keeps_its_commit_until_generate_moves_it() {
     let before = why_of(&root, "podman");
     let clean = problems(&root);
     generate(&root);
+    let generated = why_of(&root, "podman");
+    update_all(&root);
     let after = why_of(&root, "podman");
     let held = locked_commit(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(before.contains("Podman d"), "{before}");
+    assert!(generated.contains("Podman d"), "{generated}");
     assert_eq!(clean, "");
     assert!(after.contains("Podman e"), "{after}");
     assert_eq!(held, Some(second));
@@ -5946,7 +6147,7 @@ fn check_names_a_remote_component_the_lock_does_not_record() {
     let _ = std::fs::remove_dir_all(root);
     assert_eq!(before.len(), 1, "{before:?}");
     assert!(
-        before[0].contains("`checked` reads `podman` from `stable`"),
+        before[0].contains("does not record `podman` that `checked` reads from `stable`"),
         "{before:?}"
     );
     assert!(after.is_empty(), "{after:?}");
@@ -6745,4 +6946,1367 @@ fn a_component_folder_that_aliases_another_component_is_refused() {
     let found = problems(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(found.contains("the path of another component"), "{found}");
+}
+
+const PLUGINS: &str = "https://example.invalid/plugins";
+
+fn named_plugins_at(root: &std::path::Path, mark: char) -> String {
+    let library = buildc::collection::seed(root, REMOTE, "v1", &"1".repeat(40))
+        .expect("the source key is computed");
+    std::fs::write(
+        library.join("repo.kdl"),
+        format!("schema-version 1\nname \"Upstream\"\nlibrary {{\n    plugins \"{PLUGINS}\"\n}}\n"),
+    )
+    .expect("the test repository is writable");
+    let commit = mark.to_string().repeat(40);
+    let plugins =
+        buildc::collection::seed(root, PLUGINS, "v1", &commit).expect("the source key is computed");
+    std::fs::create_dir_all(plugins.join("disk")).expect("the test repository is writable");
+    std::fs::write(
+        plugins.join("disk/plugin.kdl"),
+        format!(
+            "schema-version 1\ndescription \"Disk {mark}\"\nversion \"0.1.0\"\nlicence \"MIT\"\n"
+        ),
+    )
+    .expect("the test repository is writable");
+    commit
+}
+
+fn plugin_repo(name: &str) -> PathBuf {
+    with_libraries(
+        name,
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\nplugins {{\n    disk library=\"stable\"\n}}\n"),
+        BASE,
+        &[],
+    )
+}
+
+fn locked_plugin(root: &std::path::Path) -> Option<buildc::provenance::repo_lock::LockedPlugin> {
+    buildc::provenance::repo_lock::Lock::read(root)
+        .plugin(Some("stable"), "disk")
+        .cloned()
+}
+
+#[test]
+fn a_pipeline_resolves_from_a_declared_library() {
+    let root = with_libraries(
+        "pipeline-declared-library",
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\npipelines {{\n    nightly\n}}\n"),
+        BASE,
+        &[],
+    );
+    remote_at(&root, "v1", 'a');
+    let cache = buildc::collection::seed(&root, REMOTE, "v1", &"a".repeat(40)).unwrap();
+    std::fs::create_dir_all(cache.join("pipelines/nightly")).unwrap();
+    std::fs::write(
+        cache.join("pipelines/nightly/pipeline.kdl"),
+        "schema-version 1\nstep \"check\" {\n    run \"check\"\n}\n",
+    )
+    .unwrap();
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+}
+
+#[test]
+fn check_names_a_remote_plugin_whose_content_cannot_be_hashed() {
+    let root = plugin_repo("plugin-unhashed");
+    let commit = named_plugins_at(&root, 'a');
+    let plugins = buildc::collection::cache_path(&root, PLUGINS, &commit).expect("the key hashes");
+    std::os::unix::fs::symlink("/nonexistent", plugins.join("disk/dangling"))
+        .expect("the test repository is writable");
+    let unlocked = buildc::run(Command::Check, None, &root).problems.unlocked;
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        unlocked
+            .iter()
+            .any(|line| line.contains("plugin `disk`") && line.contains("cannot be hashed")),
+        "{unlocked:?}"
+    );
+}
+
+#[test]
+fn a_library_reads_the_plugins_repository_it_names_at_its_own_version() {
+    let root = plugin_repo("plugin-named-repository");
+    let commit = named_plugins_at(&root, 'a');
+    assert_eq!(problems(&root), "");
+    assert!(lock(&root));
+    let held = locked_plugin(&root);
+    let _ = std::fs::remove_dir_all(root);
+    let held = held.expect("the lock records the plugin");
+    let remote = held
+        .remote
+        .expect("a remote plugin's entry records its commit");
+    assert_eq!(remote.source, PLUGINS);
+    assert_eq!(remote.commit, commit);
+    assert!(remote.content.starts_with("sha256:"), "{}", remote.content);
+}
+
+#[test]
+fn update_holds_back_a_plugin_that_asks_for_more_access_until_the_user_agrees() {
+    let root = plugin_repo("plugin-access-moves");
+    let first = named_plugins_at(&root, 'a');
+    assert!(lock(&root));
+    let second = named_plugins_at(&root, 'b');
+    let plugins = buildc::collection::seed(&root, PLUGINS, "v1", &second)
+        .expect("the source key is computed");
+    std::fs::write(
+        plugins.join("disk/plugin.kdl"),
+        "schema-version 1\ndescription \"Disk b\"\nversion \"0.1.0\"\nlicence \"MIT\"\naccess {\n    network\n    writes \"out/\"\n}\n",
+    )
+    .expect("the test repository is writable");
+    generate(&root);
+    let generated = locked_plugin(&root);
+    let held = update(&root, buildc::command::Verb::Update, &[], false);
+    let kept = locked_plugin(&root);
+    let refused = update(&root, buildc::command::Verb::UpdatePlugin, &["disk"], false).err();
+    let agreed = update(&root, buildc::command::Verb::UpdatePlugin, &["disk"], true);
+    let moved = locked_plugin(&root);
+    let again = update(&root, buildc::command::Verb::Update, &[], false);
+    let _ = std::fs::remove_dir_all(root);
+    held.unwrap_or_else(|err| panic!("update --all holds the plugin back without failing: {err}"));
+    assert_eq!(
+        generated, kept,
+        "neither generate nor update --all moves the plugin"
+    );
+    let refused = refused.expect("update plugin refuses access that the user has not agreed to");
+    assert!(
+        refused.contains("`disk` asks for the access above"),
+        "{refused}"
+    );
+    let kept = kept.expect("the held plugin keeps its lock entry");
+    assert_eq!(kept.remote.map(|remote| remote.commit), Some(first));
+    assert!(kept.access.is_empty(), "{:?}", kept.access);
+    agreed.unwrap_or_else(|err| panic!("{err}"));
+    let moved = moved.expect("the agreed update records the plugin");
+    assert_eq!(moved.remote.map(|remote| remote.commit), Some(second));
+    assert_eq!(moved.access, ["network", "writes out/"]);
+    again.unwrap_or_else(|err| panic!("an agreed access asks nothing again: {err}"));
+}
+
+#[test]
+fn a_local_plugin_that_names_a_tag_is_locked_by_its_digest_and_update_moves_it() {
+    let root = written("plugin-local-tag", "", &[]);
+    std::fs::write(
+        root.join("repo.kdl"),
+        format!("{CHECKED_REPO}plugins {{\n    disk\n}}\n"),
+    )
+    .expect("the test repository is writable");
+    std::fs::create_dir_all(root.join("plugins/disk")).expect("the test repository is writable");
+    std::fs::write(
+        root.join("plugins/disk/plugin.kdl"),
+        "schema-version 1\ndescription \"Disk\"\nversion \"0.1.0\"\nlicence \"MIT\"\nrun {\n    image \"ghcr.io/me/disk:1\"\n}\n",
+    )
+    .expect("the test repository is writable");
+    let tools = root.with_extension("tools");
+    let skopeo = |mark: char| {
+        let file = tools.join("skopeo");
+        std::fs::create_dir_all(&tools).expect("the tool directory is writable");
+        std::fs::write(
+            &file,
+            format!("#!/bin/sh\necho sha256:{}\n", mark.to_string().repeat(64)),
+        )
+        .expect("the tool directory is writable");
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("the stand-in is executable");
+    };
+    let system = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{system}", tools.display()));
+    let unlocked = buildc::run(Command::Check, None, &root).problems.unlocked;
+    skopeo('a');
+    generate(&root);
+    let first = buildc::provenance::repo_lock::Lock::read(&root);
+    let checked = buildc::run(Command::Check, None, &root).problems.unlocked;
+    skopeo('b');
+    generate(&root);
+    let generated = buildc::provenance::repo_lock::Lock::read(&root);
+    update(&root, buildc::command::Verb::UpdatePlugin, &["disk"], false)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let second = buildc::provenance::repo_lock::Lock::read(&root);
+    let why = buildc::run(Command::Why, Some("plugin:disk"), &root);
+    let json = buildc::run(Command::WhyJson, Some("plugin:disk"), &root);
+    let unknown = buildc::run(Command::Why, Some("plugin:vm"), &root);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&tools);
+    assert!(
+        why.problems.issues.is_empty(),
+        "{}",
+        why.problems.issues.plain()
+    );
+    let said = why.report.stdout;
+    assert!(said.starts_with("# plugin:disk\n\nDisk\n"), "{said}");
+    assert!(
+        said.contains("Version 0.1.0 from `local-library`, edited in place. Licence MIT."),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!(
+            "| disk | ghcr.io/me/disk:1 | sha256:{} |",
+            "b".repeat(64)
+        )),
+        "{said}"
+    );
+    assert!(
+        said.contains("The disk plugin container requires no permissions."),
+        "{said}"
+    );
+    assert!(!said.contains("records no agreement"), "{said}");
+    assert!(
+        json.report
+            .stdout
+            .contains(&format!("\"digest\": \"sha256:{}\"", "b".repeat(64))),
+        "{}",
+        json.report.stdout
+    );
+    let refused = unknown.problems.issues.plain();
+    assert!(
+        refused.contains("repo.kdl enables no plugin `vm`"),
+        "{refused}"
+    );
+    assert!(refused.contains("plugins: plugin:disk"), "{refused}");
+    assert_eq!(unlocked.len(), 1, "{unlocked:?}");
+    assert!(
+        unlocked[0].contains("plugin `disk` from `local-library`"),
+        "{unlocked:?}"
+    );
+    let digest = |lock: &buildc::provenance::repo_lock::Lock| {
+        let held = lock
+            .plugin(None, "disk")
+            .expect("the lock records the local plugin");
+        assert_eq!(held.remote, None);
+        assert!(held.access.is_empty(), "{:?}", held.access);
+        held.digest("ghcr.io/me/disk:1")
+    };
+    assert_eq!(digest(&first), Some(format!("sha256:{}", "a".repeat(64))));
+    assert_eq!(generated, first, "generate keeps a locked digest");
+    assert!(checked.is_empty(), "{checked:?}");
+    assert_eq!(digest(&second), Some(format!("sha256:{}", "b".repeat(64))));
+}
+
+#[test]
+fn a_remote_plugin_whose_access_the_lock_does_not_record_runs_no_hook() {
+    let root = plugin_repo("plugin-access-unagreed");
+    let commit = named_plugins_at(&root, 'a');
+    let plugins = buildc::collection::seed(&root, PLUGINS, "v1", &commit)
+        .expect("the source key is computed");
+    std::fs::write(
+        plugins.join("disk/plugin.kdl"),
+        "schema-version 1\ndescription \"Disk a\"\nversion \"0.1.0\"\nlicence \"MIT\"\nrun {\n    image \"{target-image}\"\n}\naccess {\n    network\n}\nhooks \"check\"\n",
+    )
+    .expect("the test repository is writable");
+    let refused = problems(&root);
+    let before = buildc::run(Command::Check, None, &root)
+        .reading
+        .list
+        .plugins[0]
+        .unagreed
+        .clone();
+    update(&root, buildc::command::Verb::UpdatePlugin, &["disk"], true)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let after = buildc::model::image::List::load(&root).0.plugins[0]
+        .unagreed
+        .clone();
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        refused.contains("plugin `disk` asks for access that repo.lock.kdl does not record as"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("`buildc update plugin disk` shows the access"),
+        "{refused}"
+    );
+    assert_eq!(before, ["network"]);
+    assert_eq!(after, Vec::<String>::new());
+}
+
+#[test]
+fn check_names_unagreed_access_of_a_remote_plugin_that_answers_no_hook() {
+    let root = plugin_repo("plugin-access-unagreed-quiet");
+    let commit = named_plugins_at(&root, 'a');
+    let plugins = buildc::collection::seed(&root, PLUGINS, "v1", &commit)
+        .expect("the source key is computed");
+    std::fs::write(
+        plugins.join("disk/plugin.kdl"),
+        "schema-version 1\ndescription \"Disk a\"\nversion \"0.1.0\"\nlicence \"MIT\"\nrun {\n    image \"{target-image}\"\n}\naccess {\n    network\n}\n",
+    )
+    .expect("the test repository is writable");
+    let unlocked = buildc::run(Command::Check, None, &root).problems.unlocked;
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        unlocked.iter().any(|line| line
+            == "plugin `disk` asks for access that repo.lock.kdl does not record as agreed: \
+                network; `buildc update plugin disk` shows the access and asks for agreement"),
+        "{unlocked:?}"
+    );
+}
+
+#[test]
+fn a_locked_plugin_keeps_its_commit_until_update_moves_it() {
+    let root = plugin_repo("plugin-lock-moves");
+    let first = named_plugins_at(&root, 'a');
+    assert!(lock(&root));
+    let second = named_plugins_at(&root, 'b');
+    let read = buildc::run(Command::Check, None, &root);
+    let summary: Vec<String> = read
+        .reading
+        .list
+        .plugins
+        .iter()
+        .map(|enabled| enabled.summary(None))
+        .collect();
+    assert_eq!(
+        summary,
+        ["plugin `disk` 0.1.0 from `stable`, licence MIT, following the library at aaaaaaaaaaaa"]
+    );
+    assert_eq!(
+        locked_plugin(&root)
+            .and_then(|held| held.remote)
+            .map(|remote| remote.commit),
+        Some(first.clone())
+    );
+    generate(&root);
+    let generated = locked_plugin(&root).and_then(|held| held.remote);
+    update_all(&root);
+    let held = locked_plugin(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(generated.map(|remote| remote.commit), Some(first));
+    assert_eq!(
+        held.and_then(|held| held.remote)
+            .map(|remote| remote.commit),
+        Some(second)
+    );
+}
+
+#[test]
+fn the_update_menu_moves_the_plugin_that_the_user_picks() {
+    let root = plugin_repo("update-menu-plugin");
+    named_plugins_at(&root, 'a');
+    assert!(lock(&root));
+    let second = named_plugins_at(&root, 'b');
+    let picks = common::prompt::Prompt::scripted(vec!["3".into(), "1".into()]);
+    update_asking(&root, buildc::command::Verb::Update, &[], &picks)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let held = locked_plugin(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(
+        held.and_then(|held| held.remote)
+            .map(|remote| remote.commit),
+        Some(second)
+    );
+}
+
+#[test]
+fn check_names_the_commit_of_a_remote_plugin_that_the_lock_does_not_record() {
+    let root = plugin_repo("plugin-unlocked-commit");
+    named_plugins_at(&root, 'a');
+    let unlocked = buildc::run(Command::Check, None, &root).problems.unlocked;
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        unlocked.iter().any(|line| {
+            line.starts_with(
+            "repo.lock.kdl does not record plugin `disk` from `stable` at aaaaaaaaaaaa as it is now"
+        )
+        }),
+        "{unlocked:?}"
+    );
+}
+
+#[test]
+fn a_local_plugin_that_names_no_tag_gets_no_lock_entry() {
+    let root = written("lock-local-untagged", "", &[]);
+    std::fs::write(
+        root.join("repo.kdl"),
+        format!("{CHECKED_REPO}plugins {{\n    disk\n}}\n"),
+    )
+    .expect("the test repository is writable");
+    std::fs::create_dir_all(root.join("plugins/disk")).expect("the test repository is writable");
+    std::fs::write(
+        root.join("plugins/disk/plugin.kdl"),
+        "schema-version 1\ndescription \"Disk\"\nversion \"0.1.0\"\nlicence \"MIT\"\n",
+    )
+    .expect("the test repository is writable");
+    generate(&root);
+    let lock = buildc::provenance::repo_lock::Lock::read(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(lock.plugin(None, "disk"), None);
+}
+
+#[test]
+fn update_plugin_refuses_a_local_plugin_that_names_no_tag() {
+    let root = written("update-local-untagged", "", &[]);
+    std::fs::write(
+        root.join("repo.kdl"),
+        format!("{CHECKED_REPO}plugins {{\n    disk\n}}\n"),
+    )
+    .expect("the test repository is writable");
+    std::fs::create_dir_all(root.join("plugins/disk")).expect("the test repository is writable");
+    std::fs::write(
+        root.join("plugins/disk/plugin.kdl"),
+        "schema-version 1\ndescription \"Disk\"\nversion \"0.1.0\"\nlicence \"MIT\"\n",
+    )
+    .expect("the test repository is writable");
+    let refused = update(&root, buildc::command::Verb::UpdatePlugin, &["disk"], false);
+    let _ = std::fs::remove_dir_all(root);
+    let refused = refused.expect_err("a local plugin without a tag has nothing to move");
+    assert!(
+        refused.contains("no local plugin `disk` that names an image by its tag"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn update_plugin_refuses_a_plugin_that_repo_kdl_does_not_enable() {
+    let root = plugin_repo("update-unknown-plugin");
+    named_plugins_at(&root, 'a');
+    let refused = update(&root, buildc::command::Verb::UpdatePlugin, &["vm"], false);
+    let _ = std::fs::remove_dir_all(root);
+    let refused = refused.expect_err("repo.kdl enables no plugin `vm`");
+    assert!(
+        refused.contains("enables no remote plugin `vm`"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_locked_plugin_whose_cached_tree_changed_is_refused() {
+    let root = plugin_repo("plugin-lock-mismatch");
+    let commit = named_plugins_at(&root, 'a');
+    assert!(lock(&root));
+    let cached = buildc::collection::cache_path(&root, PLUGINS, &commit)
+        .expect("the source key is computed");
+    std::fs::write(
+        cached.join("disk/plugin.kdl"),
+        "schema-version 1\ndescription \"Changed\"\nversion \"0.1.0\"\nlicence \"MIT\"\n",
+    )
+    .expect("the test repository is writable");
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        found.contains("plugin `disk` is locked from `stable`"),
+        "{found}"
+    );
+}
+
+fn plugin_library_repo(name: &str) -> PathBuf {
+    with_libraries(
+        name,
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\n"),
+        BASE,
+        &[],
+    )
+}
+
+const DISK_PARENT: &str = "schema-version 1\ndescription \"Disk\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
+option \"qcow2\" type=\"string\" {\n    choices \"bootc\" \"image-builder\"\n    default \"bootc\"\n}\n\
+option \"iso\" type=\"string\" {\n    choices \"image-builder\"\n    default \"image-builder\"\n}\n\
+commands {\n    command \"disk\" {\n        command \"build\" {\n            args {\n                type {\n                    choices \"qcow2\" \"iso\"\n                    default \"qcow2\"\n                }\n                target from=\"builds\"\n            }\n\
+            \"{qcow2}\" type=\"qcow2\" {\n                type \"{type}\"\n                target-image \"{target-image}\"\n            }\n\
+            \"{iso}\" type=\"iso\" {\n                type \"{type}\"\n                target-image \"{target-image}\"\n            }\n        }\n    }\n}\n";
+
+fn disk_backends(plugins: &std::path::Path, parent: &str, bootc: &str) {
+    let write = |path: &str, text: &str| {
+        let file = plugins.join(path);
+        std::fs::create_dir_all(file.parent().expect("a plugin file has a folder"))
+            .expect("the test repository is writable");
+        std::fs::write(file, text).expect("the test repository is writable");
+    };
+    write("disk/plugin.kdl", parent);
+    write(
+        "disk/bootc/plugin.kdl",
+        &format!("schema-version 1\ndescription \"The bootc child\"\noption \"type\" type=\"string\" {{\n    choices \"qcow2\" \"raw\"\n}}\noption \"target-image\" type=\"string\"\nrun {{\n    image \"{{target-image}}\"\n    args \"bootc\" \"install\" \"to-disk\"\n}}\naccess {{\n    privileged\n    writes \"out/\"\n}}\n{bootc}"),
+    );
+    write(
+        "disk/image-builder/plugin.kdl",
+        "schema-version 1\ndescription \"The image-builder child\"\noption \"type\" type=\"string\" {\n    choices \"qcow2\" \"raw\" \"iso\"\n}\noption \"target-image\" type=\"string\"\nrun {\n    image \"{target-image}\"\n    args \"--type\" \"{type}\" \"{target-image}\"\n}\naccess {\n    root\n}\n",
+    );
+}
+
+fn local_disk(name: &str, repo: &str, parent: &str, bootc: &str) -> (PathBuf, String) {
+    let root = written(name, "", &[]);
+    std::fs::write(root.join("repo.kdl"), format!("{CHECKED_REPO}{repo}"))
+        .expect("the test repository is writable");
+    disk_backends(&root.join("plugins"), parent, bootc);
+    let said = problems(&root);
+    (root, said)
+}
+
+#[test]
+fn a_backend_plugin_loads_and_repo_kdl_sets_the_option_that_picks_its_backend() {
+    let (root, said) = local_disk(
+        "plugin-backends",
+        "plugins {\n    disk {\n        qcow2 \"image-builder\"\n    }\n}\n",
+        DISK_PARENT,
+        "",
+    );
+    let list = buildc::model::image::List::load(&root).0;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(said, "");
+    let disk = &list.plugins[0];
+    assert_eq!(disk.plugin.backends(), ["bootc", "image-builder"]);
+    assert!(
+        disk.options
+            .contains(&("qcow2".to_string(), "image-builder".to_string())),
+        "{:?}",
+        disk.options
+    );
+    assert!(
+        disk.env
+            .iter()
+            .all(|(name, _)| !name.starts_with("OPT_BOOTC")),
+        "{:?}",
+        disk.env
+    );
+}
+
+#[test]
+fn check_refuses_a_private_backend_that_repo_kdl_names_and_a_setting_that_its_node_passes() {
+    let private = local_disk(
+        "plugin-backend-private",
+        "plugins {\n    disk {\n        bootc\n    }\n}\n",
+        DISK_PARENT,
+        "private\n",
+    );
+    let passed = local_disk(
+        "plugin-backend-passed",
+        "plugins {\n    disk {\n        bootc {\n            type \"raw\"\n        }\n    }\n}\n",
+        DISK_PARENT,
+        "",
+    );
+    let _ = std::fs::remove_dir_all(&private.0);
+    let _ = std::fs::remove_dir_all(&passed.0);
+    assert!(
+        private
+            .1
+            .contains("child `bootc` of plugin `disk` is private and repo.kdl cannot name it"),
+        "{}",
+        private.1
+    );
+    assert!(
+        passed.1.contains("passes `type` to its backend `bootc`"),
+        "{}",
+        passed.1
+    );
+}
+
+#[test]
+fn check_refuses_a_backend_that_cannot_serve_its_value() {
+    // Each replacement and each line of the bootc manifest plants a refusal that the loop below asserts.
+    let unfit = local_disk(
+        "plugin-backend-unfit",
+        "plugins {\n    disk\n}\n",
+        &DISK_PARENT
+            .replace("choices \"image-builder\"\n    default \"image-builder\"", "choices \"bootc\" \"image-builder\" \"live\"\n    default \"image-builder\"")
+            .replace("\"{iso}\" type=\"iso\" {", "\"{qcow2}\" {\n                type \"qcow2\"\n                target-image \"{target-image}\"\n            }\n            \"{iso}\" type=\"iso\" {")
+            .replace("                target from=\"builds\"\n", "                target from=\"builds\"\n            }\n            flags {\n                backend\n"),
+        "private\nhooks \"check\"\noption \"size\" type=\"string\"\n",
+    );
+    let _ = std::fs::remove_dir_all(&unfit.0);
+    for refusal in [
+        "backend `bootc` does not accept `type` `iso`",
+        "option `iso` names `live`",
+        "`{qcow2}` and `{qcow2}` in command `build` both serve one call",
+        "declares `--backend`",
+        "private backend `bootc` of plugin `disk` declares `hooks`",
+        "passes no `size`",
+    ] {
+        assert!(unfit.1.contains(refusal), "{refusal} in {}", unfit.1);
+    }
+}
+
+#[test]
+fn check_refuses_a_backend_that_reads_a_placeholder_it_does_not_declare() {
+    let (root, _) = local_disk(
+        "plugin-backend-placeholder",
+        "plugins {\n    disk\n}\n",
+        DISK_PARENT,
+        "",
+    );
+    std::fs::write(
+        root.join("plugins/disk/image-builder/plugin.kdl"),
+        "schema-version 1\ndescription \"The image-builder child\"\noption \"type\" type=\"string\" {\n    choices \"qcow2\" \"raw\" \"iso\"\n}\noption \"target-image\" type=\"string\"\nrun {\n    image \"{target-image}\"\n    args \"--type\" \"{type}\" \"{format}\"\n}\n",
+    )
+    .expect("the test repository is writable");
+    let said = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(said.contains("reads `{format}`"), "{said}");
+}
+
+#[test]
+fn repo_kdl_sets_an_option_of_a_child_that_no_selection_reaches() {
+    let (root, _) = local_disk(
+        "plugin-extension-option",
+        "plugins {\n    disk {\n        extra {\n            type \"raw\"\n        }\n    }\n}\n",
+        DISK_PARENT,
+        "",
+    );
+    std::fs::create_dir_all(root.join("plugins/disk/extra"))
+        .expect("the test repository is writable");
+    std::fs::write(
+        root.join("plugins/disk/extra/plugin.kdl"),
+        "schema-version 1\ndescription \"An extension\"\noption \"type\" type=\"string\" {\n    default \"qcow2\"\n}\n",
+    )
+    .expect("the test repository is writable");
+    let said = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(said, "");
+}
+
+#[test]
+fn a_command_that_picks_a_backend_takes_a_flag_of_its_own() {
+    let (root, said) = local_disk(
+        "plugin-backend-own-flag",
+        "plugins {\n    disk\n}\n",
+        &DISK_PARENT.replace(
+            "                target from=\"builds\"\n",
+            "                target from=\"builds\"\n            }\n            flags {\n                force\n",
+        ),
+        "",
+    );
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(said, "");
+}
+
+#[test]
+fn check_refuses_a_selection_node_in_a_child() {
+    let (root, _) = local_disk(
+        "plugin-child-selection",
+        "plugins {\n    disk {\n        extra\n    }\n}\n",
+        DISK_PARENT,
+        "",
+    );
+    std::fs::create_dir_all(root.join("plugins/disk/extra"))
+        .expect("the test repository is writable");
+    std::fs::write(
+        root.join("plugins/disk/extra/plugin.kdl"),
+        "schema-version 1\ndescription \"An extension\"\noption \"kind\" type=\"string\" {\n    choices \"bootc\"\n}\ncommands {\n    command \"go\" {\n        \"{kind}\" {\n        }\n    }\n}\n",
+    )
+    .expect("the test repository is writable");
+    let said = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        said.contains("child `extra` of plugin `disk` holds a selection node"),
+        "{said}"
+    );
+}
+
+#[test]
+fn check_refuses_a_selection_node_that_its_command_cannot_serve() {
+    for (written, rewritten, refusal) in [
+        (
+            "\"{iso}\" type=\"iso\" {\n",
+            "\"{iso}\" type=\"iso\" {\n                memory\n",
+            "passes no single value",
+        ),
+        (
+            "option \"iso\" type=\"string\" {\n    choices \"image-builder\"\n",
+            "option \"iso\" type=\"string\" {\n",
+            "option `iso` picks a backend and needs `choices` that name its backends",
+        ),
+        (
+            "\"{iso}\" type=\"iso\" {",
+            "\"{iso}\" kind=\"iso\" {",
+            "`kind=` names no argument of command `build`",
+        ),
+        (
+            "\"{iso}\" type=\"iso\" {",
+            "\"{iso}\" type=\"vhd\" {",
+            "argument `type` of command `build` does not take `vhd`",
+        ),
+        (
+            "type \"{type}\"",
+            "type \"{size}\"",
+            "`type` passes `{size}`",
+        ),
+        (
+            "\"{iso}\" type=\"iso\" {\n                type \"{type}\"",
+            "\"{iso}\" type=\"iso\" {\n                type \"vhd\"",
+            "backend `image-builder` does not accept `type` `vhd`",
+        ),
+    ] {
+        let (root, said) = local_disk(
+            "plugin-selection-unserved",
+            "plugins {\n    disk\n}\n",
+            &DISK_PARENT.replace(written, rewritten),
+            "",
+        );
+        let _ = std::fs::remove_dir_all(root);
+        assert!(said.contains(refusal), "{refusal} in {said}");
+    }
+}
+
+fn local_vm(name: &str, repo: &str, gpu: &str) -> (PathBuf, String, buildc::model::image::List) {
+    let root = written(name, "", &[]);
+    std::fs::write(root.join("repo.kdl"), format!("{CHECKED_REPO}{repo}"))
+        .expect("the test repository is writable");
+    let write = |path: &str, text: &str| {
+        let file = root.join("plugins").join(path);
+        std::fs::create_dir_all(file.parent().expect("a plugin file has a folder"))
+            .expect("the test repository is writable");
+        std::fs::write(file, text).expect("the test repository is writable");
+    };
+    write(
+        "vm/plugin.kdl",
+        "schema-version 1\ndescription \"VM\"\nversion \"0.1.0\"\nlicence \"MIT\"\nprovides \"plugin:vm\"\ncommands {\n    command \"machine\" {\n        description \"Boots a build\"\n    }\n}\n",
+    );
+    write(
+        "vm/gpu/plugin.kdl",
+        &format!("schema-version 1\ndescription \"GPU\"\nrequires \"plugin:vm\"\nprovides \"plugin:gpu\"\ncommands {{\n    command \"gpu\" {{\n        description \"Renders with the host GPU\"\n    }}\n}}\n{gpu}"),
+    );
+    let said = problems(&root);
+    let list = buildc::model::image::List::load(&root).0;
+    (root, said, list)
+}
+
+#[test]
+fn a_block_enables_the_plugin_and_its_child_and_a_dotted_name_the_child_alone() {
+    let (block_root, block, both) = local_vm(
+        "plugin-vm-block",
+        "plugins {\n    vm {\n        gpu\n    }\n}\n",
+        "",
+    );
+    let (dotted_root, dotted, alone) =
+        local_vm("plugin-vm-dotted", "plugins {\n    vm.gpu\n}\n", "");
+    let _ = std::fs::remove_dir_all(block_root);
+    let _ = std::fs::remove_dir_all(dotted_root);
+    assert_eq!(block, "");
+    let commands = |list: &buildc::model::image::List| -> Vec<String> {
+        buildc::plugin::command::listed(&list.plugins)
+            .into_iter()
+            .map(|(shape, _)| shape)
+            .collect()
+    };
+    assert_eq!(commands(&both), ["machine", "gpu"]);
+    let provided: Vec<&str> = both.plugins[0].provides().collect();
+    assert_eq!(provided, ["plugin:vm", "plugin:gpu"]);
+    assert_eq!(commands(&alone), ["gpu"]);
+    assert!(!alone.plugins[0].parent_on);
+    assert!(dotted.contains("`vm/gpu` requires `plugin:vm`"), "{dotted}");
+}
+
+#[test]
+fn a_dotted_name_is_refused_unless_it_joins_two_plugin_names() {
+    for (written, refused) in [
+        ("vm.gpu", false),
+        ("vm.gpu.x", true),
+        ("v_m.gpu", true),
+        ("vm.g_pu", true),
+    ] {
+        let (root, said, _) = local_vm(
+            "plugin-vm-dotted-names",
+            &format!("plugins {{\n    {written}\n}}\n"),
+            "",
+        );
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(
+            said.contains("is not a plugin and one of its children"),
+            refused,
+            "{written}: {said}"
+        );
+    }
+}
+
+#[test]
+fn a_version_on_a_child_in_a_block_is_refused() {
+    let (root, said, _) = local_vm(
+        "plugin-vm-child-version",
+        "plugins {\n    vm {\n        gpu version=\"1\"\n    }\n}\n",
+        "",
+    );
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        said.contains("`version=` on the child `gpu` belongs on its parent plugin"),
+        "{said}"
+    );
+}
+
+#[test]
+fn an_unmet_plugin_requirement_names_the_library_plugin_that_provides_it() {
+    let (root, _, _) = local_vm("plugin-vm-unenabled", "", "");
+    std::fs::create_dir_all(root.join("components/needs-vm"))
+        .expect("the test repository is writable");
+    std::fs::write(
+        root.join("components/needs-vm/component.kdl"),
+        "schema-version 1\ndescription \"Needs vm\"\ntargets \"fedora\"\nrequires \"plugin:vm\"\n",
+    )
+    .expect("the test repository is writable");
+    write_image(
+        &root,
+        "checked",
+        "schema-version 1\n\nbase-image { example }\nneeds-vm\n",
+    );
+    let said = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(said.contains("`needs-vm` requires `plugin:vm`"), "{said}");
+    assert!(
+        said.contains("plugin `vm` from `local-library` provides it; `buildc add plugin vm`"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_private_child_provides_nothing_that_the_hint_names() {
+    let (root, _, _) = local_vm("plugin-vm-private-hint", "", "private\n");
+    std::fs::create_dir_all(root.join("components/needs-gpu"))
+        .expect("the test repository is writable");
+    std::fs::write(
+        root.join("components/needs-gpu/component.kdl"),
+        "schema-version 1\ndescription \"Needs gpu\"\ntargets \"fedora\"\nrequires \"plugin:gpu\"\n",
+    )
+    .expect("the test repository is writable");
+    write_image(
+        &root,
+        "checked",
+        "schema-version 1\n\nbase-image { example }\nneeds-gpu\n",
+    );
+    let said = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        said.contains("no declared library holds a plugin that provides `plugin:gpu`"),
+        "{said}"
+    );
+}
+
+#[test]
+fn check_refuses_a_private_child_that_nothing_reaches_and_a_private_top_plugin() {
+    let (root, said, _) = local_vm("plugin-vm-private", "plugins {\n    vm\n}\n", "private\n");
+    std::fs::write(
+        root.join("plugins/vm/plugin.kdl"),
+        "schema-version 1\ndescription \"VM\"\nversion \"0.1.0\"\nlicence \"MIT\"\nprivate\nprovides \"plugin:vm\"\n",
+    )
+    .expect("the test repository is writable");
+    let top = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        said.contains("child `gpu` of plugin `vm` is private and no selection node picks it"),
+        "{said}"
+    );
+    assert!(
+        top.contains("plugin `vm` is at the top of its directory and declares `private`"),
+        "{top}"
+    );
+}
+
+#[test]
+fn add_plugin_enables_a_parent_with_backends_by_its_name_alone() {
+    let root = plugin_library_repo("add-plugin-backends");
+    let commit = named_plugins_at(&root, 'a');
+    let plugins = buildc::collection::cache_path(&root, PLUGINS, &commit)
+        .expect("the source key is computed");
+    disk_backends(&plugins, DISK_PARENT, "");
+    add_plugin(&root, "disk", agreed(), &common::prompt::Prompt::silent())
+        .unwrap_or_else(|err| panic!("{}", err.message()));
+    let repo = repo_text(&root);
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        repo.ends_with("plugins {\n    disk library=\"stable\" version=\"0.1.0\"\n}\n"),
+        "{repo}"
+    );
+    assert_eq!(found, "");
+}
+
+fn add_plugin(
+    root: &std::path::Path,
+    name: &str,
+    flags: buildc::dispatch::Flags,
+    prompt: &common::prompt::Prompt,
+) -> Result<std::process::ExitCode, buildc::error::Error> {
+    buildc::dispatch::dispatch(
+        buildc::command::Verb::AddPlugin,
+        "plugin",
+        &[name],
+        flags,
+        prompt,
+        &buildc::command::Context::Repo(root.to_path_buf()),
+    )
+}
+
+fn agreed() -> buildc::dispatch::Flags {
+    buildc::dispatch::Flags {
+        agree: true,
+        ..buildc::dispatch::Flags::default()
+    }
+}
+
+fn repo_text(root: &std::path::Path) -> String {
+    std::fs::read_to_string(root.join("repo.kdl")).expect("the test repository is readable")
+}
+
+#[test]
+fn add_plugin_writes_the_library_and_the_version_and_locks_the_plugin() {
+    let root = plugin_library_repo("add-plugin-locks");
+    let commit = named_plugins_at(&root, 'a');
+    add_plugin(&root, "disk", agreed(), &common::prompt::Prompt::silent())
+        .unwrap_or_else(|err| panic!("{}", err.message()));
+    let again = add_plugin(&root, "disk", agreed(), &common::prompt::Prompt::silent())
+        .err()
+        .map(|err| err.message().to_string());
+    let repo = repo_text(&root);
+    let found = problems(&root);
+    let held = locked_plugin(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        repo.ends_with("plugins {\n    disk library=\"stable\" version=\"0.1.0\"\n}\n"),
+        "{repo}"
+    );
+    assert_eq!(found, "");
+    assert_eq!(
+        held.and_then(|held| held.remote)
+            .map(|remote| remote.commit),
+        Some(commit)
+    );
+    let again = again.expect("a second add is refused");
+    assert!(again.contains("already enables `disk`"), "{again}");
+}
+
+#[test]
+fn add_plugin_leaves_repo_kdl_as_it_was_when_the_node_adds_a_problem() {
+    let root = plugin_library_repo("add-plugin-clash");
+    let commit = named_plugins_at(&root, 'a');
+    let plugins = buildc::collection::cache_path(&root, PLUGINS, &commit).expect("the key hashes");
+    std::fs::create_dir_all(plugins.join("rogue")).expect("the test repository is writable");
+    // The command build takes the name of a buildc command. Enabling the plugin therefore adds a problem.
+    std::fs::write(
+        plugins.join("rogue/plugin.kdl"),
+        format!(
+            "schema-version 1\ndescription \"Rogue\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
+             run {{\n    image \"example.invalid/rogue@sha256:{}\"\n}}\n\
+             commands {{\n    command \"build\" {{\n        description \"B\"\n    }}\n}}\n",
+            "0".repeat(64)
+        ),
+    )
+    .expect("the test repository is writable");
+    let before = repo_text(&root);
+    let refused = add_plugin(&root, "rogue", agreed(), &common::prompt::Prompt::silent())
+        .err()
+        .map(|err| err.message().to_string());
+    let after = repo_text(&root);
+    let _ = std::fs::remove_dir_all(root);
+    let refused = refused.expect("the command refuses");
+    assert!(refused.contains("repo.kdl stays unchanged"), "{refused}");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn two_plugins_added_from_one_library_both_stay_locked() {
+    let root = plugin_library_repo("add-plugin-two");
+    let commit = named_plugins_at(&root, 'a');
+    let plugins = buildc::collection::cache_path(&root, PLUGINS, &commit).expect("the key hashes");
+    std::fs::create_dir_all(plugins.join("vm")).expect("the test repository is writable");
+    std::fs::write(
+        plugins.join("vm/plugin.kdl"),
+        "schema-version 1\ndescription \"VM\"\nversion \"0.1.0\"\nlicence \"MIT\"\n",
+    )
+    .expect("the test repository is writable");
+    for name in ["disk", "vm"] {
+        add_plugin(&root, name, agreed(), &common::prompt::Prompt::silent())
+            .unwrap_or_else(|err| panic!("{}", err.message()));
+    }
+    let lock = buildc::provenance::repo_lock::Lock::read(&root);
+    let unlocked = buildc::run(Command::Check, None, &root).problems.unlocked;
+    let _ = std::fs::remove_dir_all(root);
+    assert!(lock.plugin(Some("stable"), "disk").is_some(), "{lock:?}");
+    assert!(lock.plugin(Some("stable"), "vm").is_some(), "{lock:?}");
+    assert!(unlocked.is_empty(), "{unlocked:?}");
+}
+
+#[test]
+fn a_pipeline_reads_from_the_library_that_it_names() {
+    let root = with_libraries(
+        "pipeline-named-library",
+        &format!(
+            "{}pipelines {{\n    shared library=\"stable\"\n}}\n",
+            two_libraries("")
+        ),
+        BASE,
+        &[],
+    );
+    for library in ["tools", "stable"] {
+        let dir = root.join(format!("components/{library}/pipelines/shared"));
+        std::fs::create_dir_all(&dir).expect("the test repository is writable");
+        std::fs::write(
+            dir.join("pipeline.kdl"),
+            format!("schema-version 1\nstep \"{library}\" {{\n    run \"check\"\n}}\n"),
+        )
+        .expect("the test repository is writable");
+    }
+    let list = buildc::model::image::List::load(&root).0;
+    let _ = std::fs::remove_dir_all(root);
+    let steps: Vec<&str> = list.pipelines[0]
+        .steps
+        .iter()
+        .map(|ordered| ordered.step.name.as_str())
+        .collect();
+    assert_eq!(steps, ["stable"]);
+}
+
+#[test]
+fn add_plugin_without_a_terminal_or_agree_names_the_flag_and_writes_nothing() {
+    let root = plugin_library_repo("add-plugin-unagreed");
+    named_plugins_at(&root, 'a');
+    let before = repo_text(&root);
+    let refused = add_plugin(
+        &root,
+        "disk",
+        buildc::dispatch::Flags::default(),
+        &common::prompt::Prompt::silent(),
+    )
+    .err()
+    .map(|err| err.message().to_string());
+    let after = repo_text(&root);
+    let _ = std::fs::remove_dir_all(root);
+    let refused = refused.expect("the command refuses");
+    assert!(refused.contains("`--agree`"), "{refused}");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn copy_plugin_copies_into_the_own_library_and_the_node_reads_the_copy() {
+    let root = plugin_library_repo("copy-plugin");
+    named_plugins_at(&root, 'a');
+    add_plugin(&root, "disk", agreed(), &common::prompt::Prompt::silent())
+        .unwrap_or_else(|err| panic!("{}", err.message()));
+    buildc::dispatch::dispatch(
+        buildc::command::Verb::CopyPlugin,
+        "plugin",
+        &["disk"],
+        buildc::dispatch::Flags::default(),
+        &common::prompt::Prompt::silent(),
+        &buildc::command::Context::Repo(root.clone()),
+    )
+    .unwrap_or_else(|err| panic!("{}", err.message()));
+    let copied = root.join("plugins/disk/plugin.kdl").is_file();
+    let repo = repo_text(&root);
+    let origins = std::fs::read_to_string(root.join("plugins/origins.kdl")).unwrap_or_default();
+    let read = buildc::run(Command::Check, None, &root);
+    let summary: Vec<String> = read
+        .reading
+        .list
+        .plugins
+        .iter()
+        .map(|enabled| enabled.summary(None))
+        .collect();
+    std::fs::write(root.join("plugins/disk/notes"), "edited\n")
+        .expect("the test repository is writable");
+    let edited: Vec<String> = buildc::run(Command::Check, None, &root)
+        .reading
+        .list
+        .plugins
+        .iter()
+        .map(|enabled| enabled.summary(None))
+        .collect();
+    let _ = std::fs::remove_dir_all(root);
+    assert!(copied);
+    assert!(
+        repo.ends_with("plugins {\n    disk version=\"0.1.0\"\n}\n"),
+        "{repo}"
+    );
+    assert!(
+        read.problems.issues.is_empty(),
+        "{}",
+        read.problems.issues.plain()
+    );
+    let at = format!(
+        "{PLUGINS}\" {{\n    plugin \"disk\" pin=\"{}\" hash=",
+        "a".repeat(40)
+    );
+    assert!(origins.starts_with(&format!("origin \"{at}")), "{origins}");
+    assert_eq!(
+        summary,
+        [format!("plugin `disk` 0.1.0 from `local-library`, licence MIT, copied from {PLUGINS} at aaaaaaaaaaaa and unchanged since")]
+    );
+    assert_eq!(
+        edited,
+        [format!("plugin `disk` 0.1.0 from `local-library`, licence MIT, copied from {PLUGINS} at aaaaaaaaaaaa and edited since")]
+    );
+}
+
+#[test]
+fn copy_plugin_refuses_a_link_and_leaves_no_partial_copy() {
+    let root = plugin_library_repo("copy-plugin-link");
+    let commit = named_plugins_at(&root, 'a');
+    let plugins = buildc::collection::cache_path(&root, PLUGINS, &commit)
+        .expect("the source key is computed");
+    std::fs::write(plugins.join("disk/a-notes"), "first\n")
+        .expect("the test repository is writable");
+    std::os::unix::fs::symlink("/etc/hostname", plugins.join("disk/z-link"))
+        .expect("the test repository is writable");
+    let refused = buildc::dispatch::dispatch(
+        buildc::command::Verb::CopyPlugin,
+        "plugin",
+        &["disk"],
+        buildc::dispatch::Flags::default(),
+        &common::prompt::Prompt::silent(),
+        &buildc::command::Context::Repo(root.clone()),
+    )
+    .err()
+    .map(|err| err.message().to_string());
+    let left = root.join("plugins/disk").exists();
+    let _ = std::fs::remove_dir_all(root);
+    let refused = refused.expect("the copy is refused");
+    assert!(refused.contains("is a symbolic link"), "{refused}");
+    assert!(!left);
+}
+
+fn local_plugin(root: &std::path::Path, library: &str, name: &str, body: &str) {
+    let dir = root
+        .join("components")
+        .join(library)
+        .join("plugins")
+        .join(name);
+    std::fs::create_dir_all(&dir).expect("the test repository is writable");
+    std::fs::write(
+        dir.join("plugin.kdl"),
+        format!("schema-version 1\ndescription \"{name} from {library}\"\nversion \"0.1.0\"\nlicence \"MIT\"\n{body}"),
+    )
+    .expect("the test repository is writable");
+}
+
+fn image_of(name: &str) -> String {
+    format!(
+        "run {{\n    image \"example.invalid/{name}@sha256:{}\"\n}}\n",
+        "0".repeat(64)
+    )
+}
+
+fn copy_plugin(
+    root: &std::path::Path,
+    name: &str,
+    from: Option<&str>,
+    prompt: &common::prompt::Prompt,
+) -> Result<buildc::plugin::add::Done, String> {
+    buildc::plugin::add::copy(
+        buildc::plugin::add::CopyRequest {
+            name: Some(name.into()),
+            from: from.map(str::to_string),
+        },
+        root,
+        prompt,
+        &mut |_| {},
+    )
+    .map_err(|err| err.message().to_string())
+}
+
+#[test]
+fn add_plugin_enables_the_library_that_the_user_chose_for_a_shared_name() {
+    let root = with_libraries("add-plugin-shared", &two_libraries(""), BASE, &[]);
+    for library in ["tools", "stable"] {
+        local_plugin(&root, library, "disk", "");
+    }
+    let second = common::prompt::Prompt::scripted(vec!["2".into()]);
+    add_plugin(&root, "disk", agreed(), &second).unwrap_or_else(|err| panic!("{}", err.message()));
+    let repo = repo_text(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        repo.ends_with("plugins {\n    disk library=\"stable\" version=\"0.1.0\"\n}\n"),
+        "{repo}"
+    );
+}
+
+#[test]
+fn add_plugin_without_a_name_offers_only_the_plugins_of_the_named_library_that_repo_kdl_does_not_enable(
+) {
+    let root = with_libraries("add-plugin-offers", &two_libraries(""), BASE, &[]);
+    local_plugin(&root, "tools", "disk", "");
+    local_plugin(&root, "stable", "disk", "");
+    local_plugin(&root, "stable", "vm", "");
+    let from_stable = || buildc::dispatch::Flags {
+        library: Some("stable".into()),
+        ..agreed()
+    };
+    add_plugin(
+        &root,
+        "disk",
+        from_stable(),
+        &common::prompt::Prompt::silent(),
+    )
+    .unwrap_or_else(|err| panic!("{}", err.message()));
+    let first = common::prompt::Prompt::scripted(vec!["1".into()]);
+    let unnamed = buildc::dispatch::dispatch(
+        buildc::command::Verb::AddPlugin,
+        "plugin",
+        &[],
+        from_stable(),
+        &first,
+        &buildc::command::Context::Repo(root.clone()),
+    )
+    .err()
+    .map(|err| err.message().to_string());
+    let repo = repo_text(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(unnamed, None);
+    assert!(
+        repo.ends_with("    vm library=\"stable\" version=\"0.1.0\"\n}\n"),
+        "{repo}"
+    );
+}
+
+#[test]
+fn copy_plugin_from_a_named_library_copies_into_the_local_library_that_the_user_chose() {
+    let root = with_libraries("copy-plugin-into", &two_libraries(""), BASE, &[]);
+    local_plugin(&root, "tools", "disk", "");
+    std::fs::create_dir_all(root.join("components/stable"))
+        .expect("the test repository is writable");
+    let stable = common::prompt::Prompt::scripted(vec!["2".into()]);
+    let copied = copy_plugin(&root, "disk", Some("tools"), &stable).map(|_| ());
+    let landed = root
+        .join("components/stable/plugins/disk/plugin.kdl")
+        .is_file();
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(copied, Ok(()));
+    assert!(landed);
+}
+
+#[test]
+fn copy_plugin_from_a_local_library_records_that_library_as_the_origin() {
+    let root = with_libraries("copy-plugin-origin", &two_libraries(""), BASE, &[]);
+    local_plugin(&root, "tools", "disk", "");
+    std::fs::create_dir_all(root.join("components/stable"))
+        .expect("the test repository is writable");
+    let stable = common::prompt::Prompt::scripted(vec!["2".into()]);
+    copy_plugin(&root, "disk", Some("tools"), &stable).unwrap_or_else(|err| panic!("{err}"));
+    let origins = std::fs::read_to_string(root.join("components/stable/plugins/origins.kdl"))
+        .unwrap_or_default();
+    let _ = std::fs::remove_dir_all(root);
+    assert!(origins.contains("\"components/tools\""), "{origins}");
+}
+
+#[test]
+fn copy_plugin_does_not_offer_the_plugin_that_the_destination_already_holds() {
+    let root = with_libraries("copy-plugin-held", &two_libraries(""), BASE, &[]);
+    for library in ["tools", "stable"] {
+        local_plugin(&root, library, "disk", "");
+    }
+    let stable = common::prompt::Prompt::scripted(vec!["3".into()]);
+    let refused = copy_plugin(&root, "disk", None, &stable).err();
+    let _ = std::fs::remove_dir_all(root);
+    let refused = refused.expect("the copy is refused");
+    assert!(refused.contains("already exists"), "{refused}");
+}
+
+#[test]
+fn copy_plugin_of_an_enabled_plugin_pulls_the_image_of_that_plugin() {
+    let root = with_libraries(
+        "copy-plugin-images",
+        &format!(
+            "{}plugins {{\n    vm library=\"tools\"\n    disk library=\"tools\"\n}}\n",
+            two_libraries("")
+        ),
+        BASE,
+        &[],
+    );
+    for name in ["disk", "vm"] {
+        local_plugin(&root, "tools", name, &image_of(name));
+    }
+    std::fs::create_dir_all(root.join("components/stable"))
+        .expect("the test repository is writable");
+    let stable = common::prompt::Prompt::scripted(vec!["2".into()]);
+    let images = copy_plugin(&root, "disk", Some("tools"), &stable).map(|done| done.images);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(
+        images,
+        Ok(vec![format!(
+            "example.invalid/disk@sha256:{}",
+            "0".repeat(64)
+        )])
+    );
+}
+
+#[test]
+fn copy_plugin_with_no_local_library_to_take_the_copy_names_set_library() {
+    let root = with_libraries(
+        "copy-plugin-nowhere",
+        "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    local {\n        tools { source \"components/tools\" }\n    }\n}\n",
+        BASE,
+        &[],
+    );
+    local_plugin(&root, "tools", "disk", "");
+    let refused = copy_plugin(
+        &root,
+        "disk",
+        Some("tools"),
+        &common::prompt::Prompt::silent(),
+    )
+    .err();
+    let _ = std::fs::remove_dir_all(root);
+    let refused = refused.expect("the copy is refused");
+    assert!(refused.contains("`buildc set library`"), "{refused}");
+}
+
+#[test]
+fn a_plugin_that_a_declared_library_lacks_is_named_with_that_library() {
+    let root = with_libraries(
+        "plugin-absent-from-library",
+        &format!(
+            "{}plugins {{\n    ghost library=\"stable\"\n}}\n",
+            two_libraries("")
+        ),
+        BASE,
+        &[],
+    );
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        found.contains("library `stable` holds no plugin `ghost`"),
+        "{found}"
+    );
+}
+
+fn stand_in(tools: &std::path::Path, name: &str, script: &str) {
+    std::fs::create_dir_all(tools).expect("the tool directory is writable");
+    let file = tools.join(name);
+    std::fs::write(&file, script).expect("the tool directory is writable");
+    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("the stand-in is executable");
+    let system = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{system}", tools.display()));
+}
+
+#[test]
+fn add_plugin_locks_the_digest_of_an_image_that_the_manifest_names_by_its_tag() {
+    let root = plugin_library_repo("add-plugin-tagged");
+    let commit = named_plugins_at(&root, 'a');
+    let plugins = buildc::collection::cache_path(&root, PLUGINS, &commit).expect("the key hashes");
+    std::fs::write(
+        plugins.join("disk/plugin.kdl"),
+        "schema-version 1\ndescription \"Disk\"\nversion \"0.1.0\"\nlicence \"MIT\"\nrun {\n    image \"ghcr.io/me/disk:1\"\n}\n",
+    )
+    .expect("the test repository is writable");
+    let tools = root.with_extension("tools");
+    let digest = format!("sha256:{}", "a".repeat(64));
+    stand_in(&tools, "skopeo", &format!("#!/bin/sh\necho {digest}\n"));
+    stand_in(&tools, "podman", "#!/bin/sh\nexit 0\n");
+    std::env::set_var("BUILDC_CONTAINER", "podman");
+    let added = add_plugin(&root, "disk", agreed(), &common::prompt::Prompt::silent());
+    let held = locked_plugin(&root);
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(tools);
+    added.unwrap_or_else(|err| panic!("{}", err.message()));
+    let held = held.expect("the lock records the plugin");
+    assert_eq!(held.digest("ghcr.io/me/disk:1"), Some(digest));
+}
+
+#[test]
+fn add_plugin_whose_image_cannot_be_pulled_fails() {
+    let root = plugin_library_repo("add-plugin-unpulled");
+    let commit = named_plugins_at(&root, 'a');
+    let plugins = buildc::collection::cache_path(&root, PLUGINS, &commit).expect("the key hashes");
+    std::fs::write(
+        plugins.join("disk/plugin.kdl"),
+        format!(
+            "schema-version 1\ndescription \"Disk\"\nversion \"0.1.0\"\nlicence \"MIT\"\n{}",
+            image_of("disk")
+        ),
+    )
+    .expect("the test repository is writable");
+    let tools = root.with_extension("tools");
+    stand_in(&tools, "podman", "#!/bin/sh\nexit 1\n");
+    std::env::set_var("BUILDC_CONTAINER", "podman");
+    let refused = add_plugin(&root, "disk", agreed(), &common::prompt::Prompt::silent())
+        .err()
+        .map(|err| err.message().to_string());
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(tools);
+    let refused = refused.expect("the add fails");
+    assert!(refused.contains("could not pull"), "{refused}");
 }

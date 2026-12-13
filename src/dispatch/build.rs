@@ -34,6 +34,38 @@ pub(super) fn image(call: Call) -> Result<ExitCode, Error> {
     Ok(crate::build::run(&repo_root(here)?, &opts)?.into())
 }
 
+pub(super) fn push(call: Call) -> Result<ExitCode, Error> {
+    let (root, opts) = publishing(call)?;
+    Ok(crate::publish::push(&root, &opts)?.into())
+}
+
+pub(super) fn promote(call: Call) -> Result<ExitCode, Error> {
+    let (root, opts) = publishing(call)?;
+    Ok(crate::publish::promote(&root, &opts)?.into())
+}
+
+fn publishing(call: Call) -> Result<(std::path::PathBuf, crate::publish::Options), Error> {
+    let Call {
+        name,
+        rest,
+        here,
+        flags,
+        ..
+    } = call;
+    let Flags {
+        target,
+        tags,
+        stage,
+        ..
+    } = flags;
+    let opts = crate::publish::Options {
+        target: one_name(rest, name)?.or(target),
+        tags,
+        stage,
+    };
+    Ok((repo_root(here)?, opts))
+}
+
 pub(super) fn validate(call: Call) -> Result<ExitCode, Error> {
     let Call {
         name,

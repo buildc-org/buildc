@@ -1,6 +1,6 @@
 schema-version 1
 
-description "Declares two options, and a variant that sets an undeclared one"
+description "Declares options with and without choices, and a variant that sets an undeclared one"
 
 targets "fedora"
 
@@ -12,6 +12,24 @@ option "fonts" type="list" {
 option "starship" type="bool" {
     description "Install the starship prompt"
     default #true
+}
+
+option "theme" type="string" {
+    description "The prompt colour scheme"
+    choices "light" "dark"
+    default "light"
+}
+
+option "shade" type="string" {
+    description "A default outside its own choices"
+    choices "light" "dark"
+    default "dim"
+}
+
+option "compact" type="bool" {
+    description "A bool that lists choices"
+    choices "yes" "no"
+    default #false
 }
 
 variant "lean" {

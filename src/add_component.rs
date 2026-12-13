@@ -391,13 +391,7 @@ impl Add {
 
 fn is_build_component(list: &List, listed: &Listed) -> bool {
     matches!(listed.place, Place::Directory { .. })
-        && list.builds.iter().any(|build| {
-            build
-                .component
-                .strip_prefix("./")
-                .unwrap_or(&build.component)
-                == listed.path
-        })
+        && list.builds.iter().any(|build| build.path() == listed.path)
 }
 
 fn targets(

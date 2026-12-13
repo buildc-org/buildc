@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
 
 pub const COMPONENTS: &str = "components";
+pub const PLUGINS: &str = "plugins";
+pub const PIPELINES: &str = "pipelines";
+pub const PLUGIN_FILE: &str = "plugin.kdl";
+pub const PIPELINE_FILE: &str = "pipeline.kdl";
 
-/// Where a library keeps its components when `repo.kdl` names the folder.
 #[derive(Debug, PartialEq, Eq)]
-pub enum ComponentsFolder {
-    /// A bare `components` node names the repository root.
+pub enum LibraryFolder {
     Root,
     /// The node names a folder relative to the repository root.
     Folder(String),
@@ -358,13 +360,48 @@ pub const MOUNTED: &str = "out/buildc";
 pub const SOURCES_CACHE: &str = ".cache/sources";
 
 pub fn components(root: &Path) -> PathBuf {
+    library_folder(root, COMPONENTS)
+}
+
+pub fn plugins(root: &Path) -> PathBuf {
+    library_folder(root, PLUGINS)
+}
+
+pub fn pipelines(root: &Path) -> PathBuf {
+    library_folder(root, PIPELINES)
+}
+
+pub fn named_repositories(tree: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(tree.join(REPO_FILE)) else {
+        return Vec::new();
+    };
+    [COMPONENTS, PLUGINS, PIPELINES]
+        .iter()
+        .filter_map(|kind| crate::parse::repo::library_repository(&text, kind))
+        .collect()
+}
+
+pub fn named_repository(tree: &Path, kind: &str) -> Option<String> {
+    let text = std::fs::read_to_string(tree.join(REPO_FILE)).ok()?;
+    crate::parse::repo::library_repository(&text, kind)
+}
+
+/// A separate repository without a repo.kdl of its own holds its items at its root.
+pub fn named_folder(tree: &Path, kind: &str) -> PathBuf {
+    match tree.join(REPO_FILE).is_file() {
+        true => library_folder(tree, kind),
+        false => tree.to_path_buf(),
+    }
+}
+
+fn library_folder(root: &Path, kind: &str) -> PathBuf {
     let folder = std::fs::read_to_string(root.join(REPO_FILE))
         .ok()
-        .and_then(|text| crate::parse::repo::components_folder(&text));
+        .and_then(|text| crate::parse::repo::library_folder(&text, kind));
     match folder {
-        Some(ComponentsFolder::Root) => root.to_path_buf(),
-        Some(ComponentsFolder::Folder(folder)) => root.join(folder),
-        None => root.join(COMPONENTS),
+        Some(LibraryFolder::Root) => root.to_path_buf(),
+        Some(LibraryFolder::Folder(folder)) => root.join(folder),
+        None => root.join(kind),
     }
 }
 
@@ -483,11 +520,20 @@ pub const REPOSITORY: Tree = Tree {
             what: "The components of the repository. A component is a directory, a `<name>.kdl` file \
                 beside where its directory would be, or an inline definition in another component. \
                 See [Components](components.md)." },
+        Place { path: &[PLUGINS, "/"], writer: "the user", tracked: true,
+            what: "The plugins of the repository. A plugin is a directory that holds `plugin.kdl`. \
+                See [`plugin.kdl`](plugin.md)." },
+        Place { path: &[PIPELINES, "/"], writer: "the user", tracked: true,
+            what: "The pipelines of the repository. A pipeline is a directory that holds \
+                `pipeline.kdl`. See [`pipeline.kdl`](pipeline.md)." },
         Place { path: &["<name>.kdl"], writer: "`buildc create image`, then the user", tracked: true,
             what: "A `.kdl` file at the repository root is an image or a component. `builds` in \
                 `repo.kdl` names an image as `./<name>`. Another root file reaches a component \
                 as `\"./<name>\"`. A bare child of a root file reads from the library \
-                root." },
+                root. The `pipelines` block names a root pipeline file as `\"./<name>\"`. The \
+                name of a root file ends at the first dot of its file name. `builds` names \
+                `image-name.image.kdl` as `./image-name.image` and the component is \
+                `image-name`." },
         Place { path: &[COMPONENTS, "/", ORIGINS_FILE], writer: "`buildc copy component`", tracked: true,
             what: "Where each copied component came from, and what its content hashed to. See \
                 [`origins.kdl`](origins.md)." },

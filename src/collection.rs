@@ -41,11 +41,48 @@ pub fn cached_commit(root: &Path, url: &str, selector: &str) -> Option<String> {
 
 pub fn fetch(root: &Path, sources: &[Collection]) -> Result<(), String> {
     for collection in sources {
-        if cached(root, collection).is_none() {
-            tree(root, collection)?;
+        match cached(root, collection) {
+            Some(tree) => named(root, collection, &tree, false)?,
+            None => {
+                tree(root, collection)?;
+            }
         }
     }
     Ok(())
+}
+
+pub(crate) fn selector(collection: &Collection) -> &str {
+    collection
+        .pin()
+        .map_or("HEAD", crate::provenance::Evidence::selector)
+}
+
+fn named(root: &Path, collection: &Collection, tree: &Path, refresh: bool) -> Result<(), String> {
+    let selector = selector(collection);
+    for url in layout::named_repositories(tree) {
+        // A library is content from outside the repository. A local or SSH address in the library's repo.kdl reaches the files or the keys of the user.
+        if !url.starts_with("https://") {
+            return Err(format!(
+                "`{}` names {url} but buildc uses only HTTPS to fetch a repository that a library names",
+                collection.name
+            ));
+        }
+        let held = cached_at(root, &url, selector)?;
+        match (refresh, held) {
+            (true, _) => refreshed(root, &url, selector),
+            (false, None) => resolve(root, &url, selector),
+            (false, Some(held)) => Ok(held),
+        }
+        .map_err(|err| format!("`{}` names {url}: {err}", collection.name))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cached_tree(root: &Path, url: &str, selector: &str) -> Option<PathBuf> {
+    cached_at(root, url, selector)
+        .ok()
+        .flatten()
+        .map(|(_, dir)| dir)
 }
 
 pub fn refresh(root: &Path, libraries: &[Collection]) -> Vec<String> {
@@ -53,7 +90,7 @@ pub fn refresh(root: &Path, libraries: &[Collection]) -> Vec<String> {
         .iter()
         .filter(|library| library.pin().is_some())
         .filter_map(|library| tree(root, library).err())
-        .map(|err| format!("{err}; `buildc generate` reads the commit that the cache holds"))
+        .map(|err| format!("{err}; `buildc update` keeps the commit that the cache holds"))
         .collect()
 }
 
@@ -62,6 +99,7 @@ pub(crate) fn tree(root: &Path, collection: &Collection) -> Result<PathBuf, Stri
         At::Dir(dir) => {
             let dir = root.join(dir);
             if dir.is_dir() {
+                named(root, collection, &dir, true)?;
                 return Ok(dir);
             }
             return Err(format!(
@@ -76,6 +114,7 @@ pub(crate) fn tree(root: &Path, collection: &Collection) -> Result<PathBuf, Stri
     let selector = remote.selector();
     let (_, dir) =
         refreshed(root, url, selector).map_err(|err| format!("`{}`: {err}", collection.name))?;
+    named(root, collection, &dir, true)?;
     Ok(dir)
 }
 
@@ -153,13 +192,17 @@ pub fn remote_commit(root: &Path, url: &str, selector: &str) -> Option<String> {
         return Some(selector.to_string());
     }
     let peeled = format!("{selector}^{{}}");
-    let url = git_source(root, url).ok()?;
     // `ls-remote` runs at the filesystem root so that the config of no checkout applies.
-    let out = git_ok(
-        Path::new("/"),
-        &["ls-remote", "--", &url, selector, &peeled],
-    )
-    .ok()?;
+    let listed = |source: &str| {
+        let source = git_source(root, source)?;
+        git_ok(
+            Path::new("/"),
+            &["ls-remote", "--", &source, selector, &peeled],
+        )
+    };
+    let out = listed(url)
+        .or_else(|_| listed(&library_repository(url)))
+        .ok()?;
     let listed = String::from_utf8_lossy(&out.stdout);
     let rows: Vec<(&str, &str)> = listed
         .lines()
@@ -187,13 +230,27 @@ fn fetched(root: &Path, url: &str, selector: &str) -> Result<(String, PathBuf), 
     let work = cache.join(format!(".fetching.{}", std::process::id()));
     crate::init::remove(&work)?;
     let work = crate::init::Scratch(work);
-    let commit = fetch_git(&git_source(root, url)?, selector, &work.0)?;
+    let fetch = |source: &str| fetch_git(&git_source(root, source)?, selector, &work.0);
+    let commit = match fetch(url) {
+        Ok(commit) => commit,
+        Err(first) => {
+            let library = library_repository(url);
+            crate::init::remove(&work.0)?;
+            fetch(&library)
+                .map_err(|second| format!("{first}\nbuildc also tried {library}: {second}"))?
+        }
+    };
     let dir = commit_path(root, url, &commit)?;
     if !dir.is_dir() {
         std::fs::rename(work.0.join("tree"), &dir)
             .map_err(|err| format!("{}: {err}", dir.display()))?;
     }
     Ok((commit, dir))
+}
+
+/// An organisation address stands for its repository named `library`.
+fn library_repository(source: &str) -> String {
+    format!("{}/library", source.trim_end_matches('/'))
 }
 
 pub fn git_source(root: &Path, source: &str) -> Result<String, String> {
@@ -446,11 +503,51 @@ mod tests {
 
         std::fs::create_dir_all(root.join("plain")).unwrap();
         let refused = at_tag(&root, "plain", "v1", false).unwrap_err();
+        assert!(refused.contains("plain is not a Git checkout"), "{refused}");
         assert!(
-            refused.ends_with("plain is not a Git checkout"),
+            refused.ends_with("plain/library is not a Git checkout"),
             "{refused}"
         );
         assert_eq!(remote_commit(&root, "plain", "v1"), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_library_cannot_name_a_repository_outside_https() {
+        let root = std::env::temp_dir().join(format!("buildc-cache-named-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        crate::init::put(
+            &root.join("lib/repo.kdl"),
+            "schema-version 1\nlibrary {\n    plugins \"file:///etc\"\n}\n",
+        )
+        .unwrap();
+        let library = Collection {
+            name: "lib".to_string(),
+            at: At::Dir("lib".to_string()),
+            span: crate::diag::Span::default(),
+        };
+        let refused = tree(&root, &library).unwrap_err();
+        let fetched = fetch(&root, std::slice::from_ref(&library));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(refused.contains("uses only HTTPS"), "{refused}");
+        assert!(fetched.unwrap_err().contains("uses only HTTPS"));
+    }
+
+    #[test]
+    fn a_source_that_is_not_a_repository_reads_its_library_repository() {
+        let root = std::env::temp_dir().join(format!("buildc-cache-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (_, first, _) = upstream(&root);
+        std::fs::create_dir_all(root.join("org")).unwrap();
+        std::fs::rename(root.join("upstream"), root.join("org/library")).unwrap();
+
+        let (tagged, dir) = at_tag(&root, "org", "v1", false).unwrap();
+        assert_eq!(tagged, first);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("marker")).unwrap(),
+            "first\n"
+        );
+        assert_eq!(remote_commit(&root, "org", "v1"), Some(first));
         std::fs::remove_dir_all(root).unwrap();
     }
 

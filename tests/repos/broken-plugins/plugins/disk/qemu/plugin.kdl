@@ -1,0 +1,13 @@
+schema-version 1
+description "Boots the disk image under qemu"
+version "9.9"
+
+run {
+    image "docker.io/library/qemu@latest"
+}
+
+access {
+    kvm
+    display
+    reads "out/"
+}

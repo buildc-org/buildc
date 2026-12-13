@@ -18,6 +18,8 @@ every copy that `buildc copy component` made from one.
 not sandbox what a component does. The review of the repository and its pins is
 the control for that code.
 
+buildc does not trust a plugin the way it trusts the repository. It runs each plugin in a container that grants only the access the plugin's manifest declares and the user agreed to. The user's agreement controls what a plugin can reach and review of the plugin's code controls what it does inside that access.
+
 ## Trust boundaries
 
 ### The image repository and `repo.kdl`
@@ -75,14 +77,20 @@ and `buildc` edits it in place. A `remote` library is a Git repository that
   `text`, `eol`, `ident` and `working-tree-encoding` for every path. It
   overrides the fetched tree's attributes and the user's, so the cached files
   hold the bytes of their commit.
-- `buildc generate` is the one command that moves a remote component. It
-  fetches each library's `version`, or its default branch when it names none.
-  It records the commit and the content hash of each remote component a build
-  reads in `repo.lock.kdl` (`src/provenance/repo_lock.rs`). It also reads each
-  tag that a `pin=` names again. Every other command reads a remote component
+- `buildc update` is the one command that moves a remote component or plugin.
+  It fetches each library's `version`, or its default branch when it names
+  none. It records the commit and the content hash of each remote component a
+  build reads in `repo.lock.kdl` (`src/provenance/repo_lock.rs`). It also reads
+  each tag that a `pin=` names again. `buildc generate` records an entry that
+  the lock lacks and moves none. Every other command reads a remote component
   at its locked commit from `.cache/sources/` and fetches nothing to resolve
   it. An entry applies only while the tree sets the `pin=` that the entry
   records.
+- A remote plugin runs only while `repo.lock.kdl` records the user's agreement
+  to each access entry that its manifest asks for (`plugin::Enabled::agreed`).
+  Only `buildc add plugin` and `buildc update` record an agreement, and each
+  asks the user first. `buildc generate` records a new plugin entry with no
+  agreement.
 - `buildc check` reports each remote component that `repo.lock.kdl` does not
   record, or whose content cannot be hashed (`repo_lock::unlocked`). With
   network, it asks each remote where a library `version` and a pinned tag point
@@ -106,9 +114,50 @@ and `buildc` edits it in place. A `remote` library is a Git repository that
   would run those drivers on the host (`src/provenance/origins.rs`
   `clean_head`). The user's global config stays, so the user's own filters
   such as git-lfs run as they do for any `git status`.
-- The `update-components` workflow runs `buildc generate` with a token that can
-  push a branch and open a pull request. The commits it moves `repo.lock.kdl`
+- The `update-components` workflow runs `buildc update --all` and `buildc
+  generate` with a token that can push a branch and open a pull request. It
+  passes no `--agree`, so a plugin that asks for new access stays at its
+  locked commit until the user agrees locally. The workflow inherits the
+  agreement that the lock records and grants none. The commits it moves `repo.lock.kdl`
   to reach `main` only through the review of that pull request.
+
+### Plugins
+
+**Where a plugin comes from**
+
+- A plugin comes from a library, the same as a component, and runs only when `repo.kdl` enables it.
+- buildc locks a remote plugin in `repo.lock.kdl` by its library's commit, a hash of its directory and its image digest (`src/provenance/repo_lock.rs`). A plugin image named by a tag runs at the digest the lock records.
+- A remote plugin runs nothing until the lock records the user's agreement to each access entry its manifest asks for (`src/plugin/mod.rs` `Enabled::agreed`). See [Libraries](#libraries) for which commands record that agreement.
+- buildc refuses a plugin image name that starts with `-`. This stops a manifest from passing a flag to the container tool (`src/parse/plugin.rs` `referenced`).
+
+**The container**
+
+- Each plugin runs in its own container. By default the container has a read-only root, no capabilities and no network (`src/plugin/container.rs` `run_argv`).
+- An `init` plugin runs systemd as the first process and gets a writable root and the container tool's default capabilities because the system bus needs them.
+- An `image-store` plugin keeps the default capabilities because a container tool inside the container needs them to use the image store.
+- `network` grants the whole network and buildc cannot limit a plugin to named hosts. This is an accepted risk (see *Accepted risks* below).
+- `kvm` adds `/dev/kvm`. Some hosts grant `/dev/kvm` to the `kvm` group alone and a rootless container drops the user's supplementary groups. Under podman, buildc keeps those groups because such a host still needs them to open `/dev/kvm` for the plugin.
+- `display` mounts the user's Wayland socket alone.
+- `privileged` runs the container with `--privileged` and reaches every device of the host. `add plugin` tells the user so in one line.
+- `root` runs the container under rootful podman and buildc asks for the grant through `pkexec` in a desktop session and `sudo` otherwise (`src/plugin/container.rs` `call`). A `root` plugin that writes repository paths gets `CAP_DAC_OVERRIDE` alone. This capability reaches only its declared `writes` mounts.
+- A secret reaches the container through a private environment file and never through the container tool's argument list because every user of the host can read that list (`src/plugin/container.rs` `secrets`).
+- Under docker, buildc refuses `init`, `root`, `image-store`, `privileged` and `{target-image}` because only podman was measured to grant them (`src/plugin/container.rs` `run_argv`).
+
+**What a plugin can reach on disk**
+
+- A plugin sees only the repository paths it declares as `reads` and `writes`, mounted under `/repo` (`src/plugin/container.rs` `mounted`).
+- buildc refuses a declared path that leads outside the repository after links resolve. It also refuses the repository root itself and a path into `.git`.
+- buildc refuses a `writes` path that holds a `.git` entry or overlaps a git submodule because a plugin that writes there could redirect a git directory.
+- The plan file that a plugin command reads passes the same check. A plan file that links out of the repository is refused.
+- A hook sees its paths read-only. buildc writes the files that the hook returns and refuses a file outside the hook's `writes` paths after links resolve (`src/plugin/hook.rs`).
+
+**SELinux and AppArmor**
+
+- On an SELinux host, a plugin container keeps label separation unless it declares `reads`, `writes`, `display` or `image-store`. SELinux refuses those four mounts to a confined container. buildc turns label separation off for that container alone (`src/plugin/mod.rs` `selinux_refuses`).
+- A container that keeps label separation reads the plan file through a `:z` mount. This relabels that one file for good. The plan file lies inside the repository or in a private folder of buildc.
+- A `root` plugin that declares `image-store` runs AppArmor-unconfined because the AppArmor profile of Debian and Ubuntu stops a container tool inside the container (`src/plugin/mod.rs` `apparmor_refuses`).
+- `add plugin`, `buildc update` and `buildc why plugin:<name>` show the user a `selinux off` or `apparmor off` row for each container that loses that confinement on the current host. The runner and the shown row read the same rule. The two never disagree.
+- The lock does not record those rows. The agreement therefore stays the same on every host.
 
 ### Assets a component downloads
 
@@ -156,7 +205,7 @@ fetches while its layer builds.
   release on each run (`assets/scripts/buildc.sh`). A build then takes a new
   release as soon as it is published, and `buildc check` does not warn. See
   *Known gaps*.
-- `buildc upgrade` runs only when the user runs it. It fetches the tarball and
+- `buildc update buildc` runs only when the user runs it. It fetches the tarball and
   the `.sha256` from the same GitHub release (`src/upgrade.rs`). See
   *Accepted risks*.
 - Each release of `buildc` and `bootc-anywhere` builds `--locked` from the
@@ -268,10 +317,12 @@ reopen it.
 | Risk | Why it is accepted | What reopens it |
 | --- | --- | --- |
 | A library is locked by commit and content hash and never signature-verified. | The hash binds the exact tree the reviewer read, and the review of `repo.lock.kdl` approves each move. | A library publisher that signs its releases, or an adopter that needs to trust a publisher instead of a tree. |
-| A remote library with no `version` follows its default branch. | A simple repository can follow its library, and only `buildc generate` moves it. `buildc check` reports each remote component that the lock does not record. | An adopter that needs a `repo.kdl` rule that requires every library to name a version. |
-| `buildc upgrade` trusts a `.sha256` from the same release as the tarball. | No pin exists before the tool does. The GitHub attestation can be checked with `gh attestation verify`. | A signed release manifest. |
+| A remote library with no `version` follows its default branch. | A simple repository can follow its library, and only `buildc update` moves it. `buildc check` reports each remote component that the lock does not record. | An adopter that needs a `repo.kdl` rule that requires every library to name a version. |
+| `buildc update buildc` trusts a `.sha256` from the same release as the tarball. | No pin exists before the tool does. The GitHub attestation can be checked with `gh attestation verify`. | A signed release manifest. |
 | The composefs digest runs the image under build with `--privileged`. | The image's own `bootc` computes the digest from the container storage. The image is already trusted as the repository's own code. | An unprivileged digest command upstream. |
 | The install runs the image's own `bootc` privileged on the target machine. | The image is what the user chose to install, so its `bootc` is trusted with the machine. | None. |
+| A plugin that declares `network` reaches the whole network. | A plugin such as an assistant that calls a model API needs it and limiting a plugin to named hosts needs a container network buildc does not run. | An adopter that runs the build host, the runners and a local registry in containers and needs a plugin held to named hosts. |
+| A plugin that declares `reads`, `writes`, `display` or `image-store` runs without SELinux label separation. | SELinux refuses those four mounts to a confined container. Relabelling the user's folders with `:z` would change them for good. A policy module grants whole labels, such as every file of the user's home that carries the home label, and needs root to install. | A buildc SELinux module that confines those four entries. |
 
 `buildc` sends no telemetry and runs no background update.
 

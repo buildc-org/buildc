@@ -174,6 +174,98 @@ pub(crate) fn workflows(
     written(&doc)
 }
 
+pub(crate) struct Picked {
+    pub name: String,
+    pub library: Option<String>,
+    pub fragments: Vec<Picked>,
+}
+
+impl Picked {
+    fn text(&self) -> String {
+        let library = self
+            .library
+            .as_ref()
+            .map(|library| format!(" library={library:?}"))
+            .unwrap_or_default();
+        match self.fragments.is_empty() {
+            true => format!("{}{library}", self.name),
+            false => {
+                let inner: Vec<String> = self
+                    .fragments
+                    .iter()
+                    .flat_map(|fragment| {
+                        fragment
+                            .text()
+                            .lines()
+                            .map(|line| format!("    {line}"))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
+                format!("{}{library} {{\n{}\n}}", self.name, inner.join("\n"))
+            }
+        }
+    }
+}
+
+pub(crate) fn pipelines(text: &str, picked: &[Picked]) -> Result<String, String> {
+    let mut doc = document(text)?;
+    let chain = ["pipelines"];
+    let path = longest_held_prefix(&doc, &chain);
+    let [block] = path[..] else {
+        if !picked.is_empty() {
+            let leaf: Vec<String> = picked.iter().map(Picked::text).collect();
+            grown(&mut doc, &chain, &leaf.join("\n"))?;
+        }
+        return written(&doc);
+    };
+    let listed = opened_block(&mut doc.nodes_mut()[block]);
+    kept(listed, picked, 1, |name: &str| name.starts_with("./"))?;
+    if listed.nodes().is_empty() {
+        removed(&mut doc, block);
+    }
+    written(&doc)
+}
+
+fn kept(
+    listed: &mut KdlDocument,
+    picked: &[Picked],
+    depth: usize,
+    stays: fn(&str) -> bool,
+) -> Result<(), String> {
+    for at in (0..listed.nodes().len()).rev() {
+        let name = listed.nodes()[at].name().value();
+        if !stays(name) && !picked.iter().any(|held| held.name == name) {
+            removed(listed, at);
+        }
+    }
+    for held in picked {
+        let at = listed
+            .nodes()
+            .iter()
+            .position(|node| node.name().value() == held.name);
+        match at {
+            Some(at) => {
+                let node = &mut listed.nodes_mut()[at];
+                if held.fragments.is_empty() && node.children().is_none() {
+                    continue;
+                }
+                let below = opened_block(node);
+                kept(
+                    below,
+                    &held.fragments,
+                    depth + 1,
+                    crate::parse::pipeline::is_setting,
+                )?;
+                if below.nodes().is_empty() {
+                    node.clear_children();
+                }
+            }
+            None => push(listed, depth, &held.text(), "")?,
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn append_inside(
     file: &Path,
     node: crate::diag::Span,
@@ -523,6 +615,28 @@ pub(crate) fn reference(text: &str, node: crate::diag::Span) -> Result<String, S
             .name()
             .is_some_and(|key| ["library", "pin"].contains(&key.value()))
     });
+    written(&doc)
+}
+
+pub(crate) fn relibrary(
+    text: &str,
+    node: crate::diag::Span,
+    library: Option<&str>,
+) -> Result<String, String> {
+    let mut doc = document(text)?;
+    let (held, at, _) = spanned(&mut doc, node, 0)
+        .ok_or_else(|| "holds no node where buildc read one".to_string())?;
+    let held = &mut held.nodes_mut()[at];
+    held.entries_mut()
+        .retain(|entry| !entry.name().is_some_and(|key| key.value() == "library"));
+    if let Some(library) = library {
+        let entry = format!("node library={library:?}")
+            .parse::<KdlDocument>()
+            .ok()
+            .and_then(|added| added.nodes().first()?.entries().first().cloned())
+            .ok_or_else(|| "buildc wrote a `library=` that is not KDL".to_string())?;
+        held.entries_mut().insert(0, entry);
+    }
     written(&doc)
 }
 

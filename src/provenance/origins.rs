@@ -34,25 +34,52 @@ const COPIED: Node = Node::new("component",
         "an origin entry takes `as`, `pin` and `hash`"));
 
 #[rustfmt::skip]
+const COPIED_PLUGIN: Node = Node::new("plugin",
+    "One copy in this folder of plugins, by its name in the library it was copied from.")
+    .example("\"plugin-name\" pin=\"0123456789abcdef0123456789abcdef01234567\" hash=\"b6c232b0…\"")
+    .arg(Arg::Str, Say::new("`plugin` needs the name of the plugin", "no name given",
+        "`plugin \"plugin-name\"`, the name in the library it was copied from"))
+    .unique(Say::new("`{}` is recorded twice from one origin", "a second entry would disagree",
+        "an origin holds one entry for each copy; run `buildc copy plugin` again to rewrite it"))
+    .props(&[
+        Prop { name: "as", kind: Kind::Str,
+            desc: "The name of the copy in this folder, when it differs from the name in the library.",
+            say: Say::new("`as` must be a string", "not a string", ""),
+            missing: Say::NONE },
+        Prop { name: "pin", kind: Kind::Str,
+            desc: "The commit the plugin was copied at. A copy from a checkout that gives no pin has none.",
+            say: Say::new("`pin` must be a string", "not a string", ""),
+            missing: Say::NONE },
+        Prop { name: "hash", kind: Kind::Str,
+            desc: "The hash that the plugin directory had when it was copied.",
+            say: Say::new("`hash` must be a string", "not a string", ""),
+            missing: Say::new("an origin entry records no `hash`", "nothing to compare against",
+                "run `buildc copy plugin` again to rewrite it") },
+    ], Say::new("unknown origin entry property `{}`", "not part of the schema",
+        "an origin entry takes `as`, `pin` and `hash`"));
+
+#[rustfmt::skip]
 const ORIGIN: Node = Node::new("origin", "The copies taken from one library.")
     .example("\"https://github.com/buildc-org/library\"").minimal()
     .arg(Arg::Str, Say::new("`origin` needs the location of a library", "no location given",
         "the URL of the library, its `base-url`, or its path"))
     .unique(Say::new("`{}` is an origin twice", "a second block would disagree",
         "the file holds one block for each origin; run `buildc copy component` again to rewrite it"))
-    .children(&[COPIED], Say::new("unknown node `{}` in an origin", "not part of the schema",
-        "an origin holds one `component` entry for each copy"));
+    .children(&[COPIED, COPIED_PLUGIN], Say::new("unknown node `{}` in an origin", "not part of the schema",
+        "an origin holds one `component` or `plugin` entry for each copy"));
 
 #[rustfmt::skip]
 pub(crate) const ORIGINS_FILE: Node = Node::new("origins.kdl",
-    "Where each copy in a folder of components came from.")
+    "Where each copy in a folder of components or plugins came from.")
     .about("`buildc copy component` writes this file in the folder of components that holds the copy. \
-        The copy is the repository's own, and the user may edit it. The entry keeps where it came from \
-        and what its content hashed to, so `buildc why` can tell whether the copy was edited since.")
+        `buildc copy plugin` writes it in the folder of plugins. The copy belongs to the repository \
+        and the user may edit it. The entry keeps where the copy came from and what its content \
+        hashed to. `buildc why` then tells whether a copied component was edited since. `buildc check` \
+        tells the same for a copied plugin.")
     .children(&[ORIGIN], Say::new("unknown node `{}` in the origins", "not part of the schema",
         "the file holds one `origin` block for each library"))
     .notes(&[
-        "The user does not edit the file. `buildc copy component` rewrites it.",
+        "The user does not edit the file. `buildc copy component` and `buildc copy plugin` rewrite it.",
         "The origin of a remote library is its URL, and the pin is the commit that was fetched.",
         "The origin of a local library is the `base-url` of its `repo.kdl`, else its path. The pin \
          is its Git `HEAD`. A checkout gives no pin if it holds uncommitted or ignored files or a \
@@ -75,6 +102,14 @@ pub fn read(root: &Path) -> Vec<Origin> {
 }
 
 pub fn read_at(file: &Path) -> Vec<Origin> {
+    entries_at(file, COPIED.name)
+}
+
+pub fn plugins_at(file: &Path) -> Vec<Origin> {
+    entries_at(file, COPIED_PLUGIN.name)
+}
+
+fn entries_at(file: &Path, entry: &str) -> Vec<Origin> {
     let Ok(raw) = std::fs::read_to_string(file) else {
         return Vec::new();
     };
@@ -90,10 +125,7 @@ pub fn read_at(file: &Path) -> Vec<Origin> {
         let Some(origin) = string_arg(block) else {
             continue;
         };
-        for node in kids(block)
-            .iter()
-            .filter(|n| n.name().value() == COPIED.name)
-        {
+        for node in kids(block).iter().filter(|n| n.name().value() == entry) {
             let (Some(path), Some(hash)) = (string_arg(node), prop(node, "hash")) else {
                 continue;
             };
@@ -114,24 +146,39 @@ pub fn with(root: &Path, added: &[Origin]) -> Result<String, String> {
 }
 
 pub fn with_at(file: &Path, added: &[Origin]) -> Result<String, String> {
+    written(file, added, COPIED.name)
+}
+
+pub fn with_plugins_at(file: &Path, added: &[Origin]) -> Result<String, String> {
+    written(file, added, COPIED_PLUGIN.name)
+}
+
+fn written(file: &Path, added: &[Origin], entry: &'static str) -> Result<String, String> {
     parses_at(file).map_err(|err| {
         format!("{err}; a rewrite would drop its other entries, so resolve it, then run the command again")
     })?;
-    let mut held: Vec<Origin> = read_at(file)
+    let mut held: Vec<(&str, Origin)> = [COPIED.name, COPIED_PLUGIN.name]
         .into_iter()
-        .filter(|held| !added.iter().any(|new| new.name == held.name))
-        .chain(added.iter().cloned())
+        .flat_map(|word| {
+            entries_at(file, word)
+                .into_iter()
+                .filter(move |held| word != entry || !added.iter().any(|new| new.name == held.name))
+                .map(move |held| (word, held))
+        })
+        .chain(added.iter().cloned().map(|new| (entry, new)))
         .collect();
-    held.sort_by(|a, b| (&a.origin, &a.path, &a.name).cmp(&(&b.origin, &b.path, &b.name)));
+    held.sort_by(|(a_word, a), (b_word, b)| {
+        (&a.origin, a_word, &a.path, &a.name).cmp(&(&b.origin, b_word, &b.path, &b.name))
+    });
     let mut out = String::new();
-    for (at, copy) in held.iter().enumerate() {
-        if at == 0 || held[at - 1].origin != copy.origin {
+    for (at, (word, copy)) in held.iter().enumerate() {
+        if at == 0 || held[at - 1].1.origin != copy.origin {
             if at > 0 {
                 out.push_str("}\n\n");
             }
             out.push_str(&format!("origin {} {{\n", quoted(&copy.origin)));
         }
-        out.push_str(&format!("    component {}", quoted(&copy.path)));
+        out.push_str(&format!("    {word} {}", quoted(&copy.path)));
         if copy.name != copy.path {
             out.push_str(&format!(" as={}", quoted(&copy.name)));
         }
@@ -293,12 +340,17 @@ fn listed(
 }
 
 pub fn check(root: &Path, libraries: &[Collection], issues: &mut Issues) {
-    let mut files = vec![layout::origins(root)];
+    let mut files = vec![layout::origins(root), layout::plugins(root).join(FILE)];
     for library in libraries {
         if let At::Dir(dir) = &library.at {
-            let file = layout::library_components(&root.join(dir)).join(layout::ORIGINS_FILE);
-            if !files.contains(&file) {
-                files.push(file);
+            let tree = root.join(dir);
+            for file in [
+                layout::library_components(&tree).join(FILE),
+                layout::plugins(&tree).join(FILE),
+            ] {
+                if !files.contains(&file) {
+                    files.push(file);
+                }
             }
         }
     }
@@ -321,16 +373,19 @@ fn check_at(path: &Path, issues: &mut Issues) {
         }
     };
     check_doc(&doc, &ORIGINS_FILE, &src, issues);
-    for copy in read_at(path) {
+    for copy in read_at(path).into_iter().chain(plugins_at(path)) {
         if !inside(&copy.name) {
             issues.push(
                 Issue::new(
-                    format!("`{}` is not a path in the folder of components", copy.name),
+                    format!(
+                        "`{}` is not a path in the folder that holds this file",
+                        copy.name
+                    ),
                     &src,
                 )
                 .help(
                     "an origin entry names a copy by its path in this folder; run `buildc copy \
-                     component` again to rewrite it",
+                     component` or `buildc copy plugin` again to rewrite it",
                 ),
             );
         }
@@ -461,6 +516,29 @@ mod tests {
         assert!(said.contains("records no `hash`"), "{said}");
         assert!(said.contains("`../..` is not a path"), "{said}");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_plugin_entry_is_written_beside_the_component_entries_and_read_apart_from_them() {
+        let root = temp("plugin-entry");
+        let file = layout::origins(&root);
+        crate::init::put(
+            &file,
+            &with_at(&file, &[copy("one", "browser", "browser")]).unwrap(),
+        )
+        .unwrap();
+        let text = with_plugins_at(&file, &[copy("one", "disk", "disk")]).unwrap();
+        crate::init::put(&file, &text).unwrap();
+        let components = read_at(&file);
+        let plugins = plugins_at(&file);
+        let mut issues = Issues::default();
+        check(&root, &[], &mut issues);
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(text.contains("    component \"browser\""), "{text}");
+        assert!(text.contains("    plugin \"disk\""), "{text}");
+        assert_eq!(components, [copy("one", "browser", "browser")]);
+        assert_eq!(plugins, [copy("one", "disk", "disk")]);
+        assert!(issues.is_empty(), "{}", issues.plain());
     }
 
     #[test]

@@ -300,6 +300,10 @@ pub(crate) fn copy_component_tree(from: &Path, to: &Path) -> Result<Vec<PathBuf>
     copy_below(from, to, Path::new(""), &[], Links::Component)
 }
 
+pub(crate) fn copy_plugin_tree(from: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
+    copy_below(from, to, Path::new(""), &[], Links::Refuse)
+}
+
 fn copy_tree_except(from: &Path, to: &Path, skip: &[&Path]) -> Result<Vec<PathBuf>, String> {
     copy_below(from, to, Path::new(""), skip, Links::Refuse)
 }

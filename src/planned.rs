@@ -115,6 +115,21 @@ impl Target<'_> {
         })
     }
 
+    pub(crate) fn layout(&self) -> Vec<(String, String)> {
+        let layout = crate::emit::why::image_of(self.json, self.target)
+            .and_then(|image| json::field(image, "layout"));
+        match layout {
+            Some(Json::Object(fields)) => fields
+                .iter()
+                .filter_map(|(name, value)| match value {
+                    Json::String(text) => Some((name.clone(), text.clone())),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub(crate) fn base(&self) -> Option<String> {
         json::text(self.build, "base")
     }
@@ -352,5 +367,31 @@ mod tests {
         assert!(target.backend().is_err());
         assert!(!plan.audit_enforce());
         assert!(!plan.manifest_label());
+    }
+
+    #[test]
+    fn a_target_reads_the_text_fields_of_its_image_layout() {
+        let plan = |layout: &str| {
+            Planned {
+            json: Json::parse(&format!(
+                r#"{{"images":[{{"id":"box","layout":{layout},"targets":[{{"name":"box","image":"box","build":{{}}}}]}}]}}"#
+            ))
+            .unwrap(),
+            generated: 0,
+        }
+        };
+        let laid = plan(r#"{"filesystem":"xfs","bootloader":"grub2","size":4}"#);
+        assert_eq!(
+            laid.target(Some("box")).unwrap().layout(),
+            [
+                ("filesystem".to_string(), "xfs".to_string()),
+                ("bootloader".to_string(), "grub2".to_string())
+            ]
+        );
+        assert!(plan("null")
+            .target(Some("box"))
+            .unwrap()
+            .layout()
+            .is_empty());
     }
 }

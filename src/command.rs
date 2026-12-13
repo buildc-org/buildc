@@ -8,7 +8,10 @@ mod help;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verb {
-    Upgrade,
+    Update,
+    UpdateComponent,
+    UpdatePlugin,
+    UpdateBuildc,
     CreateRepo,
     CreateGit,
     CreateImage,
@@ -17,8 +20,11 @@ pub enum Verb {
     CreateScripts,
     AddPackage,
     AddComponent,
+    AddPlugin,
     CopyComponent,
+    CopyPlugin,
     SetWorkflows,
+    SetPipelines,
     SetLibrary,
     SetConforms,
     SetClaims,
@@ -26,6 +32,8 @@ pub enum Verb {
     Check,
     Generate,
     Build,
+    Push,
+    Promote,
     VmBuild,
     VmRun,
     VmSpawn,
@@ -71,7 +79,15 @@ impl Verb {
             }
             Self::CreateScripts => Some(("`scripts/`", Area::Repository, "")),
             Self::CopyComponent => Some(("`origins.kdl`", Area::Origins, "")),
+            Self::AddPlugin | Self::CopyPlugin => {
+                Some(("`repo.kdl`&nbsp;›&nbsp;`plugins`", Area::Repo, "plugins"))
+            }
             Self::SetWorkflows => Some(("`repo.kdl`&nbsp;›&nbsp;`github`", Area::Repo, "github")),
+            Self::SetPipelines => Some((
+                "`repo.kdl`&nbsp;›&nbsp;`pipelines`",
+                Area::Repo,
+                "pipelines",
+            )),
             Self::SetLibrary => Some((
                 "`repo.kdl`&nbsp;›&nbsp;`libraries`",
                 Area::Repo,
@@ -98,9 +114,14 @@ impl Verb {
                 Area::Component,
                 "allow-verify",
             )),
-            Self::Upgrade
+            Self::Update
+            | Self::UpdateComponent
+            | Self::UpdatePlugin
+            | Self::UpdateBuildc
             | Self::Check
             | Self::Build
+            | Self::Push
+            | Self::Promote
             | Self::VmBuild
             | Self::VmRun
             | Self::VmSpawn
@@ -129,7 +150,10 @@ impl Verb {
 }
 
 pub const ALL: &[Verb] = &[
-    Verb::Upgrade,
+    Verb::Update,
+    Verb::UpdateComponent,
+    Verb::UpdatePlugin,
+    Verb::UpdateBuildc,
     Verb::CreateRepo,
     Verb::CreateGit,
     Verb::CreateImage,
@@ -138,8 +162,11 @@ pub const ALL: &[Verb] = &[
     Verb::CreateScripts,
     Verb::AddPackage,
     Verb::AddComponent,
+    Verb::AddPlugin,
     Verb::CopyComponent,
+    Verb::CopyPlugin,
     Verb::SetWorkflows,
+    Verb::SetPipelines,
     Verb::SetLibrary,
     Verb::SetConforms,
     Verb::SetClaims,
@@ -147,6 +174,8 @@ pub const ALL: &[Verb] = &[
     Verb::Check,
     Verb::Generate,
     Verb::Build,
+    Verb::Push,
+    Verb::Promote,
     Verb::VmBuild,
     Verb::VmRun,
     Verb::VmSpawn,
@@ -239,8 +268,8 @@ struct Place {
 
 const SURFACE: &[Place] = &[
     Place {
-        words: "upgrade",
-        verb: Verb::Upgrade,
+        words: "update buildc",
+        verb: Verb::UpdateBuildc,
         runs: Runs::Anywhere,
         listed: true,
         topic: Topic::Tool,
@@ -302,11 +331,25 @@ const SURFACE: &[Place] = &[
         topic: Topic::Components,
     },
     Place {
+        words: "add plugin",
+        verb: Verb::AddPlugin,
+        runs: Runs::Repo,
+        listed: true,
+        topic: Topic::Repository,
+    },
+    Place {
         words: "copy component",
         verb: Verb::CopyComponent,
         runs: Runs::Repo,
         listed: true,
         topic: Topic::Components,
+    },
+    Place {
+        words: "copy plugin",
+        verb: Verb::CopyPlugin,
+        runs: Runs::Repo,
+        listed: true,
+        topic: Topic::Repository,
     },
     Place {
         words: "set workflows",
@@ -316,8 +359,36 @@ const SURFACE: &[Place] = &[
         topic: Topic::Ci,
     },
     Place {
+        words: "set pipelines",
+        verb: Verb::SetPipelines,
+        runs: Runs::Repo,
+        listed: true,
+        topic: Topic::Ci,
+    },
+    Place {
         words: "set library",
         verb: Verb::SetLibrary,
+        runs: Runs::Repo,
+        listed: true,
+        topic: Topic::Repository,
+    },
+    Place {
+        words: "update",
+        verb: Verb::Update,
+        runs: Runs::Repo,
+        listed: true,
+        topic: Topic::Repository,
+    },
+    Place {
+        words: "update component",
+        verb: Verb::UpdateComponent,
+        runs: Runs::Repo,
+        listed: true,
+        topic: Topic::Repository,
+    },
+    Place {
+        words: "update plugin",
+        verb: Verb::UpdatePlugin,
         runs: Runs::Repo,
         listed: true,
         topic: Topic::Repository,
@@ -360,6 +431,20 @@ const SURFACE: &[Place] = &[
     Place {
         words: "build",
         verb: Verb::Build,
+        runs: Runs::Repo,
+        listed: true,
+        topic: Topic::Build,
+    },
+    Place {
+        words: "push",
+        verb: Verb::Push,
+        runs: Runs::Repo,
+        listed: true,
+        topic: Topic::Build,
+    },
+    Place {
+        words: "promote",
+        verb: Verb::Promote,
         runs: Runs::Repo,
         listed: true,
         topic: Topic::Build,
@@ -568,9 +653,18 @@ pub struct Cli {
 // No code reads a field of the subcommand enums below. Each field name is the argument id that `flag` and `flag_all` look up. A renamed field makes the lookup return nothing without an error.
 #[derive(Subcommand)]
 pub enum Surface {
-    /// replace this buildc and its assets with the latest release
-    #[command(long_about = help::UPGRADE, after_long_help = help::UPGRADE_NOTES)]
-    Upgrade,
+    /// move the remote components and plugins to their latest commits, or replace buildc
+    #[command(long_about = help::UPDATE, after_long_help = help::UPDATE_NOTES)]
+    Update {
+        #[command(subcommand)]
+        what: Option<UpdateWhat>,
+        /// every remote component and plugin of the repository
+        #[arg(long)]
+        all: bool,
+        /// agree without a terminal to the access that a moved plugin asks for
+        #[arg(long)]
+        agree: bool,
+    },
     /// write a repository and add images, components, keys or scripts to it
     Create {
         #[command(subcommand)]
@@ -632,6 +726,35 @@ pub enum Surface {
         #[arg(long = "no-cache-from")]
         no_cache_from: bool,
     },
+    /// publish one built target to its registry
+    #[command(long_about = help::PUSH, after_long_help = help::PUSH_NOTES)]
+    Push {
+        /// the target
+        #[arg(value_name = "target")]
+        target_arg: Option<String>,
+        /// the target, as an alternative to the positional argument
+        #[arg(long, value_name = "target")]
+        target: Option<String>,
+        /// a tag that the build applied
+        #[arg(long, value_name = "tag")]
+        tag: Vec<String>,
+        /// publish to the `unverified` tag and record the digest
+        #[arg(long)]
+        stage: bool,
+    },
+    /// move a staged digest to the public tags
+    #[command(long_about = help::PROMOTE, after_long_help = help::PROMOTE_NOTES)]
+    Promote {
+        /// the target
+        #[arg(value_name = "target")]
+        target_arg: Option<String>,
+        /// the target, as an alternative to the positional argument
+        #[arg(long, value_name = "target")]
+        target: Option<String>,
+        /// a tag that the build applied
+        #[arg(long, value_name = "tag")]
+        tag: Vec<String>,
+    },
     /// turn the built image into a disk and boot it
     #[command(long_about = help::VM, after_long_help = help::VM_NOTES)]
     Vm {
@@ -658,10 +781,10 @@ pub enum Surface {
         #[arg(long, value_name = "md|json")]
         format: Option<String>,
     },
-    /// print one component's provenance and contents
+    /// print the provenance and contents of one component or plugin
     #[command(long_about = help::WHY, after_long_help = help::WHY_NOTES)]
     Why {
-        /// the component to explain
+        /// the component to explain, or `plugin:<name>` for an enabled plugin
         #[arg(value_name = "component")]
         component: Option<String>,
         /// `markdown` or `json`; `markdown` is the default
@@ -870,6 +993,30 @@ pub enum CreateWhat {
 }
 
 #[derive(Subcommand)]
+pub enum UpdateWhat {
+    /// move one remote component to the latest commit of its library
+    #[command(long_about = help::UPDATE_COMPONENT)]
+    Component {
+        /// the component's path; asked for when none is given
+        #[arg(value_name = "path")]
+        path: Option<String>,
+    },
+    /// move one enabled plugin to the latest commit of its library, with its image digests
+    #[command(long_about = help::UPDATE_PLUGIN, after_long_help = help::UPDATE_PLUGIN_NOTES)]
+    Plugin {
+        /// the plugin's name; asked for when none is given
+        #[arg(value_name = "name")]
+        name: Option<String>,
+        /// agree without a terminal to the access that the moved plugin asks for
+        #[arg(long)]
+        agree: bool,
+    },
+    /// replace this buildc and its assets with the latest release
+    #[command(long_about = help::UPDATE_BUILDC, after_long_help = help::UPDATE_BUILDC_NOTES)]
+    Buildc,
+}
+
+#[derive(Subcommand)]
 pub enum AddWhat {
     /// add package names to a component, or write a new package group
     #[command(
@@ -909,6 +1056,19 @@ pub enum AddWhat {
         #[arg(long, value_name = "provider", num_args = 0..=1, default_missing_value = "")]
         dependencies: Vec<String>,
     },
+    /// enable a plugin from a declared library
+    #[command(long_about = help::ADD_PLUGIN, after_long_help = help::ADD_PLUGIN_NOTES)]
+    Plugin {
+        /// the plugin's name; asked for when none is given
+        #[arg(value_name = "name")]
+        name: Option<String>,
+        /// the library to read the plugin from
+        #[arg(long, value_name = "name")]
+        library: Option<String>,
+        /// agree to the plugin's access without a terminal
+        #[arg(long)]
+        agree: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -925,6 +1085,16 @@ pub enum CopyWhat {
         /// the build whose commit each copy reads; with no path, every remote component the build reads
         #[arg(long, value_name = "name")]
         build: Option<String>,
+    },
+    /// copy a plugin into a local library and point its node at the copy
+    #[command(long_about = help::COPY_PLUGIN)]
+    Plugin {
+        /// the plugin's name; asked for when none is given
+        #[arg(value_name = "name")]
+        name: Option<String>,
+        /// the library to copy from
+        #[arg(long, value_name = "library")]
+        from: Option<String>,
     },
 }
 
@@ -943,6 +1113,9 @@ pub enum SetWhat {
         #[arg(long, value_name = "name", requires = "workflow")]
         builds: Vec<String>,
     },
+    /// choose the pipelines and fragments the repository runs
+    #[command(long_about = help::SET_PIPELINES, after_long_help = help::SET_PIPELINES_NOTES)]
+    Pipelines,
     /// add a component library to the repository
     #[command(long_about = help::SET_LIBRARY, after_long_help = help::SET_LIBRARY_NOTES)]
     Library {
@@ -1107,6 +1280,12 @@ fn place(path: &str) -> &'static Place {
     surface(path).unwrap_or_else(|| panic!("`{path}` has no place row"))
 }
 
+pub fn is_word(word: &str) -> bool {
+    SURFACE
+        .iter()
+        .any(|place| place.words.split(' ').next() == Some(word))
+}
+
 pub fn verb(path: &str) -> Option<Verb> {
     surface(path).map(|place| place.verb)
 }
@@ -1180,7 +1359,8 @@ pub fn ignored(matches: &ArgMatches) -> Vec<String> {
             if leaf.get_arguments().any(|own| own.get_id().as_str() == id) {
                 continue;
             }
-            if at.try_get_raw(id).ok().flatten().is_some() {
+            // clap reports the default of a flag as a present value. Only a value from the command line was typed by the user.
+            if at.value_source(id) == Some(clap::parser::ValueSource::CommandLine) {
                 ignored.push(id.replace('_', "-"));
             }
         }
@@ -1225,7 +1405,8 @@ fn collect(command: &clap::Command, prefix: &str, rows: &mut Vec<Row>) {
         if nested {
             collect(sub, &path, rows);
         }
-        if !nested || sub.get_positionals().next().is_some() {
+        // A parent with arguments of its own also runs alone, as update --all does.
+        if !nested || sub.get_arguments().any(|arg| !arg.is_global_set()) {
             rows.push(Row {
                 verb: place(&path).verb,
                 label: label(&path, sub),
@@ -1478,6 +1659,21 @@ fn shown(path: &str) -> bool {
     place(path).listed
 }
 
+fn plugins(root: &Path) -> String {
+    let (list, _) = crate::model::image::List::load(root);
+    let rows = crate::plugin::command::listed(&list.plugins);
+    let width = rows.iter().map(|(label, _)| label.len()).max().unwrap_or(0);
+    match rows.is_empty() {
+        true => String::new(),
+        false => format!(
+            "commands of the enabled plugins:\n{}\n",
+            rows.iter()
+                .map(|(label, about)| format!("  {label:width$}  {about}\n"))
+                .collect::<String>()
+        ),
+    }
+}
+
 pub fn usage(here: &Context) -> String {
     let rows = leaves();
     let kept: Vec<&Row> = rows.iter().filter(|row| shown(&row.path)).collect();
@@ -1505,7 +1701,7 @@ pub fn usage(here: &Context) -> String {
         block(&move |path| runs(path) == if host { Runs::RepoOrImage } else { Runs::Repo })
     };
     match here {
-        Context::Repo(_) => format!("{HEAD}\n{}\n{RULE}", block(&|_| true)),
+        Context::Repo(root) => format!("{HEAD}\n{}\n{}{RULE}", block(&|_| true), plugins(root)),
         Context::Host => format!(
             "{HEAD}\n{anywhere}\nthis is a buildc image, and it answers these about itself:\n\n\
              {}\nthese read the source tree, and there is none here:\n\n{}\n{RULE}",
@@ -1572,7 +1768,10 @@ impl Verb {
             Self::Sbom => Command::Sbom,
             Self::Why => Command::Why,
             Self::Coverage => Command::Coverage,
-            Self::Upgrade
+            Self::Update
+            | Self::UpdateComponent
+            | Self::UpdatePlugin
+            | Self::UpdateBuildc
             | Self::CreateRepo
             | Self::CreateGit
             | Self::CreateImage
@@ -1581,13 +1780,18 @@ impl Verb {
             | Self::CreateScripts
             | Self::AddPackage
             | Self::AddComponent
+            | Self::AddPlugin
             | Self::CopyComponent
+            | Self::CopyPlugin
             | Self::SetWorkflows
+            | Self::SetPipelines
             | Self::SetLibrary
             | Self::SetConforms
             | Self::SetClaims
             | Self::SetKey
             | Self::Build
+            | Self::Push
+            | Self::Promote
             | Self::VmBuild
             | Self::VmRun
             | Self::VmSpawn
@@ -1777,13 +1981,32 @@ mod tests {
     }
 
     #[test]
+    fn a_parent_flag_is_refused_on_a_noun_only_when_the_user_types_it() {
+        let parsed = |words: &[&str]| {
+            let matches = Cli::command()
+                .try_get_matches_from(std::iter::once("buildc").chain(words.iter().copied()))
+                .expect("the words parse");
+            ignored(&matches)
+        };
+        assert_eq!(
+            parsed(&["update", "component", "podman"]),
+            Vec::<String>::new()
+        );
+        assert_eq!(parsed(&["update", "--all", "component", "podman"]), ["all"]);
+        assert_eq!(
+            parsed(&["update", "--agree", "plugin", "disk"]),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
     fn a_place_decides_what_runs_and_the_help_groups_by_it() {
         let repo = Context::Repo(".".into());
-        for path in ["why", "check", "upgrade"] {
+        for path in ["why", "check", "update", "update buildc"] {
             assert!(runs_in(path, &repo), "{path}");
         }
         assert!(runs_in("why", &Context::Host) && !runs_in("check", &Context::Host));
-        assert!(runs_in("upgrade", &Context::Loose) && !runs_in("why", &Context::Loose));
+        assert!(runs_in("update buildc", &Context::Loose) && !runs_in("update", &Context::Loose));
 
         let (kept, drawn) = choices(&rows(None), &Context::Loose);
         assert!(kept
@@ -1812,7 +2035,7 @@ mod tests {
     #[test]
     fn a_refusal_lists_the_tails_a_word_wanted() {
         assert_eq!(takes("registry"), "`namespace` or `ref`");
-        assert_eq!(takes("copy"), "`component [path]...`");
+        assert_eq!(takes("copy"), "`component [path]...` or `plugin [name]`");
         assert!(takes("create").starts_with("`repo [name]`"));
     }
 
@@ -1872,6 +2095,30 @@ mod tests {
                 "scap content",
                 "scap rules [number]..."
             ]
+        );
+    }
+
+    #[test]
+    fn the_usage_in_a_repository_lists_the_commands_of_its_enabled_plugins() {
+        let root =
+            std::env::temp_dir().join(format!("buildc-usage-plugins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        crate::init::put(
+            &root.join("repo.kdl"),
+            "schema-version 1\nplugins {\n    disk\n}\n",
+        )
+        .unwrap();
+        crate::init::put(
+            &root.join("plugins/disk/plugin.kdl"),
+            "schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
+             commands {\n    command \"disk\" {\n        description \"Builds a disk\"\n    }\n}\n",
+        )
+        .unwrap();
+        let said = usage(&Context::Repo(root.clone()));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(
+            said.contains("commands of the enabled plugins:\n  disk  Builds a disk\n"),
+            "{said}"
         );
     }
 }

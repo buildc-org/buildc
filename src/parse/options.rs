@@ -32,6 +32,14 @@ pub const OPTION: Node = Node::new("option",
             .once("")
             .missing(Say::new("this option declares no `{}`", "every option needs one",
                 "an option with no default is a required argument in disguise; express that as a `requires` instead")),
+        Node::new("choices", "The values that the option accepts.")
+            .about("`buildc check` refuses a default, a variant's value or an image's value outside \
+                the list. A `list` option checks each of its values. A `bool` option takes no \
+                `choices`.")
+            .example("\"stable\" \"beta\"")
+            .arg(Arg::Strs, Say::new("`choices` needs at least one value", "nothing listed",
+                "`choices \"stable\" \"beta\"`"))
+            .once(""),
         Node::new("renovate", "What keeps the value of a `version` option current.")
             .about("The block names the Renovate datasource and the dependency name that the \
                 datasource knows. Only an option named `version` of type `string` may carry it, \
@@ -58,7 +66,7 @@ pub const OPTION: Node = Node::new("option",
             ], Say::new("unknown renovate property `{}`", "not part of the schema",
                 "datasource, depName and extractVersion, spelled as Renovate spells them")),
     ], Say::new("unknown node `{}` in an option", "not part of the schema",
-        "an option holds `description`, `default` and `renovate`"))
+        "an option holds `description`, `default`, `choices` and `renovate`"))
     .notes(&[
         "Every declared option reaches the layer of its component as `OPT_<NAME>`. `<NAME>` is \
          the option name in upper case, and each dash becomes an underscore. A `finalize.sh` hook \
@@ -205,9 +213,42 @@ pub fn parse_option(node: &KdlNode, src: &Source, issues: &mut Issues) -> Option
 
     let ty = prop(node, "type").and_then(OptType::parse)?;
 
-    let default = child(node, "default").map(args)?;
+    // A backend option may leave its default to the selection node of its parent.
+    // The schema of a component option refuses an absent default.
+    let default = child(node, "default").map(args).unwrap_or_default();
 
-    check_values(&name, ty, &default, src, node.name().span().into(), issues);
+    let choices: Vec<String> = child(node, "choices")
+        .map(|choices| {
+            args(choices)
+                .iter()
+                .filter_map(Value::as_string)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if ty == OptType::Bool && !choices.is_empty() {
+        let at = child(node, "choices").map_or(node.name().span(), |choices| choices.name().span());
+        issues.push(
+            Issue::new(
+                format!("option `{name}` is a bool and a bool takes no `choices`"),
+                src,
+            )
+            .at(at, "not usable on a bool")
+            .help("a bool already accepts only #true and #false"),
+        );
+    }
+
+    if child(node, "default").is_some() {
+        check_values(
+            &name,
+            ty,
+            &choices,
+            &default,
+            src,
+            node.name().span().into(),
+            issues,
+        );
+    }
 
     let renovate = child(node, "renovate").and_then(|tracker| {
         if name != "version" || ty != OptType::String {
@@ -234,6 +275,7 @@ pub fn parse_option(node: &KdlNode, src: &Source, issues: &mut Issues) -> Option
         name,
         ty,
         default,
+        choices,
         span: node.name().span().into(),
         renovate,
     })

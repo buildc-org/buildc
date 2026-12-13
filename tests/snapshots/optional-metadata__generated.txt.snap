@@ -1188,7 +1188,7 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "99c99e0a0c07736e5181271860a09aad3df75691183782247fc73baf63db6ebf",
+  "root": "d2e1cf5f9e5da1d43a96ec6d913c9f91769f5235916ea3e9301afe050107714e",
   "files": 26
 }
 ==== generated/custom-workstation/components/kde/component.sh

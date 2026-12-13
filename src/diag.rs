@@ -125,6 +125,10 @@ impl Issues {
         self.0.is_empty()
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
     pub(crate) fn extend(&mut self, other: Issues) {
         self.0.extend(other.0);
     }

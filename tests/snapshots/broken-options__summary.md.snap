@@ -6,5 +6,5 @@ source: tests/golden/harness.rs
 | Component | Description | Options | Satisfies | Refuses |
 | --- | --- | --- | --- | --- |
 | `base-image/fedora-bootc-44` |  |  |  |  |
-| `core/configurable` `variant=nonexistent` | Declares two options, and a variant that sets an undeclared one | `OPT_FONTS="JetBrainsMono"` `OPT_STARSHIP="1"` |  |  |
+| `core/configurable` `variant=nonexistent` | Declares options with and without choices, and a variant that sets an undeclared one | `OPT_FONTS="JetBrainsMono"` `OPT_STARSHIP="1"` `OPT_THEME="light"` `OPT_SHADE="dim"` `OPT_COMPACT="0"` |  |  |
 | `broken-options` |  |  |  |  |

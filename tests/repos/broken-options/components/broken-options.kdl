@@ -9,6 +9,7 @@ core {
         fonts "Fira Code"
         starship "yes"
         colour "blue"
+        theme "solarized"
         starship #true
     }
 }

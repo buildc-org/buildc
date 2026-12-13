@@ -1584,7 +1584,7 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "c5b0bf3a2f237e11124b80014ba3384e9b447c16f50eca0f04811871810142ed",
+  "root": "375fd983064e496ecd012967adf84deeb3d463e01ad07b0a2f39d97edd9a769b",
   "files": 32
 }
 ==== generated/workstation/components/core/shared/finalize.sh

@@ -1,0 +1,42 @@
+schema-version 1
+description "Builds a disk image from a build and boots it"
+version "0.1.0"
+licence "Apache-2.0"
+
+provides "plugin:disk"
+
+option "qcow2" type="string" {
+    description "The backend that builds a qcow2 image"
+    choices "bootc" "image-builder"
+    default "bootc"
+}
+
+option "timeout" type="string" {
+    description "Seconds to wait for the guest"
+    default "60"
+    choices "60" "120"
+}
+
+commands {
+    command "disk" {
+        description "build and boot disk images of a build"
+        command "build" {
+            description "write the disk image for the target under out/"
+            args {
+                type {
+                    description "The disk image to build"
+                    choices "qcow2" "raw" "iso"
+                    default "qcow2"
+                }
+                target from="builds"
+            }
+            "{qcow2}" type="qcow2" {
+                type "{type}"
+                target-image "{target-image}"
+            }
+        }
+        command "run" {
+            description "boot the disk image under qemu"
+        }
+    }
+}

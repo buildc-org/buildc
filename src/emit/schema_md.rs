@@ -12,6 +12,9 @@ pub enum Area {
     Component,
     Origins,
     RepoLock,
+    Plugin,
+    Pipeline,
+    Config,
 }
 
 impl Area {
@@ -23,6 +26,9 @@ impl Area {
             Area::Component => "component.md",
             Area::Origins => "origins.md",
             Area::RepoLock => "repo-lock.md",
+            Area::Plugin => "plugin.md",
+            Area::Pipeline => "pipeline.md",
+            Area::Config => "config.md",
         }
     }
 
@@ -34,6 +40,9 @@ impl Area {
             Area::Component => "Component manifests",
             Area::Origins => "The origins of copies",
             Area::RepoLock => "The build lock",
+            Area::Plugin => "Plugin manifests",
+            Area::Pipeline => "Pipeline manifests",
+            Area::Config => "The user's configuration",
         }
     }
 }
@@ -56,6 +65,12 @@ const SECTIONS: &[Section] = &[
         at: "The root of the components folder of each local library. In this repository that is `components/` unless the `library` block in `repo.kdl` names another folder." },
     Section { name: "repo.lock.kdl", node: &repo_lock::LOCK_FILE, declared: false, area: Area::RepoLock,
         at: "The root of the repository." },
+    Section { name: "plugin.kdl", node: &crate::parse::plugin::PLUGIN, declared: false, area: Area::Plugin,
+        at: "`plugins/<name>/plugin.kdl` in a library, and `plugins/<name>/<child>/plugin.kdl` for a child plugin. The `library` block in `repo.kdl` can name another folder in place of `plugins/`." },
+    Section { name: "pipeline.kdl", node: &crate::parse::pipeline::PIPELINE, declared: false, area: Area::Pipeline,
+        at: "`pipelines/<name>/pipeline.kdl` in a library, and `pipelines/<name>/<fragment>/pipeline.kdl` for a fragment. The `library` block in `repo.kdl` can name another folder in place of `pipelines/`. A root file such as `nightly.pipeline.kdl` is a pipeline when the `pipelines` block names it as `\"./nightly.pipeline\"`." },
+    Section { name: "config.kdl", node: &crate::parse::config::CONFIG, declared: false, area: Area::Config,
+        at: "`$XDG_CONFIG_HOME/buildc/config.kdl`, or `~/.config/buildc/config.kdl` when `XDG_CONFIG_HOME` is unset or empty. No repository holds it." },
 ];
 
 /// A `const` schema node is copied into each place that names it.
@@ -534,13 +549,16 @@ fn section(section: &Section, depth: usize) -> String {
     out
 }
 
-const AREAS: [Area; 6] = [
+const AREAS: [Area; 9] = [
     Area::Repository,
     Area::Repo,
     Area::Components,
     Area::Component,
     Area::Origins,
     Area::RepoLock,
+    Area::Plugin,
+    Area::Pipeline,
+    Area::Config,
 ];
 
 pub fn areas() -> Vec<Area> {
@@ -635,7 +653,13 @@ pub fn page(area: Area) -> String {
     match area {
         Area::Repository => return tree_page(area.title(), &layout::REPOSITORY),
         Area::Components => return tree_page(area.title(), &layout::COMPONENT_DIR),
-        Area::Repo | Area::Component | Area::Origins | Area::RepoLock => {}
+        Area::Repo
+        | Area::Component
+        | Area::Origins
+        | Area::RepoLock
+        | Area::Plugin
+        | Area::Pipeline
+        | Area::Config => {}
     }
     let schemas: Vec<&Section> = SECTIONS.iter().filter(|s| s.area == area).collect();
     let mut out = String::new();

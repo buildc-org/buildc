@@ -486,20 +486,59 @@ fn check_requires(image: &Image, index: &Index, issues: &mut Issues) {
             }
 
             if providers.is_empty() {
-                issues.push(
-                    Issue::new(
-                        format!(
-                            "`{}` requires `{}`, which nothing enabled provides",
-                            component.path, decl.name
-                        ),
-                        &component.src,
-                    )
-                    .at(decl.span, "unsatisfied")
-                    .help(satisfied_by(index, image, &decl.name)),
-                );
+                issues.push(unsatisfied(
+                    &component.path,
+                    &decl.name,
+                    &component.src,
+                    decl.span,
+                    match crate::plugin::is_capability(&decl.name) {
+                        true => plugin_satisfied_by(index, &decl.name),
+                        false => satisfied_by(index, image, &decl.name),
+                    },
+                ));
                 continue;
             }
         }
+    }
+}
+
+pub(crate) fn unsatisfied(
+    owner: &str,
+    required: &str,
+    src: &crate::diag::Source,
+    span: crate::diag::Span,
+    help: String,
+) -> Issue {
+    Issue::new(
+        format!("`{owner}` requires `{required}` and nothing enabled provides it"),
+        src,
+    )
+    .at(span, "unsatisfied")
+    .help(help)
+}
+
+pub(crate) fn plugin_satisfied_by(index: &Index, required: &str) -> String {
+    let found = index.plugins_of(required);
+    let named = |held: &crate::provider::Provider| {
+        format!(
+            "`{}` from {}",
+            held.name,
+            crate::resolve::library::shown(held.owner.as_deref())
+        )
+    };
+    match found.as_slice() {
+        [] => format!(
+            "no declared library holds a plugin that provides `{required}`; enable one under `plugins` in repo.kdl"
+        ),
+        [one] => format!(
+            "plugin {} provides it; `buildc add plugin {}` enables it",
+            named(one),
+            one.name
+        ),
+        many => format!(
+            "plugins {} each provide it; `buildc add plugin <name>` enables one",
+            crate::said(&many.iter().map(|held| named(held)).collect::<Vec<_>>())
+        ),
     }
 }
 

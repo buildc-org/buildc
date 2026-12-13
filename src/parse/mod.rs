@@ -1,10 +1,13 @@
 pub mod asset;
 pub mod component;
+pub mod config;
 pub(crate) mod declaration;
 pub mod disk;
 pub mod image;
 pub mod local;
 pub mod options;
+pub mod pipeline;
+pub mod plugin;
 pub mod remote;
 pub mod repo;
 pub mod schema;

@@ -62,7 +62,7 @@ The installer places `buildc` and its matching scaffolding assets under
 together with:
 
 ```sh
-buildc upgrade
+buildc update buildc
 ```
 
 Prebuilt releases are available for x86_64 and aarch64 Linux. On other
@@ -147,6 +147,10 @@ The full documentation is at
 - [Component schema](docs/schema/component.md)
 - [Repository lock schema](docs/schema/repo-lock.md)
 - [Component origins schema](docs/schema/origins.md)
+- [Plugin schema](docs/schema/plugin.md)
+- [Pipeline schema](docs/schema/pipeline.md)
+- [Machine configuration schema](docs/schema/config.md)
+- [Writing a plugin](docs/writing-a-plugin.md)
 
 The schema references are generated from the same definitions that `buildc`
 uses to validate repositories.

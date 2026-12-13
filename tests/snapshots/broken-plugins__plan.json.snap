@@ -1,0 +1,196 @@
+---
+source: tests/golden/harness.rs
+---
+{
+  "schema_version": 1,
+  "default_image": "broken-plugins",
+  "pr_image": "broken-plugins",
+  "default_target": "broken-plugins",
+  "default_published": "broken-plugins",
+  "pr_target": "broken-plugins",
+  "pr_published": "broken-plugins",
+  "cache_image": "broken-plugins-cache",
+  "backend": "buildah",
+  "manifest_label": false,
+  "workflows": {},
+  "pipelines": {},
+  "audit": {
+    "enforce": false
+  },
+  "assets": [],
+  "images": [
+    {
+      "id": "broken-plugins",
+      "file": "./components/broken-plugins.kdl",
+      "component": "broken-plugins",
+      "description": "",
+      "keywords": [],
+      "logo_url": "",
+      "conforms": "",
+      "fields": [],
+      "uki": false,
+      "allows": [],
+      "layout": null,
+      "base": {
+        "path": "base-image/fedora-bootc-44",
+        "defined": null,
+        "image": "quay.io/fedora/fedora-bootc:44",
+        "scap_content": "",
+        "scap_pin": null,
+        "signed": false,
+        "verify": null,
+        "provides": [
+          "rpm",
+          "fedora",
+          "rechunking",
+          "bootc"
+        ],
+        "witnesses": {}
+      },
+      "capabilities": [
+        "base-image",
+        "bootc",
+        "fedora",
+        "plugin:disk",
+        "plugin:installer-media",
+        "rechunking",
+        "rpm"
+      ],
+      "targets": [
+        {
+          "name": "broken-plugins",
+          "image": "broken-plugins",
+          "published": "broken-plugins",
+          "reference": null,
+          "conforms": "",
+          "allows": [],
+          "default": true,
+          "pr": true,
+          "components": [
+            {
+              "path": "base-image/fedora-bootc-44",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [
+                "rpm",
+                "fedora",
+                "rechunking",
+                "bootc",
+                "base-image"
+              ],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "42519d466c7ed5134d171ea5c5858d8592767b8befd7e1e60afd190d8de98076",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "base"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
+            {
+              "path": "core/needs-plugins",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [],
+              "requires": [
+                "plugin:disk",
+                "plugin:absent",
+                "plugin:installer-media"
+              ],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": "6df7bfca180b74ff8c9b4872e6282c7819f0f23f5299a789101afcf0df8e5803",
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "listed"
+              },
+              "satisfies": [],
+              "refuses": []
+            },
+            {
+              "path": "broken-plugins",
+              "variant": null,
+              "variant-default": false,
+              "description": "",
+              "options": {},
+              "provides": [],
+              "requires": [],
+              "prefers": {},
+              "met_by": {},
+              "witnessed": [],
+              "removes": [],
+              "files": {},
+              "packages": [],
+              "groups": [],
+              "gates": [],
+              "provenance": {
+                "defined": null,
+                "content": null,
+                "resolved": null,
+                "repo": false,
+                "imported": null
+              },
+              "origin": {
+                "how": "listed"
+              },
+              "satisfies": [],
+              "refuses": []
+            }
+          ],
+          "skipped": [],
+          "secrets": [],
+          "contract_files": [],
+          "verify_exceptions": [],
+          "assets": [],
+          "overlay_files": {},
+          "overlay_overridden": [],
+          "collected_files": {},
+          "collect_destinations": [],
+          "datastream": null,
+          "build": {
+            "containerfile": "generated/broken-plugins/Containerfile",
+            "uki": false,
+            "backend": "buildah",
+            "base": "quay.io/fedora/fedora-bootc:44",
+            "args": [
+              "TARGET=broken-plugins",
+              "COMPONENT_HASHES=base-image/fedora-bootc-44|42519d466c7ed5134d171ea5c5858d8592767b8befd7e1e60afd190d8de98076 core/needs-plugins|6df7bfca180b74ff8c9b4872e6282c7819f0f23f5299a789101afcf0df8e5803",
+              "ASSET_RESOLUTIONS=",
+              "BASE_DECLARED=quay.io/fedora/fedora-bootc:44"
+            ],
+            "unresolved": [],
+            "validate": []
+          }
+        }
+      ]
+    }
+  ]
+}

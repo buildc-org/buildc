@@ -1197,6 +1197,6 @@ component "buildc-org/core/hello"
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "f7f8fae46c788eee522e41d998a17aa7ed2de25914acf700d78640566c029442",
+  "root": "8632cf36dc0f954ec9e9357c36fcbb8cf3870cb7f6c2dbce6454af8568db85ad",
   "files": 25
 }

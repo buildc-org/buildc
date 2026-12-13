@@ -33,9 +33,9 @@ source: tests/golden/harness.rs
   x `generated/snapshot.json` is not what this repository generates
    ,-[generated/snapshot.json:2:1]
  1 | {
- 2 |   "root": "d89e0aad77069757fe676ecfc1bccea6cdd517b3b65737c533c7086094c5d46a",
+ 2 |   "root": "744f01b272b005b984f2648dbe51d433922b6db862bc24ebfb61a360f76e0393",
    : ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   :                                       `-- generated:   "root": "63d43df44d2077c9ac10621cf53228da6b49b43984e7504d578631d7429d4511",
+   :                                       `-- generated:   "root": "58872685fa5fa46ea77d09d6354bf69a4579a35361118111c8afab8270677511",
  3 |   "files": 26
    `----
   help: run `buildc generate` and commit what it writes

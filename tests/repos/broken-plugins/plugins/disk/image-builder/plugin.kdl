@@ -1,0 +1,21 @@
+schema-version 1
+description "Builds a disk image with bootc-image-builder"
+
+provides "plugin:installer-media"
+
+option "type" type="string" {
+    choices "qcow2" "raw" "iso"
+}
+
+option "target-image" type="string"
+
+run {
+    image "quay.io/centos-bootc/bootc-image-builder@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    args "--type" "{type}" "{target-image}"
+}
+
+access {
+    root
+    image-store
+    writes "out/"
+}

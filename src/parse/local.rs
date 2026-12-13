@@ -112,13 +112,7 @@ pub fn all(root: &Path, list: &List) -> Vec<Listed> {
 fn build_of(list: &List, path: &str) -> Option<String> {
     list.builds
         .iter()
-        .find(|build| {
-            build
-                .component
-                .strip_prefix("./")
-                .unwrap_or(&build.component)
-                == path
-        })
+        .find(|build| build.path() == path)
         .map(|build| build.name.clone())
 }
 

@@ -219,6 +219,36 @@ pub enum Scope {
 
 pub(crate) use crate::resolve::name::matching;
 
+pub fn markdown(parts: &[Part]) -> String {
+    let mut out = String::new();
+    for (at, part) in parts.iter().enumerate() {
+        match part {
+            Part::Heading(text) => {
+                let _ = writeln!(out, "{} {text}\n", if at == 0 { "#" } else { "##" });
+            }
+            Part::Text(text) => {
+                let _ = writeln!(out, "{text}\n");
+            }
+            Part::Table(table) => {
+                if !table.title.is_empty() {
+                    let _ = writeln!(out, "**{}**\n", table.title);
+                }
+                let _ = writeln!(out, "| {} |", table.header.join(" | "));
+                let _ = writeln!(out, "| {} |", vec!["---"; table.header.len()].join(" | "));
+                for (cells, _) in &table.rows {
+                    let cells: Vec<String> = cells
+                        .iter()
+                        .map(|text| crate::emit::summary::cell(text))
+                        .collect();
+                    let _ = writeln!(out, "| {} |", cells.join(" | "));
+                }
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
 pub fn display(paths: &[String]) -> Vec<String> {
     paths
         .iter()
@@ -780,29 +810,7 @@ impl Why {
     }
 
     pub fn markdown(&self) -> String {
-        let mut out = String::new();
-        for (at, part) in self.parts(false).iter().enumerate() {
-            match part {
-                Part::Heading(text) => {
-                    let _ = writeln!(out, "{} {text}\n", if at == 0 { "#" } else { "##" });
-                }
-                Part::Text(text) => {
-                    let _ = writeln!(out, "{text}\n");
-                }
-                Part::Table(table) => {
-                    if !table.title.is_empty() {
-                        let _ = writeln!(out, "**{}**\n", table.title);
-                    }
-                    let _ = writeln!(out, "| {} |", table.header.join(" | "));
-                    let _ = writeln!(out, "| {} |", vec!["---"; table.header.len()].join(" | "));
-                    for (cells, _) in &table.rows {
-                        let _ = writeln!(out, "| {} |", cells.join(" | "));
-                    }
-                    out.push('\n');
-                }
-            }
-        }
-        out
+        markdown(&self.parts(false))
     }
 
     pub fn json(&self) -> Json {
@@ -1285,6 +1293,17 @@ mod tests {
     use super::{display, known, known_on_host, on_host, Fetch, Imported, Scope, Why};
     use crate::emit::Part;
     use crate::resolve::name::matching;
+
+    #[test]
+    fn a_table_cell_that_holds_a_pipe_keeps_its_column() {
+        let table = crate::emit::Table {
+            title: String::new(),
+            header: &["Permission"],
+            rows: vec![(vec!["writes out/a|b".to_string()], false)],
+        };
+        let shown = super::markdown(&[crate::emit::Part::Table(table)]);
+        assert!(shown.contains("| writes out/a\\|b |"), "{shown}");
+    }
 
     #[test]
     fn a_host_answer_is_scoped_to_the_target_the_record_names() {

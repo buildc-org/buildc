@@ -154,3 +154,57 @@ fn the_image_check_reads_a_version_from_whichever_package_database_holds_it() {
         "{stderr}"
     );
 }
+
+/// `BUILDC_CONTAINER` names no container tool.
+/// A command that starts its plugin therefore leaves buildc's refusal of that value on stderr.
+fn plugin_command_with_pin(name: &str, pin: &str) -> (i32, String) {
+    let root = std::env::temp_dir().join(format!("buildc-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let digest = "0".repeat(64);
+    for (path, text) in [
+        (
+            "repo.kdl".to_string(),
+            format!("schema-version 1\nname \"Root\"\nbuilds {{\n    one \"./one\"\n}}\nplugins {{\n    disk version=\"{pin}\"\n}}\n"),
+        ),
+        (
+            "one.kdl".to_string(),
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n".to_string(),
+        ),
+        (
+            "plugins/disk/plugin.kdl".to_string(),
+            format!("schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\nrun {{\n    image \"example.invalid/disk@sha256:{digest}\"\n}}\ncommands {{\n    command \"boot\" {{\n        description \"B\"\n    }}\n}}\n"),
+        ),
+    ] {
+        let at = root.join(path);
+        std::fs::create_dir_all(at.parent().expect("every path has a parent"))
+            .expect("the test repository is writable");
+        std::fs::write(at, text).expect("the test repository is writable");
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_buildc"))
+        .args(["--no-tui", "boot"])
+        .current_dir(&root)
+        .env("BUILDC_CONTAINER", "none")
+        .output()
+        .expect("the binary runs");
+    let _ = std::fs::remove_dir_all(&root);
+    (
+        out.status.code().unwrap_or_default(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn a_plugin_whose_pin_differs_runs_no_command() {
+    let (_, started) = plugin_command_with_pin("pin-same", "0.1.0");
+    assert!(
+        started.contains("BUILDC_CONTAINER names `none`"),
+        "{started}"
+    );
+    let (code, refused) = plugin_command_with_pin("pin-moved", "0.2.0");
+    assert_eq!(code, 1, "{refused}");
+    assert!(
+        refused.contains("runs no plugin while repo.kdl"),
+        "{refused}"
+    );
+    assert!(!refused.contains("BUILDC_CONTAINER"), "{refused}");
+}

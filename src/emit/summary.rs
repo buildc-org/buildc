@@ -171,7 +171,7 @@ fn table(conforms: &str, rows: &[Row]) -> String {
     out
 }
 
-fn cell(text: &str) -> String {
+pub(crate) fn cell(text: &str) -> String {
     text.replace('|', "\\|")
 }
 

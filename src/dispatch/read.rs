@@ -148,8 +148,13 @@ pub(super) fn reading(verb: Verb, call: Call) -> Result<ExitCode, Error> {
             | Command::Sbom
             | Command::Why
             | Command::WhyJson => {
-                let known = crate::emit::why::known(&loaded.list);
-                let shown = crate::emit::why::display(&known);
+                let mut known = crate::emit::why::known(&loaded.list);
+                let mut shown = crate::emit::why::display(&known);
+                let plugins = loaded.list.plugins.iter().map(|enabled| {
+                    format!("{}{}", crate::plugin::why::PREFIX, enabled.plugin.name)
+                });
+                known.extend(plugins.clone());
+                shown.extend(plugins);
                 (copy::WHICH_COMPONENT, known, shown)
             }
         };
@@ -165,10 +170,14 @@ pub(super) fn reading(verb: Verb, call: Call) -> Result<ExitCode, Error> {
         }
     } else if command == Command::Generate {
         let (list, _, _) = crate::declarations(&root);
-        for note in crate::collection::refresh(&root, &list.libraries) {
-            eprintln!("buildc: {note}");
+        crate::collection::fetch(&root, &list.libraries).map_err(Error::Operation)?;
+        let mut loaded = crate::load(&root);
+        for enabled in &mut loaded.list.plugins {
+            for note in crate::plugin::resolve_unlocked(&mut enabled.plugin) {
+                eprintln!("buildc: {note}");
+            }
         }
-        crate::run_loaded(command, arg, &root, crate::load_following(&root))
+        crate::run_loaded(command, arg, &root, loaded)
     } else {
         crate::run(command, arg, &root)
     };
@@ -209,11 +218,10 @@ pub(super) fn reading(verb: Verb, call: Call) -> Result<ExitCode, Error> {
             })
             .collect();
         crate::write_generated(&root, &run.files, &run.copies)?;
-        for line in crate::provenance::repo_lock::unhashable(&run.reading.list.images) {
+        for line in crate::provenance::repo_lock::unhashable(&run.reading.list) {
             eprintln!("buildc: {line}");
         }
-        if let Some(change) = crate::provenance::repo_lock::record(&root, &run.reading.list.images)?
-        {
+        if let Some(change) = crate::provenance::repo_lock::record(&root, &run.reading.list, &[])? {
             let path = PathBuf::from(crate::provenance::repo_lock::FILE);
             run.report.stdout.push_str(&format!("{}\n", path.display()));
             wrote.push((path, change));
@@ -327,6 +335,9 @@ fn check_notes(root: &Path, run: &crate::run::Run, datastream: Option<&Path>) ->
         eprintln!("buildc: {line}");
     }
     let list = &run.reading.list;
+    for enabled in &list.plugins {
+        eprintln!("buildc: {}", enabled.summary(list.root_library.as_deref()));
+    }
     if let Some(line) =
         crate::resolve::library::unread_folders(root, &list.libraries, list.root_library.as_deref())
     {

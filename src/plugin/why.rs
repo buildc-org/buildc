@@ -1,0 +1,263 @@
+use crate::emit::{Part, Table};
+use crate::plugin::{Enabled, Plugin};
+use common::json::Json;
+
+pub const PREFIX: &str = "plugin:";
+
+pub struct Why<'a> {
+    enabled: &'a Enabled,
+    root_library: Option<&'a str>,
+    host: super::Confinement,
+}
+
+pub fn of<'a>(
+    plugins: &'a [Enabled],
+    name: &str,
+    root_library: Option<&'a str>,
+) -> Option<Why<'a>> {
+    let enabled = plugins.iter().find(|enabled| enabled.plugin.name == name)?;
+    Some(Why {
+        enabled,
+        root_library,
+        host: super::Confinement::of_host(),
+    })
+}
+
+fn runs(plugin: &Plugin) -> impl Iterator<Item = (&str, &super::Run)> {
+    std::iter::once(plugin)
+        .chain(&plugin.children)
+        .filter_map(|held| Some((held.name.as_str(), held.run.as_ref()?)))
+}
+
+fn digest(run: &super::Run) -> String {
+    match (
+        run.image == crate::parse::plugin::TARGET_IMAGE,
+        run.tagged(),
+        &run.digest,
+    ) {
+        (true, _, _) => "the build that the command names".into(),
+        (false, false, _) => "named in plugin.kdl".into(),
+        (false, true, Some(digest)) => digest.clone(),
+        (false, true, None) => "not recorded; `buildc generate` records it".into(),
+    }
+}
+
+impl Why<'_> {
+    pub fn parts(&self) -> Vec<Part> {
+        let enabled = self.enabled;
+        let plugin = &enabled.plugin;
+        let mut out = vec![Part::Heading(format!("{PREFIX}{}", plugin.name))];
+        if !plugin.description.is_empty() {
+            out.push(Part::Text(plugin.description.clone()));
+        }
+        out.push(Part::Heading("Where it comes from".into()));
+        out.push(Part::Text(format!(
+            "Version {} from {}, {}. Licence {}.",
+            plugin.version.as_deref().unwrap_or("undeclared"),
+            crate::resolve::library::plugin_source(enabled.library.as_deref(), self.root_library),
+            enabled.origin(),
+            plugin.licence.as_deref().unwrap_or("undeclared"),
+        )));
+        let images: Vec<(Vec<String>, bool)> = runs(plugin)
+            .map(|(name, run)| {
+                (
+                    vec![name.to_string(), run.image.clone(), digest(run)],
+                    false,
+                )
+            })
+            .collect();
+        if !images.is_empty() {
+            out.push(Part::Table(Table {
+                title: "Images".into(),
+                header: &["Plugin", "Image", "Digest"],
+                rows: images,
+            }));
+        }
+        let access: Vec<(Vec<String>, bool)> = super::add::access_rows(plugin, self.host)
+            .into_iter()
+            .map(|row| (row, false))
+            .collect();
+        out.push(Part::Heading("Access".into()));
+        out.push(Part::Text(super::add::intro(plugin, !access.is_empty())));
+        if !access.is_empty() {
+            out.push(Part::Table(Table {
+                title: String::new(),
+                header: &["Container", "Permission", "Description"],
+                rows: access,
+            }));
+        }
+        let unagreed = &self.enabled.unagreed;
+        if !unagreed.is_empty() {
+            out.push(Part::Text(format!(
+                "repo.lock.kdl records no agreement to {}. `buildc update plugin {}` asks for it.",
+                crate::said(unagreed),
+                plugin.name
+            )));
+        }
+        if !plugin.children.is_empty() {
+            out.push(Part::Heading("Children".into()));
+            out.push(Part::Text(self.roles().join(", ")));
+        }
+        out
+    }
+
+    fn roles(&self) -> Vec<String> {
+        let enabled = self.enabled;
+        let backends = enabled.plugin.backends();
+        enabled
+            .plugin
+            .children
+            .iter()
+            .map(|child| {
+                let mut said = vec![match backends.contains(&child.name.as_str()) {
+                    true => "backend",
+                    false => "extension",
+                }];
+                if child.private {
+                    said.push("private");
+                }
+                if enabled.active.contains(&child.name) {
+                    said.push("enabled");
+                }
+                format!("{} ({})", child.name, said.join(", "))
+            })
+            .collect()
+    }
+
+    pub fn markdown(&self) -> String {
+        crate::emit::why::markdown(&self.parts())
+    }
+
+    pub fn json(&self) -> Json {
+        let enabled = self.enabled;
+        let plugin = &enabled.plugin;
+        Json::object([
+            ("plugin", Json::string(&plugin.name)),
+            ("description", Json::string(&plugin.description)),
+            ("version", Json::optional(plugin.version.clone())),
+            ("licence", Json::optional(plugin.licence.clone())),
+            ("library", Json::optional(enabled.library.clone())),
+            ("origin", Json::string(enabled.origin())),
+            (
+                "images",
+                Json::array(runs(plugin).map(|(name, run)| {
+                    Json::object([
+                        ("plugin", Json::string(name)),
+                        ("image", Json::string(&run.image)),
+                        (
+                            "digest",
+                            Json::optional(run.pinned().and_then(|pinned| {
+                                pinned
+                                    .rsplit_once('@')
+                                    .map(|(_, digest)| digest.to_string())
+                            })),
+                        ),
+                    ])
+                })),
+            ),
+            ("access", Json::strings(plugin.access_entries())),
+            (
+                "unagreed",
+                Json::strings(self.enabled.unagreed.iter().cloned()),
+            ),
+            ("children", Json::strings(self.roles())),
+        ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::image::Revision;
+    use crate::plugin::{probe, Access};
+
+    fn remote(plugin: crate::plugin::Plugin) -> Enabled {
+        Enabled {
+            plugin,
+            library: Some("stable".into()),
+            pin: None,
+            revision: Some(Revision {
+                source: "https://example.invalid/plugins".into(),
+                commit: "a".repeat(40),
+            }),
+            env: Vec::new(),
+            options: Vec::new(),
+            parent_on: true,
+            active: Vec::new(),
+            child_options: Vec::new(),
+            unagreed: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_access_table_names_a_child_under_its_plugin_and_the_confinement_that_it_leaves() {
+        let mut plugin = probe(Access::default(), false);
+        let mut child = probe(Access::default(), false);
+        child.name = "qemu".into();
+        child.access.display = true;
+        plugin.children.push(child);
+        let enabled = remote(plugin);
+        let why = Why {
+            enabled: &enabled,
+            root_library: None,
+            host: crate::plugin::Confinement {
+                selinux: true,
+                apparmor: false,
+            },
+        };
+        let said = why.markdown();
+        assert!(
+            said.contains("The probe plugin containers require the following permissions:"),
+            "{said}"
+        );
+        assert!(
+            said.contains("| probe/qemu | display | opens a window on the display of the user |"),
+            "{said}"
+        );
+        assert!(
+            said.contains("|  | selinux off | runs outside the host's SELinux confinement. SELinux does not let a confined container open a window on the desktop. |"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_remote_plugin_names_the_access_that_its_lock_entry_does_not_hold() {
+        let mut plugin = probe(
+            Access {
+                network: true,
+                kvm: true,
+                ..Access::default()
+            },
+            false,
+        );
+        let mut child = probe(Access::default(), false);
+        child.name = "qemu".into();
+        child.access.display = true;
+        plugin.children.push(child);
+        let mut enabled = remote(plugin);
+        enabled.unagreed = vec!["kvm".into(), "qemu: display".into()];
+        let why = Why {
+            enabled: &enabled,
+            root_library: None,
+            host: crate::plugin::Confinement::default(),
+        };
+        let said = why.markdown();
+        assert!(
+            said.contains("repo.lock.kdl records no agreement to kvm and qemu: display."),
+            "{said}"
+        );
+        assert!(
+            said.contains("|  | kvm | uses the hardware virtualisation of this host |"),
+            "{said}"
+        );
+        assert!(said.contains("## Children\n\nqemu (extension)\n"), "{said}");
+        let mut agreed = enabled;
+        agreed.unagreed.clear();
+        let local = Why {
+            enabled: &agreed,
+            root_library: None,
+            host: crate::plugin::Confinement::default(),
+        };
+        assert!(!local.markdown().contains("records no agreement"));
+    }
+}

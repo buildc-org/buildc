@@ -262,15 +262,7 @@ fn prepare(root: &Path, opts: &Options) -> Result<Option<Prepared>, String> {
         build_args.push(format!("KERNEL={kernel}"));
     }
 
-    let mut tags = opts.tags.clone();
-    tags.extend(lines("TAGS"));
-    if tags.is_empty() {
-        let default_tag = env("DEFAULT_TAG").unwrap_or_else(|| "latest".to_string());
-        tags.push(match env("IMAGE_NAME") {
-            Some(name) => format!("{name}:{default_tag}"),
-            None => format!("{published}:{default_tag}"),
-        });
-    }
+    let tags = tags(&opts.tags, &published);
     let mut labels: Vec<String> = lines("LABELS");
     if plan.manifest_label() {
         labels.push(format!("org.buildc.manifest={}", record::MANIFEST));
@@ -320,6 +312,19 @@ fn confirm_clones(cloned: &[crate::planned::Cloned], enforce: bool) -> Result<()
         }
     }
     Ok(())
+}
+
+pub(crate) fn tags(given: &[String], published: &str) -> Vec<String> {
+    let mut tags = given.to_vec();
+    tags.extend(lines("TAGS"));
+    if tags.is_empty() {
+        let default_tag = env("DEFAULT_TAG").unwrap_or_else(|| "latest".to_string());
+        tags.push(match env("IMAGE_NAME") {
+            Some(name) => format!("{name}:{default_tag}"),
+            None => format!("{published}:{default_tag}"),
+        });
+    }
+    tags
 }
 
 fn chosen_backend(
@@ -819,6 +824,34 @@ fn today() -> Result<String, String> {
 }
 
 #[cfg(test)]
+pub(crate) fn generated_fixture(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("buildc-{name}-{}", std::process::id()));
+    if let Err(err) = std::fs::remove_dir_all(&root) {
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::NotFound,
+            "{}: {err}",
+            root.display()
+        );
+    }
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/repos/multi-image");
+    let copied = std::process::Command::new("cp")
+        .arg("-r")
+        .arg(&fixture)
+        .arg(&root)
+        .status()
+        .expect("cp runs");
+    assert!(copied.success());
+    std::env::set_var("BASE", "quay.io/fedora/fedora-bootc:44@sha256:0");
+    std::env::set_var("IMAGE_VERSION", "1");
+    std::env::set_var("IMAGE_REGISTRY", "ghcr.io/example");
+    let run = crate::run::run(crate::Command::Generate, None, &root);
+    assert_eq!(run.problems.issues.plain(), "");
+    crate::write_generated(&root, &run.files, &run.copies).expect("generate writes");
+    root
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -855,33 +888,6 @@ mod tests {
         );
         out.extend(target.datastream());
         out
-    }
-
-    fn generated_fixture(name: &str) -> std::path::PathBuf {
-        let root = std::env::temp_dir().join(format!("buildc-{name}-{}", std::process::id()));
-        if let Err(err) = fs::remove_dir_all(&root) {
-            assert_eq!(
-                err.kind(),
-                std::io::ErrorKind::NotFound,
-                "{}: {err}",
-                root.display()
-            );
-        }
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/repos/multi-image");
-        let copied = Command::new("cp")
-            .arg("-r")
-            .arg(&fixture)
-            .arg(&root)
-            .status()
-            .expect("cp runs");
-        assert!(copied.success());
-        std::env::set_var("BASE", "quay.io/fedora/fedora-bootc:44@sha256:0");
-        std::env::set_var("IMAGE_VERSION", "1");
-        std::env::set_var("IMAGE_REGISTRY", "ghcr.io/example");
-        let run = crate::run::run(crate::Command::Generate, None, &root);
-        assert_eq!(run.problems.issues.plain(), "");
-        crate::write_generated(&root, &run.files, &run.copies).expect("generate writes");
-        root
     }
 
     #[test]

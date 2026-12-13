@@ -1,0 +1,1399 @@
+use crate::init::Scratch;
+use crate::plugin::{Access, Plugin, Run};
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const REPO: &str = "/repo";
+const GITLINK_MODE: &str = "160000 ";
+pub(crate) const PLAN: &str = "/plan/plan.json";
+/// A container tool that runs as root keeps its images here.
+const ROOT_STORE: &str = "/var/lib/containers/storage";
+const WAYLAND_DIR: &str = "/tmp/wl";
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tool {
+    Podman,
+    Docker,
+}
+
+impl Tool {
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Podman => "podman",
+            Self::Docker => "docker",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "podman" => Some(Self::Podman),
+            "docker" => Some(Self::Docker),
+            _ => None,
+        }
+    }
+}
+
+pub fn tool() -> Result<Tool, String> {
+    if let Some(named) = std::env::var_os("BUILDC_CONTAINER") {
+        let named = named.to_string_lossy();
+        return Tool::named(&named).ok_or_else(|| {
+            format!("BUILDC_CONTAINER names `{named}` but buildc runs a plugin with `podman` or `docker` only")
+        });
+    }
+    if let Some(file) = config_file() {
+        if let Some(tool) = crate::parse::config::container(&file)? {
+            return Ok(tool);
+        }
+    }
+    [Tool::Podman, Tool::Docker]
+        .into_iter()
+        .find(|tool| on_path(tool.program()))
+        .ok_or_else(|| {
+            "buildc runs a plugin in a container and finds neither podman nor docker on PATH"
+                .to_string()
+        })
+}
+
+fn config_file() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .map(|dir| dir.join("buildc").join("config.kdl"))
+}
+
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+pub struct Launch<'a> {
+    pub plugin: &'a Plugin,
+    pub env: &'a [(String, String)],
+    pub repo: &'a Path,
+    pub args: Vec<String>,
+    /// The plan file sits inside the repository or in a private scratch folder because the container tool can relabel it for good.
+    pub plan: Option<&'a Path>,
+    pub image: Option<String>,
+    pub exec: Option<String>,
+    pub load: Option<&'a Path>,
+    pub writable: bool,
+    pub stdin: bool,
+    pub terminal: bool,
+}
+
+pub struct Host {
+    pub image_store: Option<PathBuf>,
+    pub wayland: Option<(PathBuf, String)>,
+    pub desktop: bool,
+    pub secrets: Option<PathBuf>,
+}
+
+impl Host {
+    fn of(tool: Tool, access: &Access, secrets: Option<PathBuf>) -> Result<Self, String> {
+        // A root plugin runs under rootful podman and its fixed root store.
+        // `podman info` run by the user names the store of the user.
+        let image_store = match access.image_store && !access.root && tool == Tool::Podman {
+            true => Some(graph_root(tool)?),
+            false => None,
+        };
+        let wayland = std::env::var_os("XDG_RUNTIME_DIR")
+            .zip(std::env::var_os("WAYLAND_DISPLAY"))
+            .map(|(dir, display)| (PathBuf::from(dir), display.to_string_lossy().into_owned()));
+        Ok(Self {
+            image_store,
+            desktop: wayland.is_some() || std::env::var_os("DISPLAY").is_some(),
+            wayland,
+            secrets,
+        })
+    }
+}
+
+fn graph_root(tool: Tool) -> Result<PathBuf, String> {
+    let out = Command::new(tool.program())
+        .args(["info", "--format", "{{.Store.GraphRoot}}"])
+        .output()
+        .map_err(|err| format!("cannot run `{} info`: {err}", tool.program()))?;
+    let root = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    match out.status.success() && !root.is_empty() {
+        true => Ok(PathBuf::from(root)),
+        false => Err(format!(
+            "`{} info` named no image store: {}",
+            tool.program(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+    }
+}
+
+pub(crate) fn run_of(plugin: &Plugin) -> Result<&Run, String> {
+    plugin.run.as_ref().ok_or_else(|| {
+        format!(
+            "plugin `{}` has no image to run because its `run` node is absent or the load refused it",
+            plugin.name
+        )
+    })
+}
+
+fn init_name(plugin: &Plugin) -> String {
+    format!("buildc-plugin-{}-{}", plugin.name, std::process::id())
+}
+
+pub fn run_argv(tool: Tool, launch: &Launch, host: &Host) -> Result<Vec<String>, String> {
+    let plugin = launch.plugin;
+    let access = &plugin.access;
+    let run = run_of(plugin)?;
+    if tool == Tool::Docker {
+        // Only podman was measured to grant these entries.
+        let podman_only = [
+            (run.init, "init"),
+            (access.root, "root"),
+            (access.image_store, "image-store"),
+            (access.privileged, "privileged"),
+            (launch.image.is_some(), "{target-image}"),
+        ];
+        if let Some((_, entry)) = podman_only.iter().find(|(declared, _)| *declared) {
+            return Err(format!(
+                "plugin `{}` declares `{entry}` and buildc grants `{entry}` through podman alone. Set `BUILDC_CONTAINER=podman`.",
+                plugin.name
+            ));
+        }
+    }
+
+    let mut argv: Vec<String> = vec![tool.program().into(), "run".into()];
+    let mut add = |words: &[&str]| argv.extend(words.iter().map(|word| word.to_string()));
+    match run.init {
+        true => add(&["-d", "--name", &init_name(plugin), "--systemd=always"]),
+        false => add(&["--rm"]),
+    }
+    if launch.stdin && !run.init {
+        add(&["-i"]);
+    }
+    if launch.terminal && !run.init {
+        add(&["-t"]);
+    }
+    // systemd as the first process keeps a system bus only with a writable root and the default capabilities.
+    if !run.init {
+        add(&["--read-only"]);
+        // The container's own podman needs the default capabilities of its user namespace.
+        if !access.image_store {
+            add(&["--cap-drop=all"]);
+            // Root in the container cannot write into the folders of the user without DAC_OVERRIDE.
+            if access.root && !access.writes.is_empty() {
+                add(&["--cap-add=DAC_OVERRIDE"]);
+            }
+        }
+    }
+    let asks = plugin.asks();
+    let entries: Vec<&str> = asks.iter().map(|(_, entry, _)| entry.as_str()).collect();
+    // A security option has no effect on a host without its module.
+    // One argument list then serves every host.
+    let separated = crate::plugin::selinux_refuses(&entries).is_empty();
+    if !separated {
+        add(&["--security-opt", "label=disable"]);
+    }
+    if crate::plugin::apparmor_refuses(&entries) {
+        add(&["--security-opt", "apparmor=unconfined"]);
+        // On Ubuntu the container's podman cannot re-execute itself when it is the first process.
+        if !run.init {
+            add(&["--init"]);
+        }
+    }
+
+    if !access.network {
+        add(&["--network=none"]);
+    }
+    let volumes = volumes(launch)?;
+    for volume in &volumes {
+        add(&["-v", volume]);
+    }
+    if !volumes.is_empty() {
+        add(&["-w", REPO]);
+    }
+    if let Some(plan) = launch.plan {
+        // The container tool reads a source path that is not absolute as the name of a volume.
+        let plan = plan
+            .canonicalize()
+            .map_err(|err| format!("{}: {err}", plan.display()))?;
+        // The `z` option relabels the plan file for good. A container without label separation reads the file without a relabel.
+        let mode = match separated {
+            true => "ro,z",
+            false => "ro",
+        };
+        add(&["-v", &format!("{}:{PLAN}:{mode}", plan.display())]);
+    }
+    if access.image_store {
+        let store = match &host.image_store {
+            Some(store) => store.display().to_string(),
+            None => ROOT_STORE.to_string(),
+        };
+        // libpod records the host path of the store in its database.
+        // The store mounts at that same path inside the container.
+        add(&["--device", "/dev/fuse", "-v", &format!("{store}:{store}")]);
+        add(&["-e", &format!("BUILDC_IMAGE_STORE={store}")]);
+    }
+    if access.kvm {
+        add(&["--device", "/dev/kvm"]);
+        // Debian and Ubuntu grant `/dev/kvm` to the `kvm` group alone.
+        // A rootless container drops the supplementary groups of the user.
+        // `keep-groups` is an option of podman alone.
+        if tool == Tool::Podman {
+            add(&["--group-add", "keep-groups"]);
+        }
+    }
+    if access.display {
+        let (dir, display) = host.wayland.as_ref().ok_or_else(|| {
+            format!(
+                "plugin `{}` opens a window but this session has no Wayland display",
+                plugin.name
+            )
+        })?;
+        add(&[
+            "-v",
+            &format!("{}:{WAYLAND_DIR}/{display}", dir.join(display).display()),
+            "-e",
+            &format!("XDG_RUNTIME_DIR={WAYLAND_DIR}"),
+            "-e",
+            &format!("WAYLAND_DISPLAY={display}"),
+            "-e",
+            "GDK_BACKEND=wayland",
+        ]);
+    }
+    if access.privileged {
+        add(&["--privileged"]);
+    }
+    if let Some(file) = &host.secrets {
+        add(&["--env-file", &file.display().to_string()]);
+    }
+    for (name, value) in launch.env {
+        add(&["-e", &format!("{name}={value}")]);
+    }
+
+    let image = match (launch.image.clone(), run.pinned()) {
+        (Some(image), _) | (None, Some(image)) => image,
+        (None, None) => {
+            return Err(format!(
+                "plugin `{}` names `{}` by its tag and repo.lock.kdl records no digest for it; `buildc generate` records it",
+                launch.plugin.name, run.image
+            ))
+        }
+    };
+    let image = image.as_str();
+    match run.init {
+        true => add(&[image, "/sbin/init"]),
+        false => {
+            if let Some(exec) = launch.exec.as_ref().or(run.exec.as_ref()) {
+                add(&["--entrypoint", exec]);
+            }
+            argv.push(image.to_string());
+            argv.extend(launch.args.iter().cloned());
+        }
+    }
+    Ok(argv)
+}
+
+fn volumes(launch: &Launch) -> Result<Vec<String>, String> {
+    let access = &launch.plugin.access;
+    let mut out = Vec::new();
+    for (path, mode) in access
+        .reads
+        .iter()
+        .map(|path| (path, "ro"))
+        .chain(access.writes.iter().map(|path| (path, "rw")))
+    {
+        let mode = match launch.writable {
+            true => mode,
+            false => "ro",
+        };
+        if let Some(source) = mounted(launch.repo, path, mode == "rw")? {
+            out.push(format!(
+                "{}:{REPO}/{}:{mode}",
+                source.display(),
+                path.trim_end_matches('/')
+            ));
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn mounted(repo: &Path, path: &str, writes: bool) -> Result<Option<PathBuf>, String> {
+    let at = repo.join(path);
+    let home = repo
+        .canonicalize()
+        .map_err(|err| format!("{}: {err}", repo.display()))?;
+    let outside = |real: &Path| {
+        format!(
+            "buildc does not mount `{path}` because it leads to {} outside the repository",
+            real.display()
+        )
+    };
+    if !at.exists() {
+        if !writes {
+            return Ok(None);
+        }
+        let existing = at.ancestors().find(|dir| dir.exists()).unwrap_or(repo);
+        let real = existing
+            .canonicalize()
+            .map_err(|err| format!("{}: {err}", existing.display()))?;
+        if !real.starts_with(&home) {
+            return Err(outside(&real));
+        }
+        std::fs::create_dir_all(&at).map_err(|err| format!("{}: {err}", at.display()))?;
+    }
+    let real = at
+        .canonicalize()
+        .map_err(|err| format!("{}: {err}", at.display()))?;
+    let Ok(inside) = real.strip_prefix(&home) else {
+        return Err(outside(&real));
+    };
+    match inside.components().next() {
+        None => Err(format!(
+            "`{path}` leads to the repository root and a plugin mounts only the paths inside the root"
+        )),
+        Some(_) if inside.components().any(|part| part.as_os_str() == ".git") => Err(format!(
+            "`{path}` leads into `.git` and no plugin mounts a path in `.git`"
+        )),
+        Some(_) if !writes => Ok(Some(real)),
+        Some(_) => {
+            if holds_git(&real)? {
+                return Err(format!(
+                    "`{path}` holds a `.git` entry and a plugin that writes the entry can redirect a git directory"
+                ));
+            }
+            if let Some(module) = submodules(&home)?
+                .into_iter()
+                .find(|module| module.starts_with(&real) || real.starts_with(module))
+            {
+                return Err(format!(
+                    "`{path}` overlaps the submodule at {} and a plugin that writes there can give the submodule a git directory",
+                    module.display()
+                ));
+            }
+            Ok(Some(real))
+        }
+    }
+}
+
+/// A submodule that is not checked out has no `.git` entry on disk and only the index records its path.
+fn submodules(home: &Path) -> Result<Vec<PathBuf>, String> {
+    let out = match Command::new("git")
+        .arg("-C")
+        .arg(home)
+        .args(["ls-files", "--stage", "-z"])
+        // The match for `not a git repository` below needs the message of git in English.
+        .env("LC_ALL", "C")
+        .output()
+    {
+        Ok(out) => out,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => {
+            return Err(format!(
+                "cannot run `git ls-files` in {}: {err}",
+                home.display()
+            ))
+        }
+    };
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr);
+        return match said.contains("not a git repository") {
+            true => Ok(Vec::new()),
+            false => Err(format!(
+                "buildc cannot tell where the submodules of {} are because `git ls-files` failed: {}",
+                home.display(),
+                said.trim()
+            )),
+        };
+    }
+    Ok(out
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| {
+            let entry = std::str::from_utf8(entry).ok()?;
+            let (meta, path) = entry.split_once('\t')?;
+            meta.starts_with(GITLINK_MODE).then(|| home.join(path))
+        })
+        .collect())
+}
+
+fn holds_git(dir: &Path) -> Result<bool, String> {
+    let entries = std::fs::read_dir(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|err| format!("{}: {err}", dir.display()))?;
+        if entry.file_name() == ".git" {
+            return Ok(true);
+        }
+        let kind = entry
+            .file_type()
+            .map_err(|err| format!("{}: {err}", entry.path().display()))?;
+        if kind.is_dir() && holds_git(&entry.path())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn script(tool: Tool, launch: &Launch, host: &Host) -> Result<String, String> {
+    let plugin = launch.plugin;
+    let run = run_of(plugin)?;
+    let line = |argv: &[String]| {
+        argv.iter()
+            .map(|word| quote(word))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let program = tool.program().to_string();
+    let mut lines = vec!["status=0".to_string()];
+    // The target image sits in the store of the user. Rootful podman reads only the root store.
+    if let (true, Some(archive)) = (plugin.access.root, launch.load) {
+        let load = [
+            program.clone(),
+            "load".into(),
+            "-q".into(),
+            "-i".into(),
+            archive.display().to_string(),
+        ];
+        lines.push(format!("{} > /dev/null || exit $?", line(&load)));
+    }
+    match run.init {
+        false => lines.push(format!(
+            "{} || status=$?",
+            line(&run_argv(tool, launch, host)?)
+        )),
+        true => {
+            let name = init_name(plugin);
+            let started = run_argv(tool, launch, host)?;
+            lines.push(format!("{} > /dev/null || exit $?", line(&started)));
+            let stop = [program.clone(), "rm".into(), "-f".into(), name.clone()];
+            lines.push(format!(
+                "trap {} EXIT",
+                quote(&format!("{} > /dev/null", line(&stop)))
+            ));
+            // The unused units of a container leave systemd degraded and `is-system-running` then fails.
+            let wait = [
+                program.clone(),
+                "exec".into(),
+                name.clone(),
+                "systemctl".into(),
+                "is-system-running".into(),
+                "--wait".into(),
+            ];
+            lines.push(format!("{} > /dev/null || true", line(&wait)));
+            let mut exec = vec![program, "exec".into()];
+            if launch.stdin {
+                exec.push("-i".into());
+            }
+            if launch.terminal {
+                exec.push("-t".into());
+            }
+            if !volumes(launch)?.is_empty() {
+                exec.push("-w".into());
+                exec.push(REPO.into());
+            }
+            exec.push(name);
+            exec.extend(launch.exec.as_ref().or(run.exec.as_ref()).cloned());
+            exec.extend(launch.args.iter().cloned());
+            lines.push(format!("{} || status=$?", line(&exec)));
+        }
+    }
+    if launch.writable && plugin.access.root && !plugin.access.writes.is_empty() {
+        let meta = launch
+            .repo
+            .metadata()
+            .map_err(|err| format!("{}: {err}", launch.repo.display()))?;
+        // `-h` changes a link and never its target because the plugin chose where the link points.
+        let mut chown = vec![
+            "chown".to_string(),
+            "-R".into(),
+            "-h".into(),
+            format!("{}:{}", meta.uid(), meta.gid()),
+        ];
+        for path in &plugin.access.writes {
+            if let Some(real) = mounted(launch.repo, path, true)? {
+                chown.push(real.display().to_string());
+            }
+        }
+        lines.push(line(&chown));
+    }
+    lines.push("exit $status".into());
+    Ok(lines.join("\n"))
+}
+
+fn quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
+
+/// An env file keeps each secret value out of the argument list that other users of the host can read.
+fn secrets(plugin: &Plugin) -> Result<Option<Scratch>, String> {
+    if plugin.access.secrets.is_empty() {
+        return Ok(None);
+    }
+    let mut lines = String::new();
+    for name in &plugin.access.secrets {
+        let value = std::env::var(name).map_err(|_| {
+            format!(
+                "plugin `{}` reads the secret `{name}` but the environment of buildc does not set it",
+                plugin.name
+            )
+        })?;
+        if value.contains('\n') {
+            return Err(format!(
+                "secret `{name}` holds a line break and an env file holds one line for each variable"
+            ));
+        }
+        lines.push_str(&format!("{name}={value}\n"));
+    }
+    private_file("buildc-secrets", "env", lines.as_bytes()).map(Some)
+}
+
+/// Another user of the host can create this predictable path first.
+/// `DirBuilder::create` refuses a folder that exists.
+pub(crate) fn private_dir(prefix: &str) -> Result<Scratch, String> {
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}", std::process::id()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|err| format!("{}: {err}", dir.display()))?;
+    Ok(Scratch(dir))
+}
+
+pub(crate) fn private_file(prefix: &str, name: &str, bytes: &[u8]) -> Result<Scratch, String> {
+    let held = private_dir(prefix)?;
+    let file = held.0.join(name);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&file)
+        .and_then(|mut out| out.write_all(bytes))
+        .map_err(|err| format!("{}: {err}", file.display()))?;
+    Ok(held)
+}
+
+pub fn call(
+    launch: &Launch,
+    input: Option<&[u8]>,
+) -> Result<(std::process::ExitStatus, Vec<u8>), String> {
+    let tool = tool()?;
+    let secrets_file = secrets(launch.plugin)?;
+    let host = Host::of(
+        tool,
+        &launch.plugin.access,
+        secrets_file.as_ref().map(|dir| dir.0.join("env")),
+    )?;
+    let script = script(tool, launch, &host)?;
+    let mut command = match launch.plugin.access.root {
+        true => {
+            // pkexec asks through a desktop dialog because a TUI or an agent holds the terminal that sudo asks in.
+            let mut command = Command::new(match host.desktop {
+                true => "pkexec",
+                false => "sudo",
+            });
+            command.args(["sh", "-c", &script]);
+            command
+        }
+        false => {
+            let mut command = Command::new("sh");
+            command.args(["-c", &script]);
+            command
+        }
+    };
+    command.stdin(match input {
+        Some(_) => Stdio::piped(),
+        None => Stdio::inherit(),
+    });
+    if input.is_some() {
+        command.stdout(Stdio::piped());
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|err| format!("cannot start plugin `{}`: {err}", launch.plugin.name))?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        stdin
+            .write_all(input)
+            .map_err(|err| format!("cannot write to plugin `{}`: {err}", launch.plugin.name))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|err| format!("plugin `{}` did not finish: {err}", launch.plugin.name))?;
+    drop(secrets_file);
+    Ok((out.status, out.stdout))
+}
+
+pub fn fill(args: &[String], values: &[(String, String)]) -> Result<Vec<String>, String> {
+    args.iter()
+        .map(|arg| {
+            let mut unknown = None;
+            let out = crate::resolve::options::interpolate(arg, |name| {
+                match values.iter().find(|(held, _)| held == name) {
+                    Some((_, value)) => value.clone(),
+                    None => {
+                        unknown.get_or_insert_with(|| name.to_string());
+                        String::new()
+                    }
+                }
+            });
+            match unknown {
+                Some(name) => Err(format!(
+                    "`{arg}` names the placeholder `{{{name}}}` and this call has no value for it"
+                )),
+                None => Ok(out),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fill, run_argv, script, secrets, submodules, tool, Host, Launch, Tool, REPO};
+    use crate::plugin::{probe as plugin, stand_in, Access, Plugin};
+    use std::path::{Path, PathBuf};
+
+    fn host() -> Host {
+        Host {
+            image_store: None,
+            wayland: None,
+            desktop: false,
+            secrets: None,
+        }
+    }
+
+    fn launch<'a>(plugin: &'a Plugin, repo: &'a Path, args: &[&str]) -> Launch<'a> {
+        Launch {
+            plugin,
+            env: &[],
+            repo,
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            plan: None,
+            image: None,
+            exec: None,
+            load: None,
+            writable: true,
+            stdin: true,
+            terminal: false,
+        }
+    }
+
+    fn repo(name: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("buildc-container-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        crate::init::put(&root.join("src/main.sh"), "true\n").unwrap();
+        crate::init::put(&root.join("secret/key"), "hidden\n").unwrap();
+        root
+    }
+
+    fn mounts(argv: &[String]) -> Vec<&str> {
+        argv.windows(2)
+            .filter(|pair| pair[0] == "-v")
+            .map(|pair| pair[1].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_container_mounts_only_the_paths_that_access_names() {
+        let root = repo("mounts");
+        let access = Access {
+            reads: vec!["src/".into()],
+            writes: vec!["out/".into()],
+            ..Access::default()
+        };
+        let plugin = plugin(access, false);
+        let argv = run_argv(Tool::Podman, &launch(&plugin, &root, &[]), &host()).unwrap();
+        let real = root.canonicalize().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            mounts(&argv),
+            [
+                format!("{}:/repo/src:ro", real.join("src").display()),
+                format!("{}:/repo/out:rw", real.join("out").display()),
+            ]
+        );
+        for flag in ["--read-only", "--cap-drop=all", "--network=none"] {
+            assert!(argv.iter().any(|word| word == flag), "{flag} in {argv:?}");
+        }
+        assert!(argv.windows(2).any(|pair| pair == ["-w", REPO]), "{argv:?}");
+        assert!(
+            !argv.iter().any(|word| word == "--cap-add=DAC_OVERRIDE"),
+            "{argv:?}"
+        );
+    }
+
+    #[test]
+    fn a_link_out_of_the_repository_is_not_mounted() {
+        let root = repo("link");
+        std::os::unix::fs::symlink("/etc", root.join("src/etc")).unwrap();
+        let access = Access {
+            reads: vec!["src/etc".into()],
+            ..Access::default()
+        };
+        let plugin = plugin(access, false);
+        let said = run_argv(Tool::Podman, &launch(&plugin, &root, &[]), &host()).unwrap_err();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(said.contains("outside the repository"), "{said}");
+    }
+
+    #[test]
+    fn docker_is_never_asked_for_an_image_store_that_the_runner_refuses() {
+        std::env::set_var("PATH", "/nonexistent");
+        let access = Access {
+            image_store: true,
+            ..Access::default()
+        };
+        let asked = Host::of(Tool::Docker, &access, None).map(|host| host.image_store.is_none());
+        let plugin = plugin(access, false);
+        let said =
+            run_argv(Tool::Docker, &launch(&plugin, Path::new("/"), &[]), &host()).unwrap_err();
+        assert_eq!(asked, Ok(true));
+        assert!(said.contains("BUILDC_CONTAINER=podman"), "{said}");
+    }
+
+    #[test]
+    fn a_write_path_through_a_link_out_of_the_repository_creates_nothing() {
+        let root = repo("link-write");
+        let outside = root.with_extension("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("src/out")).unwrap();
+        let said = super::mounted(&root, "src/out/new", true).unwrap_err();
+        let created = outside.join("new").exists();
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_dir_all(&outside).unwrap();
+        assert!(said.contains("outside the repository"), "{said}");
+        assert!(!created);
+    }
+
+    #[test]
+    fn a_network_of_named_hosts_grants_the_whole_network() {
+        let access = Access {
+            network: true,
+            ..Access::default()
+        };
+        let plugin = plugin(access, false);
+        let argv = run_argv(Tool::Podman, &launch(&plugin, Path::new("/"), &[]), &host()).unwrap();
+        assert!(
+            argv.iter().all(|word| !word.starts_with("--network")),
+            "{argv:?}"
+        );
+        assert!(!argv.iter().any(|word| word == "-w"), "{argv:?}");
+    }
+
+    #[test]
+    fn a_host_without_git_has_no_submodules_and_a_git_that_cannot_run_is_refused() {
+        let dir = std::env::temp_dir().join(format!("buildc-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let blocked = dir.join("blocked");
+        std::fs::create_dir_all(&blocked).unwrap();
+        // The git stand-in has no execute bit. Starting it fails with an error other than not found.
+        std::fs::write(blocked.join("git"), "#!/bin/sh\n").unwrap();
+        std::env::set_var("PATH", dir.join("missing"));
+        let missing = submodules(&dir);
+        std::env::set_var("PATH", &blocked);
+        let refused = submodules(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(missing, Ok(Vec::new()));
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("cannot run `git ls-files`"), "{refused}");
+    }
+
+    #[test]
+    fn an_init_plugin_runs_its_command_inside_the_started_container() {
+        let root = repo("init");
+        let plugin = plugin(Access::default(), true);
+        let said = script(
+            Tool::Podman,
+            &launch(&plugin, &root, &["-c", "true"]),
+            &host(),
+        )
+        .unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let name = format!("'buildc-plugin-probe-{}'", std::process::id());
+        assert!(said.contains("'--systemd=always'"), "{said}");
+        assert!(
+            said.contains(&format!(
+                "'podman' 'exec' '-i' {name} '/bin/sh' '-c' 'true'"
+            )),
+            "{said}"
+        );
+        assert!(
+            said.contains(&format!(
+                "trap ''\\''podman'\\'' '\\''rm'\\'' '\\''-f'\\'' '\\''{}'\\'' > /dev/null' EXIT",
+                &name[1..name.len() - 1]
+            )),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn an_init_command_starts_in_the_repository_only_when_a_path_is_mounted() {
+        let exec = |reads: &str| {
+            let root = repo("init-workdir");
+            let access = Access {
+                reads: vec![reads.into()],
+                ..Access::default()
+            };
+            let plugin = plugin(access, true);
+            let said = script(Tool::Podman, &launch(&plugin, &root, &[]), &host()).unwrap();
+            std::fs::remove_dir_all(&root).unwrap();
+            said.lines()
+                .find(|line| line.contains("'exec'") && !line.contains("'systemctl'"))
+                .unwrap()
+                .to_string()
+        };
+        assert!(exec("src/").contains("'-w' '/repo'"));
+        assert!(!exec("missing/").contains("'-w'"));
+    }
+
+    #[test]
+    fn a_root_plugin_hands_its_writes_back_to_the_repository_owner() {
+        let root = repo("root");
+        let access = Access {
+            root: true,
+            writes: vec!["out/".into()],
+            ..Access::default()
+        };
+        let plugin = plugin(access, false);
+        let said = script(Tool::Podman, &launch(&plugin, &root, &[]), &host()).unwrap();
+        let real = root.canonicalize().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(said.contains("'--cap-add=DAC_OVERRIDE'"), "{said}");
+        let last = said.lines().rev().nth(1).unwrap();
+        assert!(last.starts_with("'chown' '-R' '-h' "), "{said}");
+        assert!(
+            last.ends_with(&format!("'{}'", real.join("out").display())),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_root_call_loads_the_target_image_before_it_runs() {
+        let root = repo("load");
+        let access = Access {
+            root: true,
+            ..Access::default()
+        };
+        let plugin = plugin(access, false);
+        let archive = std::path::PathBuf::from("/tmp/buildc-image-1/target.tar");
+        let mut call = launch(&plugin, &root, &[]);
+        call.load = Some(&archive);
+        let said = script(Tool::Podman, &call, &host()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(
+            lines[1],
+            "'podman' 'load' '-q' '-i' '/tmp/buildc-image-1/target.tar' > /dev/null || exit $?"
+        );
+        assert!(lines[2].starts_with("'podman' 'run'"), "{said}");
+    }
+
+    #[test]
+    fn label_separation_turns_off_only_for_an_entry_that_selinux_refuses() {
+        let root = repo("label");
+        let plan = root.join("plan.json");
+        std::fs::write(&plan, "{}").unwrap();
+        let wayland = Host {
+            wayland: Some((root.clone(), "wayland-1".into())),
+            ..host()
+        };
+        let cases = [
+            ("nothing", Access::default(), false, false),
+            (
+                "network, kvm and a secret",
+                Access {
+                    network: true,
+                    kvm: true,
+                    secrets: vec!["TOKEN".into()],
+                    ..Access::default()
+                },
+                false,
+                false,
+            ),
+            ("init", Access::default(), true, false),
+            (
+                "reads",
+                Access {
+                    reads: vec!["src/".into()],
+                    ..Access::default()
+                },
+                false,
+                true,
+            ),
+            (
+                "writes",
+                Access {
+                    writes: vec!["out/".into()],
+                    ..Access::default()
+                },
+                false,
+                true,
+            ),
+            (
+                "display",
+                Access {
+                    display: true,
+                    ..Access::default()
+                },
+                false,
+                true,
+            ),
+            (
+                "image-store",
+                Access {
+                    image_store: true,
+                    ..Access::default()
+                },
+                false,
+                true,
+            ),
+        ];
+        let mut said = Vec::new();
+        for (name, access, init, off) in cases {
+            let plugin = plugin(access, init);
+            let mut call = launch(&plugin, &root, &[]);
+            call.plan = Some(&plan);
+            let argv = run_argv(Tool::Podman, &call, &wayland).unwrap();
+            let plan_mode = mounts(&argv)
+                .into_iter()
+                .find(|mount| mount.contains(super::PLAN))
+                .and_then(|mount| mount.rsplit_once(':').map(|(_, mode)| mode.to_string()));
+            said.push((
+                name,
+                off,
+                argv.iter().any(|word| word == "label=disable"),
+                plan_mode,
+            ));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+        for (name, off, disabled, plan_mode) in said {
+            let mode = match off {
+                true => "ro",
+                false => "ro,z",
+            };
+            assert_eq!(
+                (disabled, plan_mode.as_deref()),
+                (off, Some(mode)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn kvm_holds_the_groups_of_the_user_under_podman_alone() {
+        let access = Access {
+            kvm: true,
+            ..Access::default()
+        };
+        let plugin = plugin(access, false);
+        let call = launch(&plugin, Path::new("/"), &[]);
+        let keeps = |tool| {
+            run_argv(tool, &call, &host())
+                .unwrap()
+                .windows(2)
+                .any(|pair| pair == ["--group-add", "keep-groups"])
+        };
+        assert!(keeps(Tool::Podman));
+        assert!(!keeps(Tool::Docker));
+    }
+
+    #[test]
+    fn root_with_the_image_store_runs_without_apparmor_behind_an_init_process() {
+        let flags = |access: Access, init: bool| {
+            let plugin = plugin(access, init);
+            let argv =
+                run_argv(Tool::Podman, &launch(&plugin, Path::new("/"), &[]), &host()).unwrap();
+            (
+                argv.iter().any(|word| word == "apparmor=unconfined"),
+                argv.iter().any(|word| word == "--init"),
+            )
+        };
+        let store = || Access {
+            image_store: true,
+            ..Access::default()
+        };
+        let rooted = || Access {
+            root: true,
+            ..store()
+        };
+        assert_eq!(flags(rooted(), false), (true, true));
+        assert_eq!(flags(rooted(), true), (true, false));
+        assert_eq!(flags(store(), false), (false, false));
+    }
+
+    #[test]
+    fn docker_refuses_an_entry_that_only_podman_was_measured_to_grant() {
+        let entries = [
+            Access {
+                image_store: true,
+                ..Access::default()
+            },
+            Access {
+                privileged: true,
+                ..Access::default()
+            },
+        ];
+        for access in entries {
+            let plugin = plugin(access, false);
+            let said =
+                run_argv(Tool::Docker, &launch(&plugin, Path::new("/"), &[]), &host()).unwrap_err();
+            assert!(said.contains("BUILDC_CONTAINER=podman"), "{said}");
+        }
+        let plugin = plugin(Access::default(), false);
+        let mut target = launch(&plugin, Path::new("/"), &[]);
+        target.image = Some("localhost/one:latest".into());
+        let said = run_argv(Tool::Docker, &target, &host()).unwrap_err();
+        assert!(said.contains("`{target-image}`"), "{said}");
+    }
+
+    #[test]
+    fn a_written_path_that_holds_a_submodule_is_not_mounted() {
+        let root = repo("submodule");
+        crate::init::put(
+            &root.join("out/vendor/tool/.git"),
+            "gitdir: ../../../.git/modules/tool\n",
+        )
+        .unwrap();
+        let access = Access {
+            writes: vec!["out/".into()],
+            ..Access::default()
+        };
+        let plugin = plugin(access, false);
+        let said = run_argv(Tool::Podman, &launch(&plugin, &root, &[]), &host()).unwrap_err();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(said.contains("holds a `.git` entry"), "{said}");
+    }
+
+    #[test]
+    fn a_written_path_over_a_submodule_that_is_not_checked_out_is_not_mounted() {
+        let root = repo("gitlink");
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                done.status.success(),
+                "{}",
+                String::from_utf8_lossy(&done.stderr)
+            );
+        };
+        git(&["init", "-q"]);
+        // The index records the submodule and no `.git` entry exists on disk for `holds_git` to find.
+        git(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "160000,0123456789012345678901234567890123456789,out/vendor/tool",
+        ]);
+        let access = Access {
+            writes: vec!["out/".into()],
+            ..Access::default()
+        };
+        let plugin = plugin(access, false);
+        let said = run_argv(Tool::Podman, &launch(&plugin, &root, &[]), &host()).unwrap_err();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(said.contains("overlaps the submodule"), "{said}");
+    }
+
+    #[test]
+    fn a_link_into_git_is_not_mounted() {
+        let root = repo("git");
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        std::os::unix::fs::symlink("../.git", root.join("src/meta")).unwrap();
+        let access = Access {
+            writes: vec!["src/meta".into()],
+            ..Access::default()
+        };
+        let plugin = plugin(access, false);
+        let said = run_argv(Tool::Podman, &launch(&plugin, &root, &[]), &host()).unwrap_err();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(said.contains("leads into `.git`"), "{said}");
+    }
+
+    #[test]
+    fn a_temporary_folder_that_another_user_made_first_is_refused() {
+        let taken = std::env::temp_dir().join(format!("buildc-taken-{}", std::process::id()));
+        std::fs::create_dir_all(&taken).unwrap();
+        let said = super::private_file("buildc-taken", "plan.json", b"{}").map(|_| ());
+        let written = taken.join("plan.json").exists();
+        std::fs::remove_dir_all(&taken).unwrap();
+        assert!(said.is_err(), "the existing folder was reused");
+        assert!(!written);
+    }
+
+    #[test]
+    fn a_placeholder_is_filled_and_an_unknown_one_is_refused() {
+        let values = [("type".to_string(), "qcow2".to_string())];
+        let args = ["--type={type}".to_string(), "x".to_string()];
+        assert_eq!(fill(&args, &values).unwrap(), ["--type=qcow2", "x"]);
+        assert_eq!(
+            fill(&["{{literal}} {type".to_string()], &values).unwrap(),
+            ["{literal} {type"]
+        );
+        let said = fill(&["{rootfs}".to_string()], &values).unwrap_err();
+        assert!(said.contains("`{rootfs}`"), "{said}");
+    }
+
+    #[test]
+    fn config_names_the_container_tool_and_refuses_another() {
+        let dir = std::env::temp_dir().join(format!("buildc-config-{}", std::process::id()));
+        crate::init::put(&dir.join("good.kdl"), "container \"docker\"\n").unwrap();
+        crate::init::put(&dir.join("bad.kdl"), "container \"lxc\"\n").unwrap();
+        let good = crate::parse::config::container(&dir.join("good.kdl"));
+        let bad = crate::parse::config::container(&dir.join("bad.kdl"));
+        let absent = crate::parse::config::container(&dir.join("absent.kdl"));
+        std::fs::create_dir_all(dir.join("folder.kdl")).unwrap();
+        let unreadable = crate::parse::config::container(&dir.join("folder.kdl"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(unreadable.unwrap_err().contains("cannot read"));
+        assert_eq!(good, Ok(Some(Tool::Docker)));
+        assert!(bad.unwrap_err().contains("not a container tool"));
+        assert_eq!(absent, Ok(None));
+    }
+
+    #[test]
+    fn a_tag_without_its_locked_digest_is_refused() {
+        let mut plugin = plugin(Access::default(), false);
+        plugin.run.as_mut().unwrap().digest = None;
+        let refused =
+            run_argv(Tool::Podman, &launch(&plugin, Path::new("/"), &[]), &host()).unwrap_err();
+        assert!(refused.contains("records no digest"), "{refused}");
+    }
+
+    #[test]
+    #[ignore = "runs a rootless podman container; run it with `cargo nextest run --run-ignored all container`"]
+    fn a_running_plugin_reads_no_path_outside_its_access() {
+        let root = repo("live");
+        let access = Access {
+            reads: vec!["src/".into()],
+            writes: vec!["out/".into()],
+            ..Access::default()
+        };
+        let mut plugin = plugin(access, false);
+        assert_eq!(crate::plugin::resolve(&mut plugin), Vec::<String>::new());
+        let check =
+            "ls /repo; test ! -e /repo/secret && cat /repo/src/main.sh && touch /repo/out/written";
+        let (status, out) =
+            super::call(&launch(&plugin, &root, &["-c", check]), Some(b"")).unwrap();
+        let written = root.join("out/written").is_file();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(status.success(), "{}", String::from_utf8_lossy(&out));
+        assert_eq!(String::from_utf8_lossy(&out), "out\nsrc\ntrue\n");
+        assert!(written);
+    }
+
+    #[test]
+    #[ignore = "runs a rootless podman container; run it with `cargo nextest run --run-ignored all container`"]
+    fn a_plugin_without_mounts_keeps_label_separation_and_reads_the_plan() {
+        let root = repo("live-label");
+        crate::init::put(&root.join("generated/plan.json"), "{\"plan\": 1}\n").unwrap();
+        let mut plugin = plugin(Access::default(), false);
+        assert_eq!(crate::plugin::resolve(&mut plugin), Vec::<String>::new());
+        let plan = root.join("generated/plan.json");
+        let mut call = launch(
+            &plugin,
+            &root,
+            &["-c", "cat /plan/plan.json /proc/self/attr/current"],
+        );
+        call.plan = Some(&plan);
+        let (status, out) = super::call(&call, Some(b"")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert!(status.success(), "{out}");
+        assert!(out.starts_with("{\"plan\": 1}\n"), "{out}");
+        if crate::plugin::Confinement::of_host().selinux {
+            assert!(out.contains(":container_t:"), "{out}");
+        }
+    }
+
+    #[test]
+    fn the_container_tool_comes_from_the_variable_then_the_file_then_path() {
+        let dir = repo("tool");
+        std::env::set_var("BUILDC_CONTAINER", "podman");
+        assert_eq!(tool(), Ok(Tool::Podman));
+        std::env::set_var("BUILDC_CONTAINER", "docker");
+        assert_eq!(tool(), Ok(Tool::Docker));
+        std::env::remove_var("BUILDC_CONTAINER");
+        crate::init::put(&dir.join("xdg/buildc/config.kdl"), "container \"docker\"\n").unwrap();
+        std::env::set_var("XDG_CONFIG_HOME", dir.join("xdg"));
+        assert_eq!(tool(), Ok(Tool::Docker));
+        crate::init::put(
+            &dir.join("home/.config/buildc/config.kdl"),
+            "container \"podman\"\n",
+        )
+        .unwrap();
+        std::env::set_var("XDG_CONFIG_HOME", "");
+        std::env::set_var("HOME", dir.join("home"));
+        assert_eq!(tool(), Ok(Tool::Podman));
+        std::env::set_var("HOME", dir.join("nowhere"));
+        stand_in(&dir.join("bin"), "docker", "true");
+        std::env::set_var("PATH", dir.join("bin"));
+        assert_eq!(tool(), Ok(Tool::Docker));
+        std::env::set_var("PATH", dir.join("src"));
+        let refused = tool();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(refused.is_err(), "{refused:?}");
+    }
+
+    #[test]
+    fn the_host_names_the_image_store_and_the_desktop_that_a_plugin_needs() {
+        let dir = repo("host");
+        stand_in(&dir.join("bin"), "podman", "printf /fake/store");
+        stand_in(&dir.join("silent"), "podman", "true");
+        std::env::set_var("PATH", dir.join("bin"));
+        std::env::remove_var("WAYLAND_DISPLAY");
+        std::env::set_var("DISPLAY", ":0");
+        let store = Access {
+            image_store: true,
+            ..Access::default()
+        };
+        let user = Host::of(Tool::Podman, &store, None).unwrap();
+        assert_eq!(user.image_store, Some(PathBuf::from("/fake/store")));
+        assert!(user.desktop);
+        let rooted = Access {
+            root: true,
+            ..store
+        };
+        assert_eq!(
+            Host::of(Tool::Podman, &rooted, None).unwrap().image_store,
+            None
+        );
+        std::env::remove_var("DISPLAY");
+        assert!(
+            !Host::of(Tool::Podman, &Access::default(), None)
+                .unwrap()
+                .desktop
+        );
+        std::env::set_var("PATH", dir.join("silent"));
+        let refused = Host::of(
+            Tool::Podman,
+            &Access {
+                image_store: true,
+                ..Access::default()
+            },
+            None,
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(refused.is_err());
+    }
+
+    #[test]
+    fn only_a_container_without_init_takes_the_terminal_flags() {
+        let root = repo("terminal");
+        let plain = plugin(Access::default(), false);
+        let mut call = launch(&plain, &root, &[]);
+        call.terminal = true;
+        let argv = run_argv(Tool::Podman, &call, &host()).unwrap();
+        assert!(argv.iter().any(|word| word == "-i"), "{argv:?}");
+        assert!(argv.iter().any(|word| word == "-t"), "{argv:?}");
+        call.stdin = false;
+        call.terminal = false;
+        let argv = run_argv(Tool::Podman, &call, &host()).unwrap();
+        assert!(
+            !argv.iter().any(|word| word == "-i" || word == "-t"),
+            "{argv:?}"
+        );
+        let booted = plugin(Access::default(), true);
+        let mut call = launch(&booted, &root, &[]);
+        call.terminal = true;
+        let argv = run_argv(Tool::Podman, &call, &host()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(
+            !argv.iter().any(|word| word == "-i" || word == "-t"),
+            "{argv:?}"
+        );
+    }
+
+    #[test]
+    fn a_read_mount_may_hold_a_git_folder_and_a_write_mount_may_hold_files() {
+        let root = repo("held");
+        std::fs::create_dir_all(root.join("vendor/nested/.git")).unwrap();
+        crate::init::put(&root.join("out/keep"), "kept\n").unwrap();
+        // PATH holds no git. The submodule check then finds no submodule.
+        std::env::set_var("PATH", root.join("src"));
+        let access = Access {
+            reads: vec!["vendor/".into()],
+            writes: vec!["out/".into()],
+            ..Access::default()
+        };
+        let reader = plugin(access, false);
+        let argv = run_argv(Tool::Podman, &launch(&reader, &root, &[]), &host());
+        let access = Access {
+            writes: vec!["vendor/".into()],
+            ..Access::default()
+        };
+        let writer = plugin(access, false);
+        let refused = run_argv(Tool::Podman, &launch(&writer, &root, &[]), &host());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(mounts(&argv.unwrap()).len(), 2);
+        assert!(refused.unwrap_err().contains("holds a `.git` entry"));
+    }
+
+    #[test]
+    fn only_a_writable_root_call_with_writes_hands_them_back() {
+        let root = repo("handback");
+        let bare = plugin(
+            Access {
+                root: true,
+                ..Access::default()
+            },
+            false,
+        );
+        let said = script(Tool::Podman, &launch(&bare, &root, &[]), &host()).unwrap();
+        assert!(!said.contains("'chown'"), "{said}");
+        let writer = plugin(
+            Access {
+                root: true,
+                writes: vec!["out/".into()],
+                ..Access::default()
+            },
+            false,
+        );
+        let mut hook = launch(&writer, &root, &[]);
+        hook.writable = false;
+        let said = script(Tool::Podman, &hook, &host()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!said.contains("'chown'"), "{said}");
+    }
+
+    #[test]
+    fn each_secret_goes_to_a_private_env_file() {
+        std::env::set_var("BUILDC_TEST_TOKEN", "abc");
+        let reader = plugin(
+            Access {
+                secrets: vec!["BUILDC_TEST_TOKEN".into()],
+                ..Access::default()
+            },
+            false,
+        );
+        let held = secrets(&reader).unwrap().expect("a secret is declared");
+        let text = std::fs::read_to_string(held.0.join("env")).unwrap();
+        assert_eq!(text, "BUILDC_TEST_TOKEN=abc\n");
+        assert!(secrets(&plugin(Access::default(), false))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn the_plan_mounts_by_its_absolute_path() {
+        let root = repo("plan-path");
+        crate::init::put(&root.join("generated/plan.json"), "{}\n").unwrap();
+        let plain = plugin(Access::default(), false);
+        let relative = Path::new("generated/plan.json");
+        let mut call = launch(&plain, &root, &[]);
+        call.plan = Some(relative);
+        let here = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&root).unwrap();
+        let argv = run_argv(Tool::Podman, &call, &host());
+        std::env::set_current_dir(here).unwrap();
+        let real = root.canonicalize().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(mounts(&argv.unwrap()).contains(
+            &format!(
+                "{}:/plan/plan.json:ro,z",
+                real.join("generated/plan.json").display()
+            )
+            .as_str()
+        ));
+    }
+}

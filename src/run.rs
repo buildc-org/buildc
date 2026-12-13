@@ -83,6 +83,8 @@ pub(crate) fn run_loaded(
         context,
         ungoverned,
     } = loaded;
+    // The load keeps a plugin that it reported an issue for. No hook runs while the load reports any issue.
+    let hooks_run = issues.is_empty();
 
     let mut copies = Vec::new();
     if matches!(command, Command::Plan | Command::Generate | Command::Verify) {
@@ -92,7 +94,13 @@ pub(crate) fn run_loaded(
     let mut unlocked = Vec::new();
     if command == Command::Check {
         scap::check_content(&list, &mut issues);
-        unlocked = crate::provenance::repo_lock::unlocked(root, &list.images);
+        unlocked = crate::provenance::repo_lock::unlocked(root, &list);
+        if hooks_run && crate::plugin::hook::wanted(&list.plugins, crate::plugin::Hook::Check) {
+            // `check` drops the issues from deriving the content because `generate` reports them.
+            derive_content(&list, &mut resolved, root, &mut Issues::default());
+            let plan = emit::plan::build(root, &list, &resolved, &workflows).render();
+            crate::plugin::hook::check(&list.plugins, root, &plan, &mut issues);
+        }
     }
 
     check_names(command, &list, image_arg, target_arg, &mut issues);
@@ -123,7 +131,20 @@ pub(crate) fn run_loaded(
             root,
             skeleton.as_deref(),
         );
-        files.push(emit::snapshot::file(&files, &copies));
+        let plan_path = PathBuf::from(layout::GENERATED).join("plan.json");
+        let plan = files
+            .iter()
+            .find(|(path, _)| *path == plan_path)
+            .map(|(_, plan)| plan.clone())
+            .expect("generated_files writes plan.json for every repository");
+        let mut record = Vec::new();
+        if hooks_run {
+            let written =
+                crate::plugin::hook::generate(&list.plugins, root, &plan, &files, &mut issues);
+            files.extend(written.files);
+            record = written.record;
+        }
+        files.push(emit::snapshot::file(&files, &copies, &record));
     }
     if command == Command::Verify {
         crate::verify(root, &files, &copies, &mut issues);
@@ -402,6 +423,34 @@ fn why_report(command: Command, list: &List, given: Option<&str>, issues: &mut I
         );
         return Report::default();
     };
+    if let Some(name) = given.strip_prefix(crate::plugin::why::PREFIX) {
+        let Some(why) = crate::plugin::why::of(&list.plugins, name, list.root_library.as_deref())
+        else {
+            let enabled: Vec<String> = list
+                .plugins
+                .iter()
+                .map(|enabled| format!("{}{}", crate::plugin::why::PREFIX, enabled.plugin.name))
+                .collect();
+            issues.push(
+                Issue::new(
+                    format!("repo.kdl enables no plugin `{name}`"),
+                    &list.repo_src,
+                )
+                .help(match enabled.is_empty() {
+                    true => "`plugins` in repo.kdl enables no plugin yet".to_string(),
+                    false => format!("plugins: {}", enabled.join(", ")),
+                }),
+            );
+            return Report::default();
+        };
+        return match command {
+            Command::Why => Report {
+                stdout: why.markdown(),
+                parts: why.parts(),
+            },
+            _ => Report::text(why.json().render()),
+        };
+    }
     let known = emit::why::known(list);
     let matching = emit::why::matching(&known, given);
     let path = match matching.as_slice() {

@@ -105,6 +105,9 @@ fn flags(matches: &ArgMatches) -> Result<dispatch::Flags, Error> {
         with,
         cache_to: switch("cache_to"),
         no_cache_from: switch("no_cache_from"),
+        stage: switch("stage"),
+        agree: switch("agree"),
+        all: switch("all"),
         rebuild: switch("rebuild"),
         dependencies: !many("dependencies").is_empty(),
         providers: many("dependencies")
@@ -141,6 +144,51 @@ fn help_requested(words: &[String]) -> Option<Option<PathBuf>> {
         }
     }
     None
+}
+
+/// A plugin command is matched before clap because clap refuses a command that it does not declare.
+fn plugin_command(words: &[String]) -> Result<Option<ExitCode>, Error> {
+    let mut root = None;
+    let mut no_tui = false;
+    let mut rest: Vec<String> = Vec::new();
+    let mut at = words.iter();
+    while let Some(word) = at.next() {
+        match word.as_str() {
+            "--root" => root = at.next().map(PathBuf::from),
+            "--no-tui" => no_tui = true,
+            other => match other.strip_prefix("--root=") {
+                Some(value) => root = Some(PathBuf::from(value)),
+                None => rest.push(word.clone()),
+            },
+        }
+    }
+    let Some(first) = rest.first() else {
+        return Ok(None);
+    };
+    if first.starts_with('-') || command::is_word(first) {
+        return Ok(None);
+    }
+    let Context::Repo(root) = Context::of(root.as_deref()) else {
+        return Ok(None);
+    };
+    let (list, issues) = buildc::model::image::List::load(&root);
+    let Some(found) = buildc::plugin::command::find(&list.plugins, &rest) else {
+        return Ok(None);
+    };
+    banner(false);
+    if !issues.is_empty() {
+        eprint!("{}", issues.plain());
+        return Err(Error::Invocation(format!(
+            "`{}` runs no plugin while repo.kdl has the problems above",
+            found
+                .path
+                .iter()
+                .map(|command| command.name.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        )));
+    }
+    buildc::plugin::command::run(&root, &list, &found, &Prompt::new(no_tui)).map(Some)
 }
 
 fn refused(error: clap::Error) -> ExitCode {
@@ -189,6 +237,9 @@ fn run() -> Result<ExitCode, Error> {
         banner(false);
         print!("{}", command::usage(&Context::of(root.as_deref())));
         return Ok(ExitCode::SUCCESS);
+    }
+    if let Some(code) = plugin_command(&words)? {
+        return Ok(code);
     }
     let matches = match Cli::command()
         .try_get_matches_from(std::iter::once("buildc".to_string()).chain(words))

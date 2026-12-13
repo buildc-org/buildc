@@ -8,7 +8,7 @@ A plugin is a directory in the plugins folder of a library, and `plugin.kdl` is 
 
 ```kdl
 schema-version 1
-description "Builds a disk image from a build and boots it"
+description "Runs a tool on the build"
 version "0.1.0"
 licence "Apache-2.0"
 ```
@@ -52,7 +52,7 @@ Accepts: *number*
 One line that names the plugin when `buildc add plugin` lists it.
 
 ```kdl
-description "Builds a disk image from a build and boots it"
+description "Runs a tool on the build"
 ```
 
 Accepts: *string*
@@ -88,7 +88,7 @@ Accepts: *string*
 Each name starts with `plugin:` and the rest is one or more lowercase segments joined by `/`. A component requires the name as it requires any capability. Two plugins can provide one name. A component then requires a function and leaves the choice of plugin to the repository.
 
 ```kdl
-provides "plugin:disk"
+provides "plugin:tool"
 ```
 
 Accepts: *list of strings*
@@ -100,7 +100,7 @@ Accepts: *list of strings*
 Each name starts with `plugin:`. `buildc check` refuses the plugin while no enabled plugin provides the name. A plugin serves every image, so it requires plugin capabilities alone.
 
 ```kdl
-requires "plugin:vm"
+requires "plugin:other"
 ```
 
 Accepts: *list of strings*
@@ -148,7 +148,7 @@ What the value sets.
 
 ```kdl
 option "timeout" type="string" {
-    description "The disk image to build"
+    description "The format of the output"
 }
 ```
 
@@ -176,7 +176,7 @@ Accepts: *list of strings*
 
 ```kdl
 option "timeout" type="string" {
-    choices "qcow2" "raw" "iso"
+    choices "json" "text" "yaml"
 }
 ```
 
@@ -190,7 +190,7 @@ Every plugin runs in a container because the container grants only what `access`
 
 ```kdl
 run {
-    image "ghcr.io/buildc-org/library/disk:1"
+    image "ghcr.io/example/tool:1"
 }
 ```
 
@@ -213,7 +213,7 @@ The reference names a tag or a digest. `repo.lock.kdl` records the digest of a t
 
 ```kdl
 run {
-    image "ghcr.io/buildc-org/library/disk:1"
+    image "ghcr.io/example/tool:1"
 }
 ```
 
@@ -227,7 +227,7 @@ The executable that the hooks and the commands run.
 
 ```kdl
 run {
-    exec "/usr/bin/disk"
+    exec "/usr/bin/tool"
 }
 ```
 
@@ -241,7 +241,7 @@ Accepts: *string*
 
 ```kdl
 run {
-    args "--type" "{type}" "{target-image}"
+    args "--kind" "{kind}" "{target-image}"
 }
 ```
 
@@ -293,7 +293,7 @@ The entry may name the hosts that the plugin reaches. `buildc` grants the whole 
 
 ```kdl
 access {
-    network "api.anthropic.com"
+    network "example.com"
 }
 ```
 
@@ -439,7 +439,7 @@ Accepts: optionally {&nbsp;[fields](#commands-fields)&nbsp;}
 
 ```kdl
 commands {
-    command "disk"
+    command "example"
 }
 ```
 
@@ -467,8 +467,8 @@ The help line of the command.
 
 ```kdl
 commands {
-    command "disk" {
-        description "write the disk image for the target under out/"
+    command "example" {
+        description "writes the result for the target under out/"
     }
 }
 ```
@@ -483,7 +483,7 @@ If `run` names no `args`, then the executable takes the words of the command, th
 
 ```kdl
 commands {
-    command "disk" {
+    command "example" {
         args {
             type
         }
@@ -507,7 +507,7 @@ One value of the command, named by its node.
 
 ```kdl
 commands {
-    command "disk" {
+    command "example" {
         args {
             type
         }
@@ -538,10 +538,10 @@ The value that the command takes when the user gives none.
 
 ```kdl
 commands {
-    command "disk" {
+    command "example" {
         args {
             type {
-                default "qcow2"
+                default "example"
             }
         }
     }
@@ -558,7 +558,7 @@ The named arguments of the command, each given as `--<name>`.
 
 ```kdl
 commands {
-    command "disk" {
+    command "example" {
         flags {
             size
         }
@@ -582,8 +582,8 @@ A subcommand of the command.
 
 ```kdl
 commands {
-    command "disk" {
-        command "build"
+    command "example" {
+        command "child"
     }
 }
 ```
@@ -612,9 +612,9 @@ A subcommand of the subcommand. It holds the nodes of a subcommand.
 
 ```kdl
 commands {
-    command "disk" {
-        command "build" {
-            command "qcow2"
+    command "example" {
+        command "child" {
+            command "grandchild"
         }
     }
 }
@@ -630,8 +630,8 @@ The parent option names the child for this call. `repo.kdl` sets the option. `--
 
 ```kdl
 commands {
-    command "disk" {
-        "{qcow2}" type="qcow2"
+    command "example" {
+        "{choice}" kind="one"
     }
 }
 ```

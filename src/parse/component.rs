@@ -2313,7 +2313,7 @@ impl Component {
                 )
                 .at(span, "not a file name")
                 .help(
-                    "a root file's name may hold one suffix after a dot, as `./workstation.image`",
+                    "a root file's name may hold one suffix after a dot, as `./image-name.image`",
                 ),
             );
             return;

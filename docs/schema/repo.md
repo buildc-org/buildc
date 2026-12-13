@@ -815,7 +815,7 @@ A plugin runs only when this block names it. Its tree follows the plugin's direc
 
 ```kdl
 plugins {
-    disk version="0.1.0"
+    plugin-name version="0.1.0"
 }
 ```
 
@@ -836,11 +836,11 @@ Accepts: {&nbsp;[fields](#plugins-fields)&nbsp;}
 
 ### `<name>` (optional, repeatable)
 
-A block under the plugin enables the plugin and the children that the block names. If the block names no child, then every child that extends the plugin is enabled. A dotted name such as `vm.gpu` enables the child alone, as a dotted component path lists the child alone. `repo.kdl` never names a private child because the plugin reaches it through its own options. A child node with a value sets an option of the plugin or of the child that holds the node.
+A block under the plugin enables the plugin and the children that the block names. If the block names no child, then every child that extends the plugin is enabled. A dotted name such as `parent.child` enables the child alone, as a dotted component path lists the child alone. `repo.kdl` never names a private child because the plugin reaches it through its own options. A child node with a value sets an option of the plugin or of the child that holds the node.
 
 ```kdl
 plugins {
-    disk version="0.1.0"
+    plugin-name version="0.1.0"
 }
 ```
 

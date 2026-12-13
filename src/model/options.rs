@@ -201,7 +201,7 @@ pub(crate) fn check_values(
         for value in values.iter().filter_map(Value::as_string) {
             if !choices.iter().any(|choice| choice == value) {
                 bad(
-                    format!("{value:?} is not one of the choices of `{name}`"),
+                    format!("{value:?} is not a valid option of `{name}`"),
                     &format!("`{name}` accepts {}", crate::said(&listed)),
                 );
                 ok = false;

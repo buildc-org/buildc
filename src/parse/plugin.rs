@@ -21,7 +21,7 @@ const BARE: Say = Say::new(
 
 #[rustfmt::skip]
 const VALUE_DESCRIPTION: Node = Node::new("description", "What the value sets.")
-    .example("\"The disk image to build\"")
+    .example("\"The format of the output\"")
     .arg(Arg::Str, Say::new("`description` needs a string", "no description given", ""))
     .once("");
 
@@ -30,9 +30,9 @@ const CHOICES: Node = Node::new("choices", "The values that the option or the ar
     .about("`buildc check` refuses a default or a `repo.kdl` value outside the list. A plugin \
         command refuses a value outside the list when the user gives it. A `list` checks each \
         of its values. A `bool` takes no `choices`.")
-    .example("\"qcow2\" \"raw\" \"iso\"")
+    .example("\"json\" \"text\" \"yaml\"")
     .arg(Arg::Strs, Say::new("`choices` needs at least one value", "nothing listed",
-        "`choices \"qcow2\" \"raw\"`"))
+        "`choices \"json\" \"text\"`"))
     .once("");
 
 #[rustfmt::skip]
@@ -50,7 +50,7 @@ const FROM: Prop = Prop { name: "from", kind: Kind::One(&["builds"]),
 
 #[rustfmt::skip]
 const ARG_DEFAULT: Node = Node::new("default", "The value that the command takes when the user gives none.")
-    .example("\"qcow2\"")
+    .example("\"example\"")
     .arg(Arg::Strs, Say::NONE)
     .once("");
 
@@ -64,7 +64,7 @@ const PARAM_TYPE: Prop = Prop { name: "type", kind: Kind::One(&["string", "bool"
 const PARAM: Node = Node::new("", "One value of the command, named by its node.")
     .example("type")
     .arg(Arg::None, Say::new("the node names the value and takes nothing on its line",
-        "unexpected value", "write the fields in a block, as `type { default \"qcow2\" }`"))
+        "unexpected value", "write the fields in a block, as `type { default \"example\" }`"))
     .once("")
     .props(&[PARAM_TYPE, FROM], Say::new("unknown property `{}`", "not part of the schema",
         "a value carries `type` and `from`"))
@@ -94,7 +94,7 @@ const FLAGS: Node = Node::new("flags", "The named arguments of the command, each
 
 #[rustfmt::skip]
 const COMMAND_DESCRIPTION: Node = Node::new("description", "The help line of the command.")
-    .example("\"write the disk image for the target under out/\"")
+    .example("\"writes the result for the target under out/\"")
     .arg(Arg::Str, Say::new("`description` needs a string", "no description given", ""))
     .once("");
 
@@ -113,7 +113,7 @@ const SELECTION: Node = Node::new("", "A node whose name is one `{<option>}` seg
         with no property serves every call of its command. Each child node in the block sets an \
         option of the backend child. A value may read an argument or flag of the command, \
         `{target-image}`, `{filesystem}` and `{bootloader}`.")
-    .example("\"{qcow2}\" type=\"qcow2\"")
+    .example("\"{choice}\" kind=\"one\"")
     .arg(Arg::None, Say::NONE)
     .props(&[], Say::NONE)
     .children(&[], Say::NONE)
@@ -125,14 +125,14 @@ const SELECTION: Node = Node::new("", "A node whose name is one `{<option>}` seg
 
 #[rustfmt::skip]
 const NESTED: Node = Node::new("command", "A subcommand of the subcommand. It holds the nodes of a subcommand.")
-    .example("\"qcow2\"")
-    .arg(Arg::Str, Say::new("`command` needs a name", "no name given", "`command \"qcow2\"`"))
+    .example("\"grandchild\"")
+    .arg(Arg::Str, Say::new("`command` needs a name", "no name given", "`command \"grandchild\"`"))
     .unique(Say::new("command `{}` is declared twice", "already declared above", ""));
 
 #[rustfmt::skip]
 const SUBCOMMAND: Node = Node::new("command", "A subcommand of the command.")
-    .example("\"build\"")
-    .arg(Arg::Str, Say::new("`command` needs a name", "no name given", "`command \"build\"`"))
+    .example("\"child\"")
+    .arg(Arg::Str, Say::new("`command` needs a name", "no name given", "`command \"child\"`"))
     .unique(Say::new("command `{}` is declared twice", "already declared above", ""))
     .props(&[EXEC], Say::new("unknown command property `{}`", "not part of the schema",
         "a command carries `exec`"))
@@ -142,8 +142,8 @@ const SUBCOMMAND: Node = Node::new("command", "A subcommand of the command.")
 const COMMAND: Node = Node::new("command", "A command that the plugin adds to `buildc`.")
     .about("`buildc --help` lists the command without running the plugin. A command name cannot \
         be the name of a `buildc` command or of another enabled plugin's command.")
-    .example("\"disk\"")
-    .arg(Arg::Str, Say::new("`command` needs a name", "no name given", "`command \"disk\"`"))
+    .example("\"example\"")
+    .arg(Arg::Str, Say::new("`command` needs a name", "no name given", "`command \"example\"`"))
     .unique(Say::new("command `{}` is declared twice", "already declared above", ""))
     .props(&[EXEC], Say::new("unknown command property `{}`", "not part of the schema",
         "a command carries `exec`"))
@@ -156,20 +156,20 @@ const RUN: Node = Node::new("run", "The image that the plugin runs in and the ex
     .children(&[
         Node::new("image", "The image that the container runs.")
             .about("The reference names a tag or a digest. `repo.lock.kdl` records the digest of a tag, and every run uses that digest. `{target-image}` runs the image of the build that the command names.")
-            .example("\"ghcr.io/buildc-org/library/disk:1\"")
+            .example("\"ghcr.io/example/tool:1\"")
             .arg(Arg::Str, Say::new("`image` needs a reference", "no image given",
                 "`image \"<name>:<tag>\"` or `image \"<name>@sha256:<digest>\"`"))
             .once("")
             .missing(Say::new("`run` names no `{}`", "no image",
                 "`image \"<name>:<tag>\"`, the image that the container runs")),
         Node::new("exec", "The executable that the hooks and the commands run.")
-            .example("\"/usr/bin/disk\"")
+            .example("\"/usr/bin/tool\"")
             .arg(Arg::Str, Say::new("`exec` needs a path", "no path given", ""))
             .once(""),
         Node::new("args", "The arguments that the executable takes.")
             .about("`buildc` fills each `{<argument>}`, each install answer such as `{filesystem}` \
                 and `{target-image}` before it starts the container.")
-            .example("\"--type\" \"{type}\" \"{target-image}\"")
+            .example("\"--kind\" \"{kind}\" \"{target-image}\"")
             .arg(Arg::Strs, Say::new("`args` needs at least one value", "nothing listed", ""))
             .once(""),
         Node::new("init", "Starts the container with systemd as PID 1.")
@@ -190,7 +190,7 @@ const ACCESS: Node = Node::new("access", "What the container of the plugin gets.
         Node::new("network", "The network.")
             .about("The entry may name the hosts that the plugin reaches. `buildc` grants the whole \
                 network either way because no container flag limits a container to named hosts.")
-            .example("\"api.anthropic.com\"")
+            .example("\"example.com\"")
             .arg(Arg::Many(None), Say::new("`{}` is not a host name", "not a string", ""))
             .once(""),
         Node::new("reads", "Repository paths that the container reads.").example("\"out/\"")
@@ -244,11 +244,11 @@ const PLUGIN_OPTION: Node = Node::new("option", "One value that `repo.kdl` can s
 const ENABLED: Node = Node::new("", "One plugin to enable, named by its directory.")
     .about("A block under the plugin enables the plugin and the children that the block names. If the \
         block names no child, then every child that extends the plugin is enabled. A dotted name \
-        such as `vm.gpu` enables the child alone, as a dotted component path lists the child \
+        such as `parent.child` enables the child alone, as a dotted component path lists the child \
         alone. `repo.kdl` never names a private child because the plugin reaches it through its own \
         options. A child node with a value sets an option of the plugin or of the child that \
         holds the node.")
-    .example("disk version=\"0.1.0\"")
+    .example("plugin-name version=\"0.1.0\"")
     .props(&[
         Prop { name: "library", kind: Kind::Str,
             desc: "The library that holds the plugin. If it is absent, then the plugin resolves \
@@ -291,7 +291,7 @@ pub const PLUGIN: Node = Node::new("plugin",
     .children(&[
         FILE_SCHEMA_VERSION,
         Node::new("description", "One line that names the plugin when `buildc add plugin` lists it.")
-            .example("\"Builds a disk image from a build and boots it\"")
+            .example("\"Runs a tool on the build\"")
             .arg(Arg::Str, Say::new("`description` needs a string", "no description given", ""))
             .once("")
             .missing(Say::new("this plugin declares no `{}`", "no description",
@@ -314,16 +314,16 @@ pub const PLUGIN: Node = Node::new("plugin",
                 segments joined by `/`. A component requires the name as it requires any \
                 capability. Two plugins can provide one name. A component then requires a \
                 function and leaves the choice of plugin to the repository.")
-            .example("\"plugin:disk\"")
+            .example("\"plugin:tool\"")
             .arg(Arg::Strs, Say::new("`provides` needs a capability name", "nothing named",
-                "`provides \"plugin:disk\"`")),
+                "`provides \"plugin:tool\"`")),
         Node::new("requires", "Capabilities of other plugins that this plugin needs.")
             .about("Each name starts with `plugin:`. `buildc check` refuses the plugin while no \
                 enabled plugin provides the name. A plugin serves every image, so it requires \
                 plugin capabilities alone.")
-            .example("\"plugin:vm\"")
+            .example("\"plugin:other\"")
             .arg(Arg::Strs, Say::new("`requires` needs a capability name", "nothing named",
-                "`requires \"plugin:vm\"`")),
+                "`requires \"plugin:other\"`")),
         Node::new("private", "Marks a child plugin that only its parent reaches.")
             .about("A selection node of the parent runs a private child as a backend. `repo.kdl` \
                 cannot name it. A child without `private` may be named in `repo.kdl`.")
@@ -446,7 +446,7 @@ fn read(
                         .at(node.name().span(), "outside `plugin:`")
                         .help(
                             "a plugin provides only names that start with `plugin:`, as \
-                             `plugin:disk`",
+                             `plugin:tool`",
                         ),
                 );
                 continue;
@@ -660,7 +660,7 @@ fn selection(
         issues.push(
             Issue::new(format!("unknown node `{}` in command `{command}`", name.escape_debug()), src)
                 .at(span, "not part of the schema")
-                .help("a command holds `description`, `args`, `flags`, `command` and a node such as `\"{qcow2}\"` that names the option that picks a backend"),
+                .help("a command holds `description`, `args`, `flags`, `command` and a node such as `\"{choice}\"` that names the option that picks a backend"),
         );
         return None;
     };
@@ -668,7 +668,7 @@ fn selection(
         issues.push(
             Issue::new(format!("`{name}` takes no value on its line"), src)
                 .at(span, "a value on the line")
-                .help("a property names the argument value that the node serves, as `\"{qcow2}\" type=\"qcow2\"`"),
+                .help("a property names the argument value that the node serves, as `\"{choice}\" kind=\"one\"`"),
         );
     }
     let mut when = Vec::new();
@@ -742,7 +742,7 @@ fn backends_fit(plugin: &Plugin, src: &Source, issues: &mut Issues) {
                     )
                     .at(first.span, "serves it first")
                     .at(selection.span, "and serves it again")
-                    .help("give each node a property that names a different argument value, as `type=\"qcow2\"`"),
+                    .help("give each node a property that names a different argument value, as `kind=\"one\"`"),
                 );
             }
         }
@@ -1270,7 +1270,7 @@ fn one(node: &KdlNode, written: &str, top: bool, src: &Source, issues: &mut Issu
                     src,
                 )
                 .at(span, "not two plugin names")
-                .help("a dotted name joins a plugin and one child, as `vm.gpu`"),
+                .help("a dotted name joins a plugin and one child, as `parent.child`"),
             );
         }
         let inner = one(node, child, false, src, issues);

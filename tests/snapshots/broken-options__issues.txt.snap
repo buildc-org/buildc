@@ -1,7 +1,7 @@
 ---
 source: tests/golden/harness.rs
 ---
-  x "dim" is not one of the choices of `shade`
+  x "dim" is not a valid option of `shade`
     ,-[tests/repos/broken-options/components/core/configurable/component.kdl:23:1]
  22 | 
  23 | option "shade" type="string" {
@@ -55,7 +55,7 @@ source: tests/golden/harness.rs
     `----
   help: declared options: fonts, starship, theme, shade, compact
 
-  x "solarized" is not one of the choices of `theme`
+  x "solarized" is not a valid option of `theme`
     ,-[tests/repos/broken-options/components/broken-options.kdl:12:9]
  11 |         colour "blue"
  12 |         theme "solarized"

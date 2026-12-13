@@ -55,7 +55,7 @@ source: tests/golden/harness.rs
   help: the children of `disk` that repo.kdl can name are `image-builder` and
         `qemu`
 
-  x "90" is not one of the choices of `timeout`
+  x "90" is not a valid option of `timeout`
     ,-[tests/repos/broken-plugins/repo.kdl:18:9]
  17 |     disk version="0.2.0" {
  18 |         timeout "90"
@@ -109,7 +109,7 @@ source: tests/golden/harness.rs
    :     `-- outside `plugin:`
    `----
   help: a plugin provides only names that start with `plugin:`, as
-        `plugin:disk`
+        `plugin:tool`
 
   x `min` has no meaning on `plugin:installer-media`
    ,-[tests/repos/broken-plugins/components/core/needs-plugins/component.kdl:5:10]

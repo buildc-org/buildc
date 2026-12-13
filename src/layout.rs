@@ -532,8 +532,8 @@ pub const REPOSITORY: Tree = Tree {
                 as `\"./<name>\"`. A bare child of a root file reads from the library \
                 root. The `pipelines` block names a root pipeline file as `\"./<name>\"`. The \
                 name of a root file ends at the first dot of its file name. `builds` names \
-                `workstation.image.kdl` as `./workstation.image` and the component is \
-                `workstation`." },
+                `image-name.image.kdl` as `./image-name.image` and the component is \
+                `image-name`." },
         Place { path: &[COMPONENTS, "/", ORIGINS_FILE], writer: "`buildc copy component`", tracked: true,
             what: "Where each copied component came from, and what its content hashed to. See \
                 [`origins.kdl`](origins.md)." },

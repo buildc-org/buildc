@@ -79,6 +79,28 @@ pub(super) fn workflows(call: Call) -> Result<ExitCode, Error> {
     Ok(ExitCode::SUCCESS)
 }
 
+pub(super) fn pipelines(call: Call) -> Result<ExitCode, Error> {
+    let Call {
+        name,
+        rest,
+        prompt,
+        here,
+        ..
+    } = call;
+    one_name(rest, name)?;
+    let Some(root) = open(here)? else {
+        return Ok(ExitCode::from(REPO_ERROR));
+    };
+    let list = crate::load(&root).list;
+    let Some(set) = crate::pipeline::set::Pipelines::collect(&root, &list, prompt)? else {
+        return Ok(ExitCode::SUCCESS);
+    };
+    let wrote = set.apply(&root)?;
+    crate::report::report(&root, &wrote);
+    println!("\nnext, in {}:\n\x20 buildc generate\n", root.display());
+    Ok(ExitCode::SUCCESS)
+}
+
 pub(super) fn library(call: Call) -> Result<ExitCode, Error> {
     let Call {
         name,

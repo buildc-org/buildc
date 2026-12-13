@@ -45,6 +45,7 @@ pub fn build(root: &Path, list: &List, resolved: &[Resolved], workflows: &[Decla
         ("backend", Json::string(list.backend.name())),
         ("manifest_label", Json::Bool(list.manifest_label)),
         ("workflows", workflow_plan(list, workflows)),
+        ("pipelines", pipeline_plan(list)),
         (
             "audit",
             Json::object([("enforce", Json::Bool(list.audit_enforce))]),
@@ -843,6 +844,52 @@ pub(crate) fn distinct<T: PartialEq>(values: impl IntoIterator<Item = T>) -> Vec
         }
     }
     out
+}
+
+pub(crate) fn pipeline_plan(list: &List) -> Json {
+    use crate::pipeline::Trigger;
+    let trigger = |trigger: &Trigger| {
+        let mut fields = vec![("on", Json::string(trigger.word()))];
+        match trigger {
+            Trigger::Schedule { frequency, time } => {
+                fields.push(("frequency", Json::optional(frequency.clone())));
+                fields.push(("time", Json::optional(time.clone())));
+            }
+            Trigger::Tag(pattern) => fields.push(("pattern", Json::string(pattern))),
+            Trigger::Push | Trigger::Pr | Trigger::Manual => {}
+        }
+        Json::object(fields)
+    };
+    Json::Object(
+        list.pipelines
+            .iter()
+            .map(|pipeline| {
+                let steps = pipeline.steps.iter().map(|ordered| {
+                    let step = &ordered.step;
+                    Json::object([
+                        ("name", Json::string(&step.name)),
+                        ("per_build", Json::Bool(step.per_build())),
+                        ("when", Json::optional(step.when.map(|when| when.word()))),
+                        ("run", Json::strings(&step.run)),
+                        ("after", Json::strings(&ordered.after)),
+                        ("permissions", Json::strings(&step.permissions)),
+                        ("secrets", Json::strings(&step.secrets)),
+                    ])
+                });
+                (
+                    pipeline.name.clone(),
+                    Json::object([
+                        (
+                            "triggers",
+                            Json::array(pipeline.triggers.iter().map(trigger)),
+                        ),
+                        ("builds", Json::strings(&pipeline.builds)),
+                        ("steps", Json::array(steps)),
+                    ]),
+                )
+            })
+            .collect(),
+    )
 }
 
 fn workflow_plan(list: &List, workflows: &[Declared]) -> Json {

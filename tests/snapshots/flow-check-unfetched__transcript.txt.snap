@@ -3,7 +3,7 @@ source: tests/golden/harness.rs
 ---
 Buildc v{version}
 
-  × `core/one` requires `flatpak`, which nothing enabled provides
+  × `core/one` requires `flatpak` and nothing enabled provides it
    ╭─[./components/core/one/component.kdl:7:10]
  6 │ 
  7 │ requires "flatpak"
@@ -15,6 +15,6 @@ Buildc v{version}
         lists what the declared libraries provide
 
 buildc: 1 problem in ./components/core/one/component.kdl; none in ./repo.kdl, ./example.kdl
-buildc: `example` reads `base-image/fedora` from `buildc` at 111111111111, which repo.lock.kdl does not record; `buildc generate` records it
-buildc: `example` reads `fedora-family` from `buildc` at 111111111111, which repo.lock.kdl does not record; `buildc generate` records it
+buildc: repo.lock.kdl does not record `base-image/fedora` that `example` reads from `buildc` at 111111111111; `buildc generate` records it
+buildc: repo.lock.kdl does not record `fedora-family` that `example` reads from `buildc` at 111111111111; `buildc generate` records it
 ==== exit 2

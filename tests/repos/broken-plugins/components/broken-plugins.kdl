@@ -1,0 +1,9 @@
+schema-version 1
+
+base-image {
+    fedora-bootc-44
+}
+
+core {
+    needs-plugins
+}

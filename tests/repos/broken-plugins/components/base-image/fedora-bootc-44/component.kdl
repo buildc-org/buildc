@@ -1,0 +1,10 @@
+schema-version 1
+
+provides "rpm" "fedora"
+base "quay.io/fedora/fedora-bootc:44" {
+    filesystem "xfs"
+    composefs #false
+    generic-image #false
+    admin-group "wheel"
+}
+provides "rechunking" "bootc"

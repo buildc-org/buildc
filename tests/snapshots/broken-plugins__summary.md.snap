@@ -1,0 +1,10 @@
+---
+source: tests/golden/harness.rs
+---
+3 components.
+
+| Component | Description | Options | Satisfies | Refuses |
+| --- | --- | --- | --- | --- |
+| `base-image/fedora-bootc-44` |  |  |  |  |
+| `core/needs-plugins` |  |  |  |  |
+| `broken-plugins` |  |  |  |  |

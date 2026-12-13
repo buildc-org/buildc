@@ -46,8 +46,8 @@ source: tests/golden/harness.rs
   help: provided by: core/two, core/three. `core/two` declares it `exclusive`,
         so enable one provider
 
-  x `base-image/fedora-bootc-44` requires `bootc-base`, which nothing enabled
-  | provides
+  x `base-image/fedora-bootc-44` requires `bootc-base` and nothing enabled
+  | provides it
     ,-[tests/repos/broken-graph/components/base-image/fedora-bootc-44/component.kdl:11:10]
  10 | provides "rechunking" "bootc" "boot policy" "selinux-policy"
  11 | requires "bootc-base"
@@ -58,7 +58,7 @@ source: tests/golden/harness.rs
         neither does the base `base-image/fedora-bootc-44`. repo.kdl declares
         no `libraries`, so there is no library to add one from
 
-  x `core/one` requires `package-manager`, which nothing enabled provides
+  x `core/one` requires `package-manager` and nothing enabled provides it
     ,-[tests/repos/broken-graph/components/core/one/component.kdl:10:10]
   9 | helpers "lib/one/shared.sh"
  10 | requires "package-manager"
@@ -70,7 +70,7 @@ source: tests/golden/harness.rs
         and neither does the base `base-image/fedora-bootc-44`. repo.kdl
         declares no `libraries`, so there is no library to add one from
 
-  x `core/one` requires `apparmor-policy`, which nothing enabled provides
+  x `core/one` requires `apparmor-policy` and nothing enabled provides it
     ,-[tests/repos/broken-graph/components/core/one/component.kdl:11:10]
  10 | requires "package-manager"
  11 | requires "apparmor-policy"
@@ -82,7 +82,7 @@ source: tests/golden/harness.rs
         and neither does the base `base-image/fedora-bootc-44`. repo.kdl
         declares no `libraries`, so there is no library to add one from
 
-  x `core/one` requires `nothing`, which nothing enabled provides
+  x `core/one` requires `nothing` and nothing enabled provides it
     ,-[tests/repos/broken-graph/components/core/one/component.kdl:12:10]
  11 | requires "apparmor-policy"
  12 | requires "nothing"

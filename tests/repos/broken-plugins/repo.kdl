@@ -1,0 +1,30 @@
+schema-version 1
+name "Broken Plugins"
+
+builds {
+    broken-plugins
+}
+
+libraries default="own" {
+    local {
+        own { source "." }
+        extra { source "extra" }
+        spare { source "spare" }
+    }
+}
+
+plugins {
+    disk version="0.2.0" {
+        timeout "90"
+        bootc
+        image-builder
+        qemu {
+            speed "fast"
+        }
+        floppy
+    }
+    twin
+    other library="spare"
+    absent
+    wrong
+}

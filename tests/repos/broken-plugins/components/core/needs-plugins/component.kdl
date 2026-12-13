@@ -1,0 +1,6 @@
+schema-version 1
+
+requires "plugin:disk"
+requires "plugin:absent"
+requires "plugin:installer-media" min="1.0"
+provides "plugin:fake"

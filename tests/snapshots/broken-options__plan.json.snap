@@ -13,6 +13,7 @@ source: tests/golden/harness.rs
   "backend": "buildah",
   "manifest_label": false,
   "workflows": {},
+  "pipelines": {},
   "audit": {
     "enforce": false
   },
@@ -103,10 +104,13 @@ source: tests/golden/harness.rs
               "path": "core/configurable",
               "variant": "nonexistent",
               "variant-default": false,
-              "description": "Declares two options, and a variant that sets an undeclared one",
+              "description": "Declares options with and without choices, and a variant that sets an undeclared one",
               "options": {
                 "OPT_FONTS": "JetBrainsMono",
-                "OPT_STARSHIP": "1"
+                "OPT_STARSHIP": "1",
+                "OPT_THEME": "light",
+                "OPT_SHADE": "dim",
+                "OPT_COMPACT": "0"
               },
               "provides": [],
               "requires": [],
@@ -120,7 +124,7 @@ source: tests/golden/harness.rs
               "gates": [],
               "provenance": {
                 "defined": null,
-                "content": "cc45709eccef4f7013791074110d78d6dafb7f58a8a7782413ce84680d9fd997",
+                "content": "1086677bf5bc73d9e6bf06903904bfa96294b2a71f4a968bc95c87e2af4c4f8c",
                 "resolved": null,
                 "repo": false,
                 "imported": null
@@ -178,7 +182,7 @@ source: tests/golden/harness.rs
             "base": "quay.io/fedora/fedora-bootc:44",
             "args": [
               "TARGET=broken-options",
-              "COMPONENT_HASHES=base-image/fedora-bootc-44|42519d466c7ed5134d171ea5c5858d8592767b8befd7e1e60afd190d8de98076 core/configurable|cc45709eccef4f7013791074110d78d6dafb7f58a8a7782413ce84680d9fd997",
+              "COMPONENT_HASHES=base-image/fedora-bootc-44|42519d466c7ed5134d171ea5c5858d8592767b8befd7e1e60afd190d8de98076 core/configurable|1086677bf5bc73d9e6bf06903904bfa96294b2a71f4a968bc95c87e2af4c4f8c",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=quay.io/fedora/fedora-bootc:44"
             ],

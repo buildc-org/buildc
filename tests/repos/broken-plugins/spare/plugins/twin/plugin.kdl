@@ -1,0 +1,4 @@
+schema-version 1
+description "The twin plugin of spare"
+version "0.1.0"
+licence "MIT"

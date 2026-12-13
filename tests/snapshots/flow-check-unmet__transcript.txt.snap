@@ -3,7 +3,7 @@ source: tests/golden/harness.rs
 ---
 Buildc v{version}
 
-  × `browser` requires `flatpak`, which nothing enabled provides
+  × `browser` requires `flatpak` and nothing enabled provides it
    ╭─[./libraries/community/browser/component.kdl:9:10]
  8 │ 
  9 │ requires "flatpak"

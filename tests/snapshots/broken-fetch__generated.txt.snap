@@ -1226,7 +1226,7 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "e67cef834bbc897dd322ef77bae95ca1ca905cb3b0f23294b40dcdb5264199b1",
+  "root": "fb41280302f9846a93f0c735156b427df8260966e4996f7bf912433af4cadc34",
   "files": 26
 }
 ==== generated/broken-fetch/components/core/grabber/component.sh

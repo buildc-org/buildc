@@ -1,0 +1,5 @@
+schema-version 1
+description "Provides a name outside plugin:"
+version "0.1.0"
+
+provides "disk"

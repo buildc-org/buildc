@@ -1329,7 +1329,7 @@ component "buildc-org/flatpak" variant="beta"
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "47ecc0b9e27c2af0891bee5917db703b520e73c51521800ebd960a925fa9b92f",
+  "root": "5df9e2447e39766bbf5153221883a971f865aadf817601d7a13b20f27c5532d8",
   "files": 28
 }
 ==== generated/example/components/fedora-family/lib/packages.helper.sh

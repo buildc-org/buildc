@@ -1,0 +1,20 @@
+schema-version 1
+description "Installs the image to a disk with bootc install to-disk"
+
+private
+
+option "type" type="string" {
+    choices "qcow2" "raw"
+}
+
+option "target-image" type="string"
+
+run {
+    image "{target-image}"
+    args "bootc" "install" "to-disk"
+}
+
+access {
+    privileged
+    writes "out/"
+}

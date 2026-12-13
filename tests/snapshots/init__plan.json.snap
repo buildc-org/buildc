@@ -58,6 +58,7 @@ source: tests/golden/harness.rs
       "builds": null
     }
   },
+  "pipelines": {},
   "audit": {
     "enforce": false
   },

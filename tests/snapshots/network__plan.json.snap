@@ -13,6 +13,7 @@ source: tests/golden/harness.rs
   "backend": "buildah",
   "manifest_label": false,
   "workflows": {},
+  "pipelines": {},
   "audit": {
     "enforce": false
   },

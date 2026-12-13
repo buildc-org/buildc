@@ -610,6 +610,7 @@ repo_cases! {
     broken_options => "broken-options",
     broken_overlay => "broken-overlay",
     broken_pin => "broken-pin",
+    broken_plugins => "broken-plugins",
     broken_root => "broken-root",
     broken_seed => "broken-seed",
     broken_sources => "broken-sources",

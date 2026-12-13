@@ -599,7 +599,7 @@ buildc generate
 
 `buildc generate` writes `generated/`. Each build gets `generated/<build>/` with its `Containerfile`, its component scripts under `components/`, `finalize.sh` and the capability graph `graph.md`. `generated/plan.json` records the resolved plan. `generated/lib/` and `generated/scripts/` hold shared helpers and scripts.
 
-`buildc generate` also writes `repo.lock.kdl`. It moves each library component to the library's version and records its commit and content hash. Every other command reads each library component at the commit the lock records. Commit the lock.
+`buildc generate` also writes `repo.lock.kdl`. It records the commit and content hash of each library component that the lock does not hold yet. Every command reads each library component at the commit the lock records. `buildc update` moves the lock to the libraries' new commits. Commit the lock.
 
 Run:
 
@@ -853,6 +853,6 @@ Pushed to GitHub, `image-build` builds each image, generates its SBOM (software 
 
 A build whose image declares `conforms` is also scanned against its benchmark profile. This tutorial declares none.
 
-The `update-components` workflow runs `buildc generate` on a schedule. It opens a pull request that moves `repo.lock.kdl` to the libraries' new commits, so each library update is reviewed before it builds.
+The `update-components` workflow runs `buildc update --all` and `buildc generate` on a schedule. It opens a pull request that moves `repo.lock.kdl` to the libraries' new commits. Each library update is then reviewed before it builds.
 
 The [repo.kdl workflows](schema/repo.md#github) page documents the `github` block.

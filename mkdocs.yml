@@ -24,6 +24,7 @@ nav:
   - Build backends: build-backend.md
   - Getting started:
       - How to create an image: creating-an-image.md
+      - How to write a plugin: writing-a-plugin.md
   - Schema:
       - KDL: kdl.md
       - Repository:
@@ -34,6 +35,11 @@ nav:
           - Layout: schema/components.md
           - component.kdl: schema/component.md
           - origins.kdl: schema/origins.md
+      - Plugins and pipelines:
+          - plugin.kdl: schema/plugin.md
+          - pipeline.kdl: schema/pipeline.md
+      - Machine:
+          - config.kdl: schema/config.md
   - Project:
       - Contributing: contributing.md
       - Threat model: threat-model.md

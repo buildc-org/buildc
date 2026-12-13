@@ -25,9 +25,14 @@ Every command takes these options, before or after its own words. [`buildc`](#bu
 
 | Command | Description | Schema |
 | --- | --- | --- |
+| [`buildc update component [path]`](#buildc-update-component) | move one remote component to the latest commit of its library |  |
+| [`buildc update plugin [name]`](#buildc-update-plugin) | move one enabled plugin to the latest commit of its library, with its image digests |  |
+| [`buildc update`](#buildc-update) | move the remote components and plugins to their latest commits, or replace buildc |  |
 | [`buildc create repo [name]`](#buildc-create-repo) | write a repository and its first image | [repository&nbsp;layout](schema/repository.md) |
 | [`buildc create git`](#buildc-create-git) | put a directory under git control |  |
 | [`buildc create scripts [name]...`](#buildc-create-scripts) | copy the scripts that buildc supplies into scripts/ | [`scripts/`](schema/repository.md) |
+| [`buildc add plugin [name]`](#buildc-add-plugin) | enable a plugin from a declared library | [`repo.kdl`&nbsp;›&nbsp;`plugins`](schema/repo.md#plugins) |
+| [`buildc copy plugin [name]`](#buildc-copy-plugin) | copy a plugin into a local library and point its node at the copy | [`repo.kdl`&nbsp;›&nbsp;`plugins`](schema/repo.md#plugins) |
 | [`buildc set library [name]`](#buildc-set-library) | add a component library to the repository | [`repo.kdl`&nbsp;›&nbsp;`libraries`](schema/repo.md#libraries) |
 
 ### Image
@@ -65,6 +70,8 @@ Every command takes these options, before or after its own words. [`buildc`](#bu
 | Command | Description | Schema |
 | --- | --- | --- |
 | [`buildc build [target]`](#buildc-build) | build one target with the container backend |  |
+| [`buildc push [target]`](#buildc-push) | publish one built target to its registry |  |
+| [`buildc promote [target]`](#buildc-promote) | move a staged digest to the public tags |  |
 | [`buildc vm build [type]`](#buildc-vm-build) | make the disk for the target |  |
 | [`buildc vm run [type]`](#buildc-vm-run) | boot that disk under qemu and build it if missing |  |
 | [`buildc vm spawn [type]`](#buildc-vm-spawn) | boot the disk with systemd-vmspawn |  |
@@ -78,6 +85,7 @@ Every command takes these options, before or after its own words. [`buildc`](#bu
 | Command | Description | Schema |
 | --- | --- | --- |
 | [`buildc set workflows [workflow]`](#buildc-set-workflows) | choose the CI workflows the repository generates | [`repo.kdl`&nbsp;›&nbsp;`github`](schema/repo.md#github) |
+| [`buildc set pipelines`](#buildc-set-pipelines) | choose the pipelines and fragments the repository runs | [`repo.kdl`&nbsp;›&nbsp;`pipelines`](schema/repo.md#pipelines) |
 
 ### Inspect
 
@@ -85,7 +93,7 @@ Every command takes these options, before or after its own words. [`buildc`](#bu
 | --- | --- | --- |
 | [`buildc section [image]`](#buildc-section) | print one image's generated Containerfile section |  |
 | [`buildc graph`](#buildc-graph) | print the capability graph and what the base already carries |  |
-| [`buildc why [component]`](#buildc-why) | print one component's provenance and contents |  |
+| [`buildc why [component]`](#buildc-why) | print the provenance and contents of one component or plugin |  |
 | [`buildc plan`](#buildc-plan) | print every fact the repository derives as JSON |  |
 | [`buildc summary [target]`](#buildc-summary) | print a table of what one target is made of |  |
 | [`buildc sbom [target]`](#buildc-sbom) | print one target's pinned payloads as SPDX packages |  |
@@ -118,7 +126,7 @@ Every command takes these options, before or after its own words. [`buildc`](#bu
 | Command | Description | Schema |
 | --- | --- | --- |
 | [`buildc`](#buildc) | open a picker of the commands that run here, or list them where no terminal is watching |  |
-| [`buildc upgrade`](#buildc-upgrade) | replace this buildc and its assets with the latest release |  |
+| [`buildc update buildc`](#buildc-update-buildc) | replace this buildc and its assets with the latest release |  |
 
 ## `buildc`
 
@@ -142,13 +150,88 @@ buildc manages a bootc image repository. With no command, it opens a picker of t
 > fails and names the flag. A yes or no question answers no, and a choice keeps
 > the options that it opens with.
 
-## `buildc upgrade`
+## `buildc update`
+
+Moves the remote components and plugins of the repository to the latest commits
+of their libraries and records them in `repo.lock.kdl`. In a terminal, it asks
+what to update:
+
+1. Everything in this repository, as `--all` does.
+2. A component, from the remote components that the builds read.
+3. A plugin, from the enabled plugins that can move.
+4. `buildc` itself, as `buildc update buildc` does.
+
+**Usage:** `buildc update [OPTIONS] [COMMAND]`
+
+
+| Option | Description |
+| --- | --- |
+| `--all` | every remote component and plugin of the repository |
+| `--agree` | agree without a terminal to the access that a moved plugin asks for |
+
+> [!NOTE]
+> It writes `repo.lock.kdl` alone and the user commits it. `buildc generate`
+> then writes the build files from the new lock.
+>
+> Without a terminal, `buildc update` needs `--all`, `component <path>`,
+> `plugin <name>` or `buildc`. `--all` never replaces `buildc`.
+>
+> If a moved plugin asks for new or changed access, then the command shows each
+> entry and asks before it writes. A green `+` marks a new entry, a yellow `~` a
+> changed entry and a red `-` a removed entry. Without a terminal, `--agree`
+> agrees. Without it, `--all` keeps that plugin at its locked commit and warns.
+> It moves every other component and plugin. If the access only loses
+> entries, then it warns and asks nothing.
+>
+> A component that `pin=` names at a commit stays at that commit. A component
+> that `pin=` names at a tag moves to the commit that the tag names now. If a
+> library's remote does not answer, then it keeps the commit that the cache
+> holds and says so.
+
+## `buildc update component`
+
+Moves one remote component to the latest commit of its library in every build
+that reads it. It records the commit in `repo.lock.kdl`. Every other component
+and plugin keeps its locked commit. In a terminal, it asks for the component when
+no path is given.
+
+**Usage:** `buildc update component [path]`
+
+| Argument | Description |
+| --- | --- |
+| `<path>` | the component's path; asked for when none is given |
+
+## `buildc update plugin`
+
+Moves one enabled plugin to the latest commit of its library and resolves the tags
+of its images again. It records both in `repo.lock.kdl`. A local plugin moves
+only its image digests. Every other plugin and component keeps its locked
+commit. In a terminal, it asks for the plugin when no name is given.
+
+**Usage:** `buildc update plugin [OPTIONS] [name]`
+
+| Argument | Description |
+| --- | --- |
+| `<name>` | the plugin's name; asked for when none is given |
+
+| Option | Description |
+| --- | --- |
+| `--agree` | agree without a terminal to the access that the moved plugin asks for |
+
+> [!NOTE]
+> If the moved plugin asks for new or changed access, then the command shows each
+> entry and asks before it writes. Without a terminal, `--agree` agrees.
+> Without it, the command refuses and changes nothing. A remote plugin runs no
+> hook and no command until `repo.lock.kdl` records the user's agreement to its
+> access.
+
+## `buildc update buildc`
 
 Replaces this `buildc` and the assets it scaffolds from with the latest
 published release. It prints the running and latest versions. It stops when
 they match, or when the running build is newer than the latest tag.
 
-**Usage:** `buildc upgrade`
+**Usage:** `buildc update buildc`
 
 > [!NOTE]
 > The binary and its assets move together. A binary without its assets
@@ -227,7 +310,7 @@ example/
 
 > [!WARNING]
 > The `buildc` library that `repo.kdl` declares names no `version`, so it
-> follows its default branch. Each `buildc generate` moves its components to
+> follows its default branch. Each `buildc update` moves its components to
 > the head of that branch and records the commit in `repo.lock.kdl`.
 
 > [!NOTE]
@@ -466,8 +549,8 @@ It asks for the kind.
 ## `buildc create scripts`
 
 Copies scripts that `buildc` supplies into `scripts/`, where the repository owns
-them. Git tracks each copy, the user can review and change it, and a `buildc`
-upgrade does not replace it. The scripts are:
+them. Git tracks each copy and the user can review and change it.
+`buildc update buildc` does not replace it. The scripts are:
 
 - `Containerfile.skeleton`, the Containerfile around the generated component layers
 - `lint.sh`, `buildc.sh`, `smoke.sh`, `vm.sh` and `media.sh`, which `buildc generate`
@@ -631,7 +714,7 @@ example/
 > library without it.
 >
 > It reads each remote library from the cache, and it fetches one only when the
-> cache holds none. `buildc generate` refreshes the cache.
+> cache holds none. `buildc update` refreshes the cache.
 >
 > It refuses a component that a receiving component already lists. It refuses
 > `--pin` with more than one path, and on a component from a `local` library.
@@ -649,6 +732,46 @@ example/
 > command only if it keeps a file from being edited. If the user declines a
 > required component, then the reference stays, and `buildc check` names the
 > component that would satisfy it.
+
+## `buildc add plugin`
+
+Enables a plugin from a declared library. The command writes the plugin's node
+in `plugins` in `repo.kdl` with `library=` and `version=`, records the plugin in
+`repo.lock.kdl`, and pulls the plugin's images by their digests.
+
+It asks for:
+
+1. The plugin, from the plugins that the declared libraries hold and that
+   `repo.kdl` does not enable yet.
+2. The library, if more than one library holds the named plugin.
+3. Whether the user agrees to the permissions of the plugin's containers. The
+   command first shows the plugin's description and each backend with the
+   argument values that it serves. A table then lists each container's
+   permissions. The command marks each permission with `+` and states what it
+   allows.
+
+**Usage:** `buildc add plugin [OPTIONS] [name]`
+
+| Argument | Description |
+| --- | --- |
+| `<name>` | the plugin's name; asked for when none is given |
+
+| Option | Description |
+| --- | --- |
+| `--library <name>` | the library to read the plugin from |
+| `--agree` | agree to the plugin's access without a terminal |
+
+**Schema:** [`repo.kdl`&nbsp;›&nbsp;`plugins`](schema/repo.md#plugins)
+
+> [!NOTE]
+> Without a terminal the command refuses unless `--agree` agrees to the access.
+>
+> It reads each remote library from the cache and fetches one only when the cache
+> holds none.
+>
+> After the write, the command loads `repo.kdl` again. If the node adds a
+> problem, then `repo.kdl` goes back as it was. If the pull fails, then the
+> plugin stays enabled. Its first run pulls the image.
 
 ## `buildc copy component`
 
@@ -701,6 +824,29 @@ alone, and `buildc add component` adds it to a build.
 > loads, or a reference still reads the library, then every file goes back as
 > it was.
 
+## `buildc copy plugin`
+
+Copies a plugin from a library into a `local` library. If `plugins` in
+`repo.kdl` enables the plugin, then its node reads the copy. The copy is the
+repository's own, and the user may edit it. No fetch changes it.
+
+The command copies the plugin at the commit that `repo.lock.kdl` records, or at
+the cached commit of its library if the lock records none. It refuses a plugin
+that the destination already holds and a plugin folder that holds a link. It
+then pulls the plugin's images by their digests.
+
+**Usage:** `buildc copy plugin [OPTIONS] [name]`
+
+| Argument | Description |
+| --- | --- |
+| `<name>` | the plugin's name; asked for when none is given |
+
+| Option | Description |
+| --- | --- |
+| `--from <library>` | the library to copy from |
+
+**Schema:** [`repo.kdl`&nbsp;›&nbsp;`plugins`](schema/repo.md#plugins)
+
 ## `buildc set workflows`
 
 Chooses the CI workflows that the repository generates, and writes the choice
@@ -745,6 +891,26 @@ example/
 >
 > A trigger's own `builds` and a schedule's `frequency` and `time` are written
 > in `repo.kdl` by hand.
+
+## `buildc set pipelines`
+
+Chooses the pipelines that the repository runs and the fragments that each
+pipeline includes, and writes the choice into the `pipelines` block in
+`repo.kdl`. Run `buildc generate` next to write the pipelines into `plan.json`.
+
+The picker lists each pipeline and fragment of the libraries if the enabled
+plugins meet its `plugin:` requirements. A chosen fragment brings its pipeline.
+With no terminal, the command changes nothing and says to edit `repo.kdl`.
+
+**Usage:** `buildc set pipelines`
+
+**Schema:** [`repo.kdl`&nbsp;›&nbsp;`pipelines`](schema/repo.md#pipelines)
+
+> [!NOTE]
+> A pipeline that stays chosen keeps the triggers and the `builds` written for
+> it. A root pipeline file that the block names as `"./<path>"` stays because
+> the picker lists only the pipelines of the libraries. Leaving the picker
+> changes nothing.
 
 ## `buildc set library`
 
@@ -950,7 +1116,7 @@ and the listed components that the base provides.
 > It also reports these findings, which do not change the exit code:
 >
 > - A build reads a remote component that `repo.lock.kdl` does not record.
-> - A locked library has moved at its remote since `buildc generate` locked it.
+> - A locked library has moved at its remote since `repo.lock.kdl` recorded it.
 > - A components folder is in no library, because no `local` library has the
 >   source `.`.
 > - `buildc-version` names a release with no `sha256`.
@@ -967,11 +1133,11 @@ and the listed components that the base provides.
 
 Writes the build files, and the CI workflows that `repo.kdl` names. Run it
 after a change to a KDL file. `buildc build` refuses build files that are not
-current. It first fetches each remote library at its `version`. It moves each
-unpinned remote component to the commit that `version` names now and records
-that commit in `repo.lock.kdl`. A component that `pin=` names stays at its pin.
-It also reaches the network for the SCAP datastream a conforming image's base
-pins, and for the commit each cloned asset's tag names. It writes:
+current. It reads each remote component and plugin at the commit that
+`repo.lock.kdl` records. It records an entry that the lock lacks. It fetches a
+remote library only when the cache holds none. `buildc update` moves the locked
+commits. It also reaches the network for the SCAP datastream a conforming
+image's base pins, and for the commit each cloned asset's tag names. It writes:
 
 - `generated/<image>/Containerfile`, one for each image
 - `generated/<image>/components/<component>.sh`, the build script of each component
@@ -994,9 +1160,9 @@ pins, and for the commit each cloned asset's tag names. It writes:
 >
 > A terminal draws a file tree. A pipe prints one path per line.
 >
-> If a library's remote does not answer, then it reads the commit that the
-> cache holds and says so. Every other command reads each remote component at
-> the commit that `repo.lock.kdl` records.
+> It moves no lock entry and asks no question. A remote plugin that it records
+> for the first time runs nothing until `buildc update plugin <name>` records
+> the user's agreement to the plugin's access.
 >
 > The Containerfile copies `plan.json` into the image at
 > `/usr/share/buildc/manifest.json`, so a built image can say what it is made
@@ -1067,6 +1233,59 @@ verifies the signature when the base names a verifier.
 > build of a non-bootc image declares no `install`. Its build writes no
 > `bootc container lint` step and `buildc validate-image` skips the bootc
 > checks.
+
+## `buildc push`
+
+Publishes one built target to its registry. With no target, it publishes the
+default build. It copies the image that `buildc build` tagged to the tags that
+the build applied. `--stage` publishes to the `unverified` tag instead and
+records the pushed digest for `buildc promote`.
+
+**Usage:** `buildc push [OPTIONS] [target]`
+
+| Argument | Description |
+| --- | --- |
+| `<target>` | the target |
+
+| Option | Description |
+| --- | --- |
+| `--target <target>` | the target, as an alternative to the positional argument |
+| `--tag <tag>` | a tag that the build applied |
+| `--stage` | publish to the `unverified` tag and record the digest |
+
+> [!NOTE]
+> It publishes the tags that `buildc build` applied: each `--tag`, then each line
+> of `$TAGS`. With neither, it takes the name from `$IMAGE_NAME` or the target
+> and the tag from `$DEFAULT_TAG` or `latest`. Give `buildc push` the same
+> `--tag` values that `buildc build` took.
+>
+> `$IMAGE_REGISTRY` replaces the registry that `repo.kdl` names. It copies with
+> `skopeo`. `skopeo` reads the local buildah store or the docker daemon by the
+> target's backend.
+>
+> `--stage` writes the digest to `out/staged/<target>.digest`. A signature or an
+> attestation then names that digest before any public tag points at it.
+
+## `buildc promote`
+
+Copies the digest that `buildc push --stage` published to the target's public
+tags. With no target, it promotes the default build. It refuses a target with no
+staged digest.
+
+**Usage:** `buildc promote [OPTIONS] [target]`
+
+| Argument | Description |
+| --- | --- |
+| `<target>` | the target |
+
+| Option | Description |
+| --- | --- |
+| `--target <target>` | the target, as an alternative to the positional argument |
+| `--tag <tag>` | a tag that the build applied |
+
+> [!NOTE]
+> It reads the digest from `out/staged/<target>.digest` and copies that digest to
+> each tag that `buildc push` would publish.
 
 ## `buildc vm`
 
@@ -1240,11 +1459,17 @@ the component is read from, or the origin of a copy and whether the copy was
 edited since. It lists what the component fetches and whether the component adds
 a package repository.
 
+`plugin:<name>` explains one plugin that `repo.kdl` enables. It lists the library
+and the pin, or the origin of a copy and whether the copy was edited since. It
+lists each image with the digest that `repo.lock.kdl` records. It lists the
+access and the children. It names the access that the lock does not yet
+record as agreed.
+
 **Usage:** `buildc why [OPTIONS] [component]`
 
 | Argument | Description |
 | --- | --- |
-| `<component>` | the component to explain |
+| `<component>` | the component to explain, or `plugin:<name>` for an enabled plugin |
 
 | Option | Description |
 | --- | --- |

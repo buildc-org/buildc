@@ -57,7 +57,9 @@ libraries default="stable" {
 | [`github`](#github) (optional) | optionally {&nbsp;[fields](#github-fields)&nbsp;} | Everything that runs on GitHub. |
 | [`renovate`](#renovate) (optional) | optionally {&nbsp;[fields](#renovate-fields)&nbsp;} | The Renovate policy that `buildc generate` writes into `.github/renovate.json5`. |
 | [`libraries`](#libraries) (optional) | {&nbsp;[fields](#libraries-fields)&nbsp;} | The libraries this repository reads components from. |
-| [`library`](#library) (optional) | {&nbsp;[fields](#library-fields)&nbsp;} | Where this repository keeps the components it offers as a library. |
+| [`plugins`](#plugins) (optional) | {&nbsp;[fields](#plugins-fields)&nbsp;} | The plugins that this repository enables. |
+| [`pipelines`](#pipelines) (optional) | {&nbsp;[fields](#pipelines-fields)&nbsp;} | The pipelines that run for this repository. |
+| [`library`](#library) (optional) | {&nbsp;[fields](#library-fields)&nbsp;} | Where this repository keeps the components, plugins and pipelines it offers as a library. |
 | [`manifest`](#manifest) (optional) | {&nbsp;[fields](#manifest-fields)&nbsp;} | Whether a build stamps the generated manifest onto the image as an OCI label. |
 | [`audit`](#audit) (optional) | {&nbsp;[fields](#audit-fields)&nbsp;} | How the repository treats a provenance check that fails. |
 | [`security-policy`](#security-policy) (optional) | optionally {&nbsp;[fields](#security-policy-fields)&nbsp;} | The security rules that the repository sets for every image it defines. |
@@ -805,11 +807,94 @@ libraries default="stable" {
 
 Accepts: *string*
 
+<a id="plugins"></a>
+
+## `plugins` (optional)
+
+A plugin runs only when this block names it. Its tree follows the plugin's directories, as a build's tree follows the component directories.
+
+```kdl
+plugins {
+    disk version="0.1.0"
+}
+```
+
+Accepts: {&nbsp;[fields](#plugins-fields)&nbsp;}
+
+<a id="plugins-fields"></a>
+
+| Field | Accepts | Description |
+| --- | --- | --- |
+| [`<name>`](#plugins-name) (optional,&nbsp;repeatable) |  | One plugin to enable, named by its directory. |
+
+> [!NOTE]
+> An enabled plugin provides each `plugin:` name of its `provides`, and of each enabled child's, to every image of the repository.
+>
+> `buildc check` names each enabled plugin with its version, its library, its licence and its pin.
+
+<a id="plugins-name"></a>
+
+### `<name>` (optional, repeatable)
+
+A block under the plugin enables the plugin and the children that the block names. If the block names no child, then every child that extends the plugin is enabled. A dotted name such as `vm.gpu` enables the child alone, as a dotted component path lists the child alone. `repo.kdl` never names a private child because the plugin reaches it through its own options. A child node with a value sets an option of the plugin or of the child that holds the node.
+
+```kdl
+plugins {
+    disk version="0.1.0"
+}
+```
+
+| Property | Accepts | Description |
+| --- | --- | --- |
+| `library=` (optional) | *string* | The library that holds the plugin. If it is absent, then the plugin resolves as a component path does: from the one library that holds it, or from the default library when several do. |
+| `version=` (optional) | *string* | The release that the plugin's `plugin.kdl` must declare. If it is absent, then the plugin follows the commit of its library. |
+
+<a id="pipelines"></a>
+
+## `pipelines` (optional)
+
+A pipeline runs only when this block names it. The tree follows the pipeline directories, as a build's tree follows the component directories. A pipeline runs for every build unless `builds` names some.
+
+```kdl
+pipelines {
+    image-build
+}
+```
+
+Accepts: {&nbsp;[fields](#pipelines-fields)&nbsp;}
+
+<a id="pipelines-fields"></a>
+
+| Field | Accepts | Description |
+| --- | --- | --- |
+| [`<name>`](#pipelines-name) (optional,&nbsp;repeatable) |  | One pipeline, named by its directory, or a root pipeline file as `"./<path>"`. |
+
+> [!NOTE]
+> `buildc generate` writes each pipeline into `plan.json` under `pipelines`, with each step and the steps it runs after.
+>
+> A root pipeline file's name ends at the first dot of its file name. `"./nightly.pipeline"` reads `nightly.pipeline.kdl` as the pipeline `nightly`.
+
+<a id="pipelines-name"></a>
+
+### `<name>` (optional, repeatable)
+
+A child node that names a fragment includes the fragment and its own child nodes. A `trigger` block replaces the pipeline's own triggers, as `trigger` in `pipeline.kdl` describes. `builds` names the builds that the pipeline runs for.
+
+```kdl
+pipelines {
+    image-build
+}
+```
+
+| Property | Accepts | Description |
+| --- | --- | --- |
+| `library=` (optional) | *string* | The library that holds the pipeline. If it is absent, then the pipeline resolves from the one library that holds it, or from the default library when several do. |
+
 <a id="library"></a>
 
 ## `library` (optional)
 
-A repository that another repository declares as a library offers the components in this folder. The repository's own builds read them from there too.
+A repository that another repository declares as a library offers the components, plugins and pipelines in these folders. The repository's own builds read them from there too.
 
 ```kdl
 library {
@@ -824,16 +909,46 @@ Accepts: {&nbsp;[fields](#library-fields)&nbsp;}
 | Field | Accepts | Description |
 | --- | --- | --- |
 | [`components`](#library-components) (optional) | optionally a *string* | The folder that holds the components, relative to the repository root. |
+| [`plugins`](#library-plugins) (optional) | optionally a *string* | The folder that holds the plugins, relative to the repository root. |
+| [`pipelines`](#library-pipelines) (optional) | optionally a *string* | The folder that holds the pipelines, relative to the repository root. |
 
 <a id="library-components"></a>
 
 ### `components` (optional)
 
-If `components` is absent, then the components live in `components/`. With no argument, or with a path that resolves to `.`, the block names the repository root, so every component directory sits at the top level. The path is relative to the repository root; `.` and `..` segments are resolved, and a path that leaves the repository is refused.
+If `components` is absent, then the components live in `components/`. With no argument, or with a path that resolves to `.`, the block names the repository root, so every component directory sits at the top level. The path is relative to the repository root; `.` and `..` segments are resolved, and a path that leaves the repository is refused. A value that holds `://` names another repository and must be an HTTPS URL. A repository that declares this one as a library reads the named repository at the same `version`. This repository's own builds read `components/` in that case.
 
 ```kdl
 library {
     components
+}
+```
+
+Accepts: optionally a *string*
+
+<a id="library-plugins"></a>
+
+### `plugins` (optional)
+
+If `plugins` is absent, then the plugins live in `plugins/`. A plugin is a directory that holds `plugin.kdl`. The path or the repository follows the rules of `components`.
+
+```kdl
+library {
+    plugins "src/plugins"
+}
+```
+
+Accepts: optionally a *string*
+
+<a id="library-pipelines"></a>
+
+### `pipelines` (optional)
+
+If `pipelines` is absent, then the pipelines live in `pipelines/`. The path or the repository follows the rules of `components`.
+
+```kdl
+library {
+    pipelines "src/pipelines"
 }
 ```
 

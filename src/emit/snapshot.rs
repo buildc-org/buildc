@@ -10,18 +10,27 @@ pub fn path() -> PathBuf {
 
 const FILE: &str = "snapshot.json";
 
-pub fn file(files: &[(PathBuf, String)], copies: &[CopyFile]) -> (PathBuf, String) {
+pub fn file(
+    files: &[(PathBuf, String)],
+    copies: &[CopyFile],
+    plugins: &[(String, Vec<String>)],
+) -> (PathBuf, String) {
     let root = root(files, copies).unwrap_or_default();
     let count = generated(files, copies).count() + 1;
-    let text = Json::object([
+    let mut fields = vec![
         ("root", Json::string(root)),
         (
             "files",
             Json::number(u32::try_from(count).unwrap_or(u32::MAX)),
         ),
-    ])
-    .render();
-    (path(), text)
+    ];
+    if !plugins.is_empty() {
+        let record = plugins
+            .iter()
+            .map(|(name, paths)| (name.clone(), Json::strings(paths.clone())));
+        fields.push(("plugins", Json::map(record)));
+    }
+    (path(), Json::object(fields).render())
 }
 
 pub fn root(files: &[(PathBuf, String)], copies: &[CopyFile]) -> Option<String> {
@@ -124,6 +133,26 @@ mod tests {
             mode: 0o644,
             link: None,
         }
+    }
+
+    #[test]
+    fn the_snapshot_names_the_files_of_each_plugin_only_when_a_plugin_wrote_some() {
+        let (_, quiet) = file(&[], &[], &[]);
+        assert!(!quiet.contains("plugins"), "{quiet}");
+        let (_, text) = file(
+            &[],
+            &[],
+            &[(
+                "github".into(),
+                vec![".github/workflows/image-build.yml".into()],
+            )],
+        );
+        let snapshot = Json::parse(&text).unwrap();
+        let plugins = common::json::field(&snapshot, "plugins").unwrap();
+        assert_eq!(
+            common::json::strings(plugins, "github"),
+            [".github/workflows/image-build.yml"]
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use crate::diag::{Issues, Source};
 use crate::layout;
 use crate::parse::schema::{check_doc, Arg, Kind, Node, Prop, Say};
-use crate::parse::{kids, prop, string_arg, syntax_issue};
+use crate::parse::{kids, prop, string_arg, string_args, syntax_issue};
 use crate::provenance::origins::quoted;
 use kdl::KdlDocument;
 use std::collections::BTreeMap;
@@ -52,25 +52,86 @@ const BUILD: Node = Node::new("build", "The remote components of one build.")
         "a build's lock holds one `component` entry for each remote component"));
 
 #[rustfmt::skip]
+const PLUGIN: Node = Node::new("plugin",
+    "One plugin from a remote library, or one local plugin that names an image by its tag.")
+    .example("\"disk\" library=\"buildc\" source=\"https://github.com/buildc-org/library\" commit=\"0123456789abcdef0123456789abcdef01234567\" content=\"sha256:…\"").minimal()
+    .arg(Arg::Str, Say::new("`plugin` needs the name of the plugin", "no name given",
+        "`plugin \"disk\"`, the name in its library"))
+    .unique(Say::new("`{}` is locked twice", "a second entry would disagree",
+        "the lock holds one entry for each plugin; run `buildc generate` to rewrite it"))
+    .props(&[
+        Prop { name: "library", kind: Kind::Str,
+            desc: "The library that holds the plugin, as `libraries` in `repo.kdl` names it. A plugin in the plugins folder of the repository has none.",
+            say: Say::new("`library` must be a string", "not a string", ""),
+            missing: Say::NONE },
+        Prop { name: "source", kind: Kind::Str,
+            desc: "The Git repository that holds a remote plugin.",
+            say: Say::new("`source` must be a string", "not a string", ""),
+            missing: Say::NONE },
+        Prop { name: "commit", kind: Kind::Str,
+            desc: "The commit that a remote plugin is read at.",
+            say: Say::new("`commit` must be a string", "not a string", ""),
+            missing: Say::NONE },
+        Prop { name: "content", kind: Kind::Str,
+            desc: "The hash of a remote plugin's directory at that commit, child plugins included.",
+            say: Say::new("`content` must be a string", "not a string", ""),
+            missing: Say::NONE },
+    ], Say::new("unknown lock entry property `{}`", "not part of the schema",
+        "a plugin entry takes `library`, `source`, `commit` and `content`"))
+    .children(&[
+        Node::new("image", "One image that the plugin or an enabled child runs.")
+            .example("\"ghcr.io/buildc-org/disk:1\" digest=\"sha256:…\"")
+            .arg(Arg::Str, Say::new("`image` needs a reference", "no image given", ""))
+            .props(&[
+                Prop { name: "digest", kind: Kind::Str,
+                    desc: "The digest that the tag named when buildc last resolved it. Every run uses this digest.",
+                    say: Say::new("`digest` must be a string", "not a string", ""),
+                    missing: Say::NONE },
+            ], Say::new("unknown image property `{}`", "not part of the schema",
+                "a locked image takes `digest`")),
+        Node::new("access", "The access of a remote plugin that the user agreed to.")
+            .about("A child's entry starts with the child's name.")
+            .example("\"writes out/\" \"kvm\" \"image-builder: root\"")
+            .arg(Arg::Strs, Say::new("`access` needs its entries", "no entry given", ""))
+            .once("a plugin's lock holds one `access` list"),
+    ], Say::new("unknown node `{}` in a plugin's lock", "not part of the schema",
+        "a plugin's lock holds `image` entries and one `access` list"));
+
+#[rustfmt::skip]
 pub(crate) const LOCK_FILE: Node = Node::new("repo.lock.kdl",
-    "The commit and content hash of every remote component that each build reads.")
-    .about("`buildc generate` writes this file at the repository root. It moves each unpinned \
-        remote component to the commit of its library `version` and records the commit. Every \
-        other command reads a remote component at the commit its entry records.")
-    .children(&[BUILD], Say::new("unknown node `{}` in the lock", "not part of the schema",
-        "the lock holds one `build` block for each build"))
+    "The commit and content hash of every remote component that each build reads and of every remote plugin.")
+    .about("`buildc update` moves each unpinned remote component to the commit of its library \
+        `version` and records the commit. `buildc generate` records an entry that is missing and \
+        moves no entry. Every other command reads a remote component at the commit its entry \
+        records.")
+    .children(&[BUILD, PLUGIN], Say::new("unknown node `{}` in the lock", "not part of the schema",
+        "the lock holds one `build` block for each build and one `plugin` entry for each remote plugin"))
     .notes(&[
-        "The user does not edit the file. `buildc generate` rewrites it from the builds.",
+        "The user does not edit the file. `buildc update` and `buildc generate` rewrite it from the builds.",
         "If a component's content at its commit no longer matches its entry, then every command \
          that reads the build refuses it.",
-        "A component that `pin=` names at a commit stays at that commit. `buildc generate` reads \
+        "A component that `pin=` names at a commit stays at that commit. `buildc update` reads \
          a tag that `pin=` names again, and every other command reads the commit its entry \
          records.",
         "An entry recorded under another `pin=` does not apply, so the component counts as \
          unlocked until `buildc generate` records it.",
-        "If a library's remote does not answer, then `buildc generate` keeps the commit that the \
+        "If a library's remote does not answer, then `buildc update` keeps the commit that the \
          cache holds and says so.",
         "A component of a local library has no entry, because the user edits it in place.",
+        "A plugin entry applies to every build. Its `image` entries name the images that the \
+         plugin and its enabled children run.",
+        "`buildc update` resolves each image tag again and moves its digest when the tag has \
+         moved. `buildc generate` resolves only a tag that the lock does not record. An image \
+         that `plugin.kdl` names by its digest keeps that digest.",
+        "If `buildc update` moves a remote plugin that asks for access outside its `access` \
+         list, then `buildc update` asks the user to agree before writing the lock. Without a terminal, \
+         `--agree` agrees. Without it, `buildc update --all` keeps that plugin at its entry \
+         and moves the rest. `buildc update plugin` then refuses and changes nothing.",
+        "`buildc generate` records a missing remote plugin entry with no `access` list. A \
+         remote plugin runs no hook and no command while its `access` list lacks an entry that \
+         its manifest asks for.",
+        "A local plugin has an entry only when it names an image by its tag. The entry holds no \
+         commit, content or access because the user edits a local plugin in place.",
     ]);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,9 +144,42 @@ pub struct Locked {
     pub content: String,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct LockedPlugin {
+    pub name: String,
+    pub library: Option<String>,
+    pub remote: Option<LockedRemote>,
+    pub images: Vec<(String, Option<String>)>,
+    pub access: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LockedRemote {
+    pub source: String,
+    pub commit: String,
+    pub content: String,
+}
+
+impl LockedPlugin {
+    pub fn digest(&self, image: &str) -> Option<String> {
+        self.images
+            .iter()
+            .find(|(held, _)| held == image)
+            .and_then(|(_, digest)| digest.clone())
+    }
+
+    fn at(&self) -> String {
+        match &self.remote {
+            Some(remote) => format!(" at {}", short(&remote.commit)),
+            None => String::new(),
+        }
+    }
+}
+
 #[derive(Default, Debug, PartialEq)]
 pub struct Lock {
     pub builds: BTreeMap<String, Vec<Locked>>,
+    pub plugins: Vec<LockedPlugin>,
 }
 
 impl Lock {
@@ -121,7 +215,49 @@ impl Lock {
                 .collect();
             builds.insert(build.to_string(), entries);
         }
-        Self { builds }
+        let plugins = doc
+            .nodes()
+            .iter()
+            .filter(|n| n.name().value() == PLUGIN.name)
+            .filter_map(|node| {
+                let held = |key: &str| prop(node, key).map(str::to_string);
+                let remote = match (held("source"), held("commit"), held("content")) {
+                    (Some(source), Some(commit), Some(content)) => Some(LockedRemote {
+                        source,
+                        commit,
+                        content,
+                    }),
+                    _ => None,
+                };
+                let named = |name: &'static str| {
+                    kids(node)
+                        .iter()
+                        .filter(move |kid| kid.name().value() == name)
+                };
+                Some(LockedPlugin {
+                    name: string_arg(node)?.to_string(),
+                    library: held("library"),
+                    remote,
+                    images: named("image")
+                        .filter_map(|kid| {
+                            let digest = prop(kid, "digest").map(str::to_string);
+                            Some((string_arg(kid)?.to_string(), digest))
+                        })
+                        .collect(),
+                    access: named("access")
+                        .flat_map(string_args)
+                        .map(str::to_string)
+                        .collect(),
+                })
+            })
+            .collect();
+        Self { builds, plugins }
+    }
+
+    pub fn plugin(&self, library: Option<&str>, name: &str) -> Option<&LockedPlugin> {
+        self.plugins
+            .iter()
+            .find(|held| held.library.as_deref() == library && held.name == name)
     }
 
     pub fn find(
@@ -163,6 +299,42 @@ impl Lock {
             }
             out.push_str("}\n");
         }
+        let mut plugins = self.plugins.clone();
+        plugins.sort_by(|a, b| (&a.name, &a.library).cmp(&(&b.name, &b.library)));
+        for held in &plugins {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&format!("plugin {}", quoted(&held.name)));
+            if let Some(library) = &held.library {
+                out.push_str(&format!(" library={}", quoted(library)));
+            }
+            if let Some(remote) = &held.remote {
+                out.push_str(&format!(
+                    " source={} commit={} content={}",
+                    quoted(&remote.source),
+                    quoted(&remote.commit),
+                    quoted(&remote.content),
+                ));
+            }
+            if held.images.is_empty() && held.access.is_empty() {
+                out.push('\n');
+                continue;
+            }
+            out.push_str(" {\n");
+            for (image, digest) in &held.images {
+                let digest = digest
+                    .as_deref()
+                    .map(|digest| format!(" digest={}", quoted(digest)))
+                    .unwrap_or_default();
+                out.push_str(&format!("    image {}{digest}\n", quoted(image)));
+            }
+            if !held.access.is_empty() {
+                let entries: Vec<String> = held.access.iter().map(|entry| quoted(entry)).collect();
+                out.push_str(&format!("    access {}\n", entries.join(" ")));
+            }
+            out.push_str("}\n");
+        }
         out
     }
 
@@ -196,8 +368,9 @@ fn remote(
     })
 }
 
-pub fn of(images: &[crate::model::image::Image]) -> Lock {
-    let builds = images
+pub fn of(list: &crate::model::image::List, before: &Lock, agreed: &[&str]) -> Lock {
+    let builds = list
+        .images
         .iter()
         .map(|image| {
             let entries = remote(image)
@@ -215,16 +388,80 @@ pub fn of(images: &[crate::model::image::Image]) -> Lock {
             (image.id.clone(), entries)
         })
         .collect();
-    Lock { builds }
+    let plugins = list
+        .plugins
+        .iter()
+        .filter_map(|enabled| {
+            let name = enabled.plugin.name.as_str();
+            // Only a plugin that this run follows takes the access that its manifest asks for.
+            // Every other plugin keeps the access of its lock entry.
+            let access = match agreed.contains(&name) {
+                true => enabled.plugin.access_entries(),
+                false => before
+                    .plugin(enabled.library.as_deref(), name)
+                    .map(|held| held.access.clone())
+                    .unwrap_or_default(),
+            };
+            locked_plugin(enabled, access)
+        })
+        .collect();
+    Lock { builds, plugins }
+}
+
+fn locked_plugin(enabled: &crate::plugin::Enabled, access: Vec<String>) -> Option<LockedPlugin> {
+    let plugin = &enabled.plugin;
+    let (remote, access) = match (&enabled.library, &enabled.revision) {
+        (Some(_), Some(revision)) => {
+            let remote = LockedRemote {
+                source: revision.source.clone(),
+                commit: revision.commit.clone(),
+                content: content(&plugin.dir)?,
+            };
+            (Some(remote), access)
+        }
+        _ if plugin.tagged() => (None, Vec::new()),
+        _ => return None,
+    };
+    Some(LockedPlugin {
+        name: plugin.name.clone(),
+        library: enabled.library.clone(),
+        remote,
+        images: plugin.locked_images(),
+        access,
+    })
+}
+
+pub fn record_plugin(
+    root: &Path,
+    enabled: &crate::plugin::Enabled,
+) -> Result<Option<crate::create::Change>, String> {
+    let Some(held) = locked_plugin(enabled, enabled.plugin.access_entries()) else {
+        return Ok(None);
+    };
+    let existed = root.join(FILE).exists();
+    let mut lock = Lock::read(root);
+    lock.plugins
+        .retain(|other| (&other.library, &other.name) != (&held.library, &held.name));
+    lock.plugins.push(held);
+    if !lock.write(root)? {
+        return Ok(None);
+    }
+    Ok(Some(match existed {
+        true => {
+            crate::create::Change::Updated(format!("plugin `{}` recorded", enabled.plugin.name))
+        }
+        false => crate::create::Change::Created,
+    }))
 }
 
 pub fn record(
     root: &Path,
-    images: &[crate::model::image::Image],
+    list: &crate::model::image::List,
+    agreed: &[&str],
 ) -> Result<Option<crate::create::Change>, String> {
     let existed = root.join(FILE).exists();
     let before = Lock::read(root);
-    let lock = of(images);
+    let lock = of(list, &before, agreed);
     let mut moved: Vec<String> = lock
         .builds
         .iter()
@@ -237,6 +474,12 @@ pub fn record(
                 })
                 .map(|entry| format!("`{}`", entry.path))
         })
+        .chain(
+            lock.plugins
+                .iter()
+                .filter(|held| before.plugin(held.library.as_deref(), &held.name) != Some(*held))
+                .map(|held| format!("plugin `{}`", held.name)),
+        )
         .collect();
     moved.sort();
     moved.dedup();
@@ -252,9 +495,22 @@ pub fn record(
     }))
 }
 
-pub fn unhashable(images: &[crate::model::image::Image]) -> Vec<String> {
+pub fn unhashable(list: &crate::model::image::List) -> Vec<String> {
     let mut out = Vec::new();
-    for image in images {
+    for enabled in &list.plugins {
+        let (Some(library), Some(revision)) = (&enabled.library, &enabled.revision) else {
+            continue;
+        };
+        if content(&enabled.plugin.dir).is_none() {
+            out.push(format!(
+                "plugin `{}` from `{library}` at {} has content that cannot be hashed, and {FILE} \
+                 cannot record it",
+                enabled.plugin.name,
+                short(&revision.commit)
+            ));
+        }
+    }
+    for image in &list.images {
         for (entry, held, revision) in remote(image) {
             if content(&held.components.join(&entry.path)).is_none() {
                 out.push(format!(
@@ -271,15 +527,33 @@ pub fn unhashable(images: &[crate::model::image::Image]) -> Vec<String> {
     out
 }
 
-pub fn unlocked(root: &Path, images: &[crate::model::image::Image]) -> Vec<String> {
+pub fn unlocked(root: &Path, list: &crate::model::image::List) -> Vec<String> {
     let held = Lock::read(root);
-    let now = of(images);
-    let mut out = unhashable(images);
+    let now = of(list, &held, &[]);
+    let mut out = unhashable(list);
+    for plugin in &now.plugins {
+        if held.plugin(plugin.library.as_deref(), &plugin.name) != Some(plugin) {
+            out.push(format!(
+                "{FILE} does not record plugin `{}` from {}{} as it is now; `buildc generate` records it",
+                plugin.name,
+                crate::resolve::library::plugin_source(
+                    plugin.library.as_deref(),
+                    list.root_library.as_deref()
+                ),
+                plugin.at()
+            ));
+        }
+    }
+    for enabled in &list.plugins {
+        if let Some((said, help)) = enabled.refusal() {
+            out.push(format!("{said}; {help}"));
+        }
+    }
     for (build, entries) in &now.builds {
         for entry in entries {
             if held.find(build, &entry.library, &entry.path, entry.pin.as_deref()) != Some(entry) {
                 out.push(format!(
-                    "`{build}` reads `{}` from `{}` at {}, which {FILE} does not record; `buildc \
+                    "{FILE} does not record `{}` that `{build}` reads from `{}` at {}; `buildc \
                      generate` records it",
                     entry.path,
                     entry.library,
@@ -346,13 +620,13 @@ pub fn moved(root: &Path, list: &crate::model::image::List) -> Vec<String> {
         out.push(match &tag {
             Some(tag) => format!(
                 "`{library}` is locked at {} for `pin=\"{tag}\"`, and the tag is at {} at the \
-                 remote; `buildc generate` moves the components that pin it",
+                 remote; `buildc update` moves the components that pin it",
                 crate::said(&dedup(&locked)),
                 short(&remote)
             ),
             None => format!(
                 "`{library}` is locked at {}, and its `{selector}` is at {} at the remote; `buildc \
-                 generate` moves the unpinned components",
+                 update` moves the unpinned components",
                 crate::said(&dedup(&locked)),
                 short(&remote)
             ),
@@ -494,5 +768,79 @@ mod tests {
         );
         assert_eq!(Lock::read(&root).builds["w"], Vec::new());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_local_plugin_entry_reads_back_with_its_digest_and_without_a_commit() {
+        let root =
+            std::env::temp_dir().join(format!("buildc-repo-lock-local-{}", std::process::id()));
+        let digest = format!("sha256:{}", "1".repeat(64));
+        let pinned = format!("quay.io/example/qemu@sha256:{}", "2".repeat(64));
+        let lock = Lock {
+            plugins: vec![
+                LockedPlugin {
+                    name: "disk".into(),
+                    library: None,
+                    remote: None,
+                    images: vec![
+                        ("ghcr.io/me/disk:1".into(), Some(digest.clone())),
+                        (pinned.clone(), None),
+                    ],
+                    access: Vec::new(),
+                },
+                LockedPlugin {
+                    name: "vm".into(),
+                    library: Some("stable".into()),
+                    remote: Some(LockedRemote {
+                        source: "https://example.invalid/plugins".into(),
+                        commit: "a".repeat(40),
+                        content: "sha256:0".into(),
+                    }),
+                    images: Vec::new(),
+                    access: vec!["kvm".into(), "qemu: writes out/".into()],
+                },
+            ],
+            ..Lock::default()
+        };
+        lock.write(&root).unwrap();
+        let read = Lock::read(&root);
+        let mut issues = Issues::default();
+        check(&root, &mut issues);
+        let text = std::fs::read_to_string(root.join(FILE)).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(issues.is_empty(), "{}", issues.plain());
+        assert_eq!(read, lock, "{text}");
+        let local = read.plugin(None, "disk").unwrap();
+        assert_eq!(local.digest("ghcr.io/me/disk:1"), Some(digest));
+        assert_eq!(local.digest(&pinned), None);
+        assert_eq!(read.plugin(Some("stable"), "disk"), None);
+    }
+
+    #[test]
+    fn plugins_render_in_name_order_apart_and_each_is_found_by_its_library_and_name() {
+        let locked = |name: &str| LockedPlugin {
+            name: name.to_string(),
+            library: Some("stable".to_string()),
+            remote: Some(LockedRemote {
+                source: "https://example.invalid/plugins".to_string(),
+                commit: "a".repeat(40),
+                content: "sha256:0".to_string(),
+            }),
+            images: Vec::new(),
+            access: Vec::new(),
+        };
+        let lock = Lock {
+            plugins: vec![locked("vm"), locked("disk")],
+            ..Lock::default()
+        };
+        assert_eq!(lock.plugin(Some("stable"), "vm"), Some(&lock.plugins[0]));
+        assert_eq!(lock.plugin(Some("other"), "vm"), None);
+        let line = |name: &str| {
+            format!(
+                "plugin \"{name}\" library=\"stable\" source=\"https://example.invalid/plugins\" commit=\"{}\" content=\"sha256:0\"\n",
+                "a".repeat(40)
+            )
+        };
+        assert_eq!(lock.render(), format!("{}\n{}", line("disk"), line("vm")));
     }
 }

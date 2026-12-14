@@ -89,7 +89,7 @@ impl Why<'_> {
         let unagreed = &self.enabled.unagreed;
         if !unagreed.is_empty() {
             out.push(Part::Text(format!(
-                "repo.lock.kdl records no agreement to {}. `buildc update plugin {}` asks for it.",
+                "buildc.lock.kdl records no agreement to {}. `buildc update plugin {}` asks for it.",
                 crate::said(unagreed),
                 plugin.name
             )));
@@ -243,7 +243,7 @@ mod tests {
         };
         let said = why.markdown();
         assert!(
-            said.contains("repo.lock.kdl records no agreement to kvm and qemu: display."),
+            said.contains("buildc.lock.kdl records no agreement to kvm and qemu: display."),
             "{said}"
         );
         assert!(

@@ -40,7 +40,7 @@ fn named(list: &List, follow: &Follow) -> Result<(), Error> {
         ))),
         Follow::Plugin(name) if movable_plugins(list).contains(name) => Ok(()),
         Follow::Plugin(name) => Err(Error::Operation(format!(
-            "`plugins` in repo.kdl enables no remote plugin `{name}` and no local plugin `{name}` that names an image by its tag"
+            "`plugins` in buildc.kdl enables no remote plugin `{name}` and no local plugin `{name}` that names an image by its tag"
         ))),
     }
 }

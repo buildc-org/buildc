@@ -9,7 +9,7 @@ fn unprovided(dir: &str, line: &str) -> PathBuf {
             .expect("the test target directory is writable");
     }
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"After\"\nbuilds { ordered }\n",
     )
     .expect("the test target directory is writable");
@@ -102,7 +102,7 @@ fn shipped_policy_orders_a_component_after_the_mac_that_installs_it() {
     std::fs::create_dir_all(root.join("components/apparmor")).unwrap();
     std::fs::create_dir_all(root.join("components/yubikey/apparmor")).unwrap();
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"Mac\"\nbuilds { mac }\n",
     )
     .unwrap();
@@ -169,7 +169,7 @@ fn a_capability_conflicts_only_where_a_provider_declares_it_exclusive() {
         std::fs::create_dir_all(root.join("components").join(component)).unwrap();
     }
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"Two\"\nbuilds { image }\n",
     )
     .unwrap();
@@ -235,7 +235,7 @@ fn written_on(name: &str, base: &str, components: &str, manifests: &[(&str, &str
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("the test repository is writable");
-    std::fs::write(root.join("repo.kdl"), CHECKED_REPO).expect("the test repository is writable");
+    std::fs::write(root.join("buildc.kdl"), CHECKED_REPO).expect("the test repository is writable");
     write_image(
         &root,
         "checked",
@@ -1738,7 +1738,7 @@ fn a_base_reached_through_a_pinned_intermediate_reads_the_pinned_revision() {
         let tree = buildc::collection::seed(&root, REMOTE, selector, commit)
             .expect("the test cache is writable");
         std::fs::write(
-            tree.join("repo.kdl"),
+            tree.join("buildc.kdl"),
             "schema-version 1\nname \"Upstream\"\n",
         )
         .expect("the test cache is writable");
@@ -1795,7 +1795,7 @@ fn a_component_that_lists_an_image_component_reaches_its_base() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("components")).expect("the test repository is writable");
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"Checked\"\nbuilds { dev }\n",
     )
     .expect("the test repository is writable");
@@ -1949,7 +1949,7 @@ fn a_component_with_its_own_base_builds_in_it() {
     std::fs::create_dir_all(root.join("components/derived"))
         .expect("the test repository is writable");
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"Checked\"\nbuilds { derived }\n",
     )
     .expect("the test repository is writable");
@@ -2301,7 +2301,7 @@ fn a_component_path_option_in_a_root_file_is_refused() {
     std::fs::create_dir_all(root.join("components/alpha"))
         .expect("the test repository is writable");
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"Root\"\nbuilds { root \"./root\" }\n",
     )
     .expect("the test repository is writable");
@@ -3050,7 +3050,7 @@ fn generated(root: &std::path::Path) -> String {
 fn the_generated_build_job_follows_the_declared_backend() {
     let root = written("backend-buildx", "", &[]);
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"Checked\"\nbuilds default=\"checked\" { checked }\nbackend \"buildx\"\ngithub {\n    workflows {\n        image-build\n    }\n}\n",
     )
     .expect("the test repository is writable");
@@ -3080,7 +3080,7 @@ fn a_uki_seal_under_a_buildx_backend_is_refused() {
     )
     .expect("the test repository is writable");
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"Checked\"\nbuilds default=\"checked\" { checked }\nbackend \"buildx\"\n",
     )
     .expect("the test repository is writable");
@@ -3872,7 +3872,7 @@ fn the_finalize_layer_carries_the_image_id_and_no_os_release_field() {
 fn reference_repo(name: &str, repo: &str, entry: &str, manifest: &str) -> std::path::PathBuf {
     let root = written(name, entry, &[("stamp", manifest)]);
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\n{repo}"),
     )
     .expect("the test repository is writable");
@@ -4003,7 +4003,7 @@ fn a_variant_that_reads_the_repository_url_is_refused() {
 fn a_base_entry_option_reads_the_repository_url() {
     let root = written("base-entry-reference", "", &[]);
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nbase-url \"https://example.org/checked\"\n",
     )
     .expect("the test repository is writable");
@@ -4317,7 +4317,7 @@ fn a_base_version_tracker_of_its_own_reaches_renovate() {
     )
     .expect("the test repository is writable");
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nrenovate {\n    timezone \"UTC\"\n}\n",
     )
     .expect("the test repository is writable");
@@ -4542,7 +4542,7 @@ fn a_pin_on_an_inline_definition_in_a_component_is_refused() {
 fn an_inline_provider_answers_only_its_own_image() {
     let root = written("inline-scope", "", &[("needs", "requires \"tool\"")]);
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nbuilds {\n    a\n    b\n}\n",
     )
     .expect("the test repository is writable");
@@ -4778,10 +4778,10 @@ fn a_changed_pin_url_does_not_reuse_the_committed_datastream() {
 #[test]
 fn an_enforced_audit_refuses_a_clone_that_names_no_commit_at_generate() {
     let root = conforming("clone-enforced");
-    let repo = root.join("repo.kdl");
-    let text = std::fs::read_to_string(&repo).expect("repo.kdl reads");
+    let repo = root.join("buildc.kdl");
+    let text = std::fs::read_to_string(&repo).expect("buildc.kdl reads");
     std::fs::write(&repo, format!("{text}\naudit {{\n    enforce #true\n}}\n"))
-        .expect("repo.kdl writes");
+        .expect("buildc.kdl writes");
     let manifest = root.join("components/core/shared/component.kdl");
     let text = std::fs::read_to_string(&manifest).expect("the fixture file reads");
     std::fs::write(
@@ -4832,7 +4832,7 @@ fn with_libraries(name: &str, repo: &str, image: &str, files: &[(&str, &str)]) -
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("components")).expect("the test repository is writable");
-    std::fs::write(root.join("repo.kdl"), repo).expect("the test repository is writable");
+    std::fs::write(root.join("buildc.kdl"), repo).expect("the test repository is writable");
     std::fs::write(
         root.join("components/checked.kdl"),
         format!("schema-version 1\n{image}"),
@@ -5532,7 +5532,7 @@ fn a_remote_library_component_loads_from_its_cache() {
     std::fs::create_dir_all(cache.join("components/podman"))
         .expect("the test repository is writable");
     std::fs::write(
-        cache.join("repo.kdl"),
+        cache.join("buildc.kdl"),
         "schema-version 1\nname \"Upstream\"\n",
     )
     .expect("the test repository is writable");
@@ -5565,7 +5565,7 @@ fn remote_at(root: &std::path::Path, selector: &str, mark: char) -> String {
     let cache = buildc::collection::seed(root, REMOTE, selector, &commit)
         .expect("the source key is computed");
     std::fs::write(
-        cache.join("repo.kdl"),
+        cache.join("buildc.kdl"),
         "schema-version 1\nname \"Upstream\"\n",
     )
     .expect("the test repository is writable");
@@ -5609,7 +5609,7 @@ fn with_no_local_block_the_repository_is_the_default_for_a_remote_referrer() {
     ] {
         let cache = buildc::collection::seed(&root, url, "HEAD", &"a".repeat(40))
             .expect("the source key is computed");
-        std::fs::write(cache.join("repo.kdl"), "schema-version 1\n")
+        std::fs::write(cache.join("buildc.kdl"), "schema-version 1\n")
             .expect("the test repository is writable");
         std::fs::create_dir_all(cache.join("components").join(path))
             .expect("the test repository is writable");
@@ -5983,14 +5983,14 @@ fn update_reads_the_branch_of_a_library_again_and_moves_an_unpinned_component() 
     std::fs::create_dir_all(upstream.join("components/podman"))
         .expect("the test repository is writable");
     std::fs::write(
-        upstream.join("repo.kdl"),
+        upstream.join("buildc.kdl"),
         "schema-version 1\nname \"Upstream\"\n",
     )
     .expect("the test repository is writable");
     git(&upstream, &["init", "--quiet", "--initial-branch=main"]);
     podman_commit(&upstream, "a");
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    remote {\n        stable { source \"upstream\"; version \"main\" }\n    }\n}\n",
     )
     .expect("the test repository is writable");
@@ -6015,7 +6015,7 @@ fn check_names_a_tag_pin_that_moved_and_leaves_it_out_of_the_version() {
     std::fs::create_dir_all(upstream.join("components/podman"))
         .expect("the test repository is writable");
     std::fs::write(
-        upstream.join("repo.kdl"),
+        upstream.join("buildc.kdl"),
         "schema-version 1\nname \"Upstream\"\n",
     )
     .expect("the test repository is writable");
@@ -6024,7 +6024,7 @@ fn check_names_a_tag_pin_that_moved_and_leaves_it_out_of_the_version() {
     podman_commit(&upstream, "a");
     git(&upstream, &["tag", "v2"]);
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    remote {\n        stable { source \"upstream\"; version \"main\" }\n    }\n}\n",
     )
     .expect("the test repository is writable");
@@ -6602,7 +6602,7 @@ fn a_build_copies_every_remote_component_it_reads_and_no_path_needs_a_choice() {
 fn two_builds_at_different_commits_need_the_build_named() {
     let root = remote_repo("copy-two-builds", "    podman\n", &[]);
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked; other }}\nlibraries {{\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\n"),
     )
     .unwrap();
@@ -6954,7 +6954,7 @@ fn named_plugins_at(root: &std::path::Path, mark: char) -> String {
     let library = buildc::collection::seed(root, REMOTE, "v1", &"1".repeat(40))
         .expect("the source key is computed");
     std::fs::write(
-        library.join("repo.kdl"),
+        library.join("buildc.kdl"),
         format!("schema-version 1\nname \"Upstream\"\nlibrary {{\n    plugins \"{PLUGINS}\"\n}}\n"),
     )
     .expect("the test repository is writable");
@@ -7088,7 +7088,7 @@ fn update_holds_back_a_plugin_that_asks_for_more_access_until_the_user_agrees() 
 fn a_local_plugin_that_names_a_tag_is_locked_by_its_digest_and_update_moves_it() {
     let root = written("plugin-local-tag", "", &[]);
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         format!("{CHECKED_REPO}plugins {{\n    disk\n}}\n"),
     )
     .expect("the test repository is writable");
@@ -7160,7 +7160,7 @@ fn a_local_plugin_that_names_a_tag_is_locked_by_its_digest_and_update_moves_it()
     );
     let refused = unknown.problems.issues.plain();
     assert!(
-        refused.contains("repo.kdl enables no plugin `vm`"),
+        refused.contains("buildc.kdl enables no plugin `vm`"),
         "{refused}"
     );
     assert!(refused.contains("plugins: plugin:disk"), "{refused}");
@@ -7208,7 +7208,7 @@ fn a_remote_plugin_whose_access_the_lock_does_not_record_runs_no_hook() {
         .clone();
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        refused.contains("plugin `disk` asks for access that repo.lock.kdl does not record as"),
+        refused.contains("plugin `disk` asks for access that buildc.lock.kdl does not record as"),
         "{refused}"
     );
     assert!(
@@ -7234,7 +7234,7 @@ fn check_names_unagreed_access_of_a_remote_plugin_that_answers_no_hook() {
     let _ = std::fs::remove_dir_all(root);
     assert!(
         unlocked.iter().any(|line| line
-            == "plugin `disk` asks for access that repo.lock.kdl does not record as agreed: \
+            == "plugin `disk` asks for access that buildc.lock.kdl does not record as agreed: \
                 network; `buildc update plugin disk` shows the access and asks for agreement"),
         "{unlocked:?}"
     );
@@ -7304,7 +7304,7 @@ fn check_names_the_commit_of_a_remote_plugin_that_the_lock_does_not_record() {
     assert!(
         unlocked.iter().any(|line| {
             line.starts_with(
-            "repo.lock.kdl does not record plugin `disk` from `stable` at aaaaaaaaaaaa as it is now"
+            "buildc.lock.kdl does not record plugin `disk` from `stable` at aaaaaaaaaaaa as it is now"
         )
         }),
         "{unlocked:?}"
@@ -7315,7 +7315,7 @@ fn check_names_the_commit_of_a_remote_plugin_that_the_lock_does_not_record() {
 fn a_local_plugin_that_names_no_tag_gets_no_lock_entry() {
     let root = written("lock-local-untagged", "", &[]);
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         format!("{CHECKED_REPO}plugins {{\n    disk\n}}\n"),
     )
     .expect("the test repository is writable");
@@ -7335,7 +7335,7 @@ fn a_local_plugin_that_names_no_tag_gets_no_lock_entry() {
 fn update_plugin_refuses_a_local_plugin_that_names_no_tag() {
     let root = written("update-local-untagged", "", &[]);
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         format!("{CHECKED_REPO}plugins {{\n    disk\n}}\n"),
     )
     .expect("the test repository is writable");
@@ -7355,12 +7355,12 @@ fn update_plugin_refuses_a_local_plugin_that_names_no_tag() {
 }
 
 #[test]
-fn update_plugin_refuses_a_plugin_that_repo_kdl_does_not_enable() {
+fn update_plugin_refuses_a_plugin_that_buildc_kdl_does_not_enable() {
     let root = plugin_repo("update-unknown-plugin");
     named_plugins_at(&root, 'a');
     let refused = update(&root, buildc::command::Verb::UpdatePlugin, &["vm"], false);
     let _ = std::fs::remove_dir_all(root);
-    let refused = refused.expect_err("repo.kdl enables no plugin `vm`");
+    let refused = refused.expect_err("buildc.kdl enables no plugin `vm`");
     assert!(
         refused.contains("enables no remote plugin `vm`"),
         "{refused}"
@@ -7423,7 +7423,7 @@ fn disk_backends(plugins: &std::path::Path, parent: &str, bootc: &str) {
 
 fn local_disk(name: &str, repo: &str, parent: &str, bootc: &str) -> (PathBuf, String) {
     let root = written(name, "", &[]);
-    std::fs::write(root.join("repo.kdl"), format!("{CHECKED_REPO}{repo}"))
+    std::fs::write(root.join("buildc.kdl"), format!("{CHECKED_REPO}{repo}"))
         .expect("the test repository is writable");
     disk_backends(&root.join("plugins"), parent, bootc);
     let said = problems(&root);
@@ -7431,7 +7431,7 @@ fn local_disk(name: &str, repo: &str, parent: &str, bootc: &str) -> (PathBuf, St
 }
 
 #[test]
-fn a_backend_plugin_loads_and_repo_kdl_sets_the_option_that_picks_its_backend() {
+fn a_backend_plugin_loads_and_buildc_kdl_sets_the_option_that_picks_its_backend() {
     let (root, said) = local_disk(
         "plugin-backends",
         "plugins {\n    disk {\n        qcow2 \"image-builder\"\n    }\n}\n",
@@ -7459,7 +7459,7 @@ fn a_backend_plugin_loads_and_repo_kdl_sets_the_option_that_picks_its_backend() 
 }
 
 #[test]
-fn check_refuses_a_private_backend_that_repo_kdl_names_and_a_setting_that_its_node_passes() {
+fn check_refuses_a_private_backend_that_buildc_kdl_names_and_a_setting_that_its_node_passes() {
     let private = local_disk(
         "plugin-backend-private",
         "plugins {\n    disk {\n        bootc\n    }\n}\n",
@@ -7477,7 +7477,7 @@ fn check_refuses_a_private_backend_that_repo_kdl_names_and_a_setting_that_its_no
     assert!(
         private
             .1
-            .contains("child `bootc` of plugin `disk` is private and repo.kdl cannot name it"),
+            .contains("child `bootc` of plugin `disk` is private and buildc.kdl cannot name it"),
         "{}",
         private.1
     );
@@ -7532,7 +7532,7 @@ fn check_refuses_a_backend_that_reads_a_placeholder_it_does_not_declare() {
 }
 
 #[test]
-fn repo_kdl_sets_an_option_of_a_child_that_no_selection_reaches() {
+fn buildc_kdl_sets_an_option_of_a_child_that_no_selection_reaches() {
     let (root, _) = local_disk(
         "plugin-extension-option",
         "plugins {\n    disk {\n        extra {\n            type \"raw\"\n        }\n    }\n}\n",
@@ -7636,7 +7636,7 @@ fn check_refuses_a_selection_node_that_its_command_cannot_serve() {
 
 fn local_vm(name: &str, repo: &str, gpu: &str) -> (PathBuf, String, buildc::model::image::List) {
     let root = written(name, "", &[]);
-    std::fs::write(root.join("repo.kdl"), format!("{CHECKED_REPO}{repo}"))
+    std::fs::write(root.join("buildc.kdl"), format!("{CHECKED_REPO}{repo}"))
         .expect("the test repository is writable");
     let write = |path: &str, text: &str| {
         let file = root.join("plugins").join(path);
@@ -7829,7 +7829,7 @@ fn agreed() -> buildc::dispatch::Flags {
 }
 
 fn repo_text(root: &std::path::Path) -> String {
-    std::fs::read_to_string(root.join("repo.kdl")).expect("the test repository is readable")
+    std::fs::read_to_string(root.join("buildc.kdl")).expect("the test repository is readable")
 }
 
 #[test]
@@ -7860,7 +7860,7 @@ fn add_plugin_writes_the_library_and_the_version_and_locks_the_plugin() {
 }
 
 #[test]
-fn add_plugin_leaves_repo_kdl_as_it_was_when_the_node_adds_a_problem() {
+fn add_plugin_leaves_buildc_kdl_as_it_was_when_the_node_adds_a_problem() {
     let root = plugin_library_repo("add-plugin-clash");
     let commit = named_plugins_at(&root, 'a');
     let plugins = buildc::collection::cache_path(&root, PLUGINS, &commit).expect("the key hashes");
@@ -7883,7 +7883,7 @@ fn add_plugin_leaves_repo_kdl_as_it_was_when_the_node_adds_a_problem() {
     let after = repo_text(&root);
     let _ = std::fs::remove_dir_all(root);
     let refused = refused.expect("the command refuses");
-    assert!(refused.contains("repo.kdl stays unchanged"), "{refused}");
+    assert!(refused.contains("buildc.kdl stays unchanged"), "{refused}");
     assert_eq!(before, after);
 }
 
@@ -8104,7 +8104,7 @@ fn add_plugin_enables_the_library_that_the_user_chose_for_a_shared_name() {
 }
 
 #[test]
-fn add_plugin_without_a_name_offers_only_the_plugins_of_the_named_library_that_repo_kdl_does_not_enable(
+fn add_plugin_without_a_name_offers_only_the_plugins_of_the_named_library_that_buildc_kdl_does_not_enable(
 ) {
     let root = with_libraries("add-plugin-offers", &two_libraries(""), BASE, &[]);
     local_plugin(&root, "tools", "disk", "");

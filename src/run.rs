@@ -433,11 +433,11 @@ fn why_report(command: Command, list: &List, given: Option<&str>, issues: &mut I
                 .collect();
             issues.push(
                 Issue::new(
-                    format!("repo.kdl enables no plugin `{name}`"),
+                    format!("buildc.kdl enables no plugin `{name}`"),
                     &list.repo_src,
                 )
                 .help(match enabled.is_empty() {
-                    true => "`plugins` in repo.kdl enables no plugin yet".to_string(),
+                    true => "`plugins` in buildc.kdl enables no plugin yet".to_string(),
                     false => format!("plugins: {}", enabled.join(", ")),
                 }),
             );

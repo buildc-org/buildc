@@ -274,7 +274,7 @@ pub fn run_argv(tool: Tool, launch: &Launch, host: &Host) -> Result<Vec<String>,
         (Some(image), _) | (None, Some(image)) => image,
         (None, None) => {
             return Err(format!(
-                "plugin `{}` names `{}` by its tag and repo.lock.kdl records no digest for it; `buildc generate` records it",
+                "plugin `{}` names `{}` by its tag and buildc.lock.kdl records no digest for it; `buildc generate` records it",
                 launch.plugin.name, run.image
             ))
         }

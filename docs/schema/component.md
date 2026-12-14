@@ -4,7 +4,7 @@
 
 Location: `components/<name>.kdl`, or `components/<name>/component.kdl` in the directory of the component. A `<name>.kdl` file at the repository root is a component when `builds` names it as `./<name>` or another root file reaches it as `"./<name>"`.
 
-A component's name is its path. A directory that holds `component.kdl` is named by the directory and a `<name>.kdl` file is named by the file without `.kdl`. The directory `<name>/` holds the component's content wherever the manifest lives. A component that another component defines inline is named by the path that lists it. An image is a component that a build in `repo.kdl` names.
+A component's name is its path. A directory that holds `component.kdl` is named by the directory and a `<name>.kdl` file is named by the file without `.kdl`. The directory `<name>/` holds the component's content wherever the manifest lives. A component that another component defines inline is named by the path that lists it. An image is a component that a build in `buildc.kdl` names.
 
 ```kdl
 schema-version 1
@@ -64,7 +64,7 @@ description "Traditional CLI utilities"
 
 ## `schema-version` (required)
 
-The number states the release the file is written against. `buildc` reports a file whose number differs from the one `repo.kdl` declares, and it reports a file that carries none.
+The number states the release the file is written against. `buildc` reports a file whose number differs from the one `buildc.kdl` declares, and it reports a file that carries none.
 
 ```kdl
 schema-version 1
@@ -73,7 +73,7 @@ schema-version 1
 Accepts: *number*
 
 > [!NOTE]
-> A file cannot declare a schema newer than `repo.kdl`.
+> A file cannot declare a schema newer than `buildc.kdl`.
 >
 > Every command that writes a new schema file declares the current version. `buildc` never changes the schema version.
 
@@ -1016,7 +1016,7 @@ Accepts: {&nbsp;[fields](#permissions-scripts-fields)&nbsp;}
 
 #### `network` (optional)
 
-Only a `strict` script rule in `repo.kdl` reads the value.
+Only a `strict` script rule in `buildc.kdl` reads the value.
 
 ```kdl
 permissions {

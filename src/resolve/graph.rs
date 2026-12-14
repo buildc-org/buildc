@@ -106,7 +106,7 @@ fn same_key(capability: &str, providers: &[&Component]) -> bool {
 fn nowhere(index: &Index, capability: &str, image: &Image) -> String {
     let next = match index.sourced() {
         true => "`buildc add component` lists what the declared libraries provide",
-        false => "repo.kdl declares no `libraries`, so there is no library to add one from",
+        false => "buildc.kdl declares no `libraries`, so there is no library to add one from",
     };
     let base = match &image.base {
         Some(base) => format!("the base `{}`", base.path),
@@ -528,7 +528,7 @@ pub(crate) fn plugin_satisfied_by(index: &Index, required: &str) -> String {
     };
     match found.as_slice() {
         [] => format!(
-            "no declared library holds a plugin that provides `{required}`; enable one under `plugins` in repo.kdl"
+            "no declared library holds a plugin that provides `{required}`; enable one under `plugins` in buildc.kdl"
         ),
         [one] => format!(
             "plugin {} provides it; `buildc add plugin {}` enables it",

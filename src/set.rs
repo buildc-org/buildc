@@ -295,7 +295,7 @@ fn kind_of(root: &Path, source: &str) -> Kind {
     }
 }
 
-/// The library's own `repo.kdl` names it. A URL with no such name takes its owner segment.
+/// The library's own `buildc.kdl` names it. A URL with no such name takes its owner segment.
 fn derived_name(root: &Path, source: &str) -> Option<String> {
     let tree = match source.contains("://") {
         true => crate::collection::resolve(root, source, "HEAD")
@@ -1015,7 +1015,7 @@ mod tests {
         crate::init::put(&root.join(layout::REPO_FILE), "schema-version 1\n").unwrap();
         crate::init::put(&root.join("shared/a/component.kdl"), "").unwrap();
         crate::init::put(&root.join("loose/a/component.kdl"), "").unwrap();
-        crate::init::put(&root.join("named/repo.kdl"), "name \"Team Library\"\n").unwrap();
+        crate::init::put(&root.join("named/buildc.kdl"), "name \"Team Library\"\n").unwrap();
         std::fs::create_dir_all(root.join("components")).unwrap();
         git(&root, &["init", "--quiet"]);
         git(&root, &["add", "shared"]);
@@ -1311,7 +1311,7 @@ mod tests {
         let root = claims_repo(
             "listed",
             &[
-                ("repo.kdl", "schema-version 1\n\nbuilds {\n    one\n}\n"),
+                ("buildc.kdl", "schema-version 1\n\nbuilds {\n    one\n}\n"),
                 ("components/one.kdl", &build_on("fedora")),
             ],
         );
@@ -1329,7 +1329,7 @@ mod tests {
             "other",
             &[
                 (
-                    "repo.kdl",
+                    "buildc.kdl",
                     "schema-version 1\n\nbuilds {\n    one\n    two\n}\n",
                 ),
                 ("components/one.kdl", &build_on("fedora")),
@@ -1352,7 +1352,7 @@ mod tests {
         let root = claims_repo(
             "yields",
             &[
-                ("repo.kdl", "schema-version 1\n\nbuilds {\n    one\n    two\n}\n"),
+                ("buildc.kdl", "schema-version 1\n\nbuilds {\n    one\n    two\n}\n"),
                 ("components/one.kdl", &build_on("fedora")),
                 ("components/two.kdl", &build_on("alma")),
                 (
@@ -1396,7 +1396,7 @@ mod tests {
             "disagree",
             &[
                 (
-                    "repo.kdl",
+                    "buildc.kdl",
                     "schema-version 1\n\nbuilds {\n    one\n    two\n}\n",
                 ),
                 ("components/one.kdl", &build_on("fedora")),

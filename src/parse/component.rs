@@ -406,7 +406,7 @@ const BASE_SCAP_CONTENT: Node = Node::new("scap-content",
 
 #[rustfmt::skip]
 pub const COMPONENT: Node = Node::new("component",
-    "A component declares what it builds on, what it needs and what it installs.").about("A component's name is its path. A directory that holds `component.kdl` is named by the directory and a `<name>.kdl` file is named by the file without `.kdl`. The directory `<name>/` holds the component's content wherever the manifest lives. A component that another component defines inline is named by the path that lists it. An image is a component that a build in `repo.kdl` names.").scaffolds(&["schema-version", "description"])
+    "A component declares what it builds on, what it needs and what it installs.").about("A component's name is its path. A directory that holds `component.kdl` is named by the directory and a `<name>.kdl` file is named by the file without `.kdl`. The directory `<name>/` holds the component's content wherever the manifest lives. A component that another component defines inline is named by the path that lists it. An image is a component that a build in `buildc.kdl` names.").scaffolds(&["schema-version", "description"])
     .children(&[
         FILE_SCHEMA_VERSION,
         Node::new("description", "One line that names the component in the resolved build summary. On a component that a build's tree reaches, it is also the OCI label `org.opencontainers.image.description`.").example("\"Traditional CLI utilities\"")
@@ -604,7 +604,7 @@ pub const COMPONENT: Node = Node::new("component",
                         "`scripts { network #true }`, or omit the block"))
                     .children(&[
                         Node::new("network", "Whether the script step reaches the network.")
-                            .about("Only a `strict` script rule in `repo.kdl` reads the value.")
+                            .about("Only a `strict` script rule in `buildc.kdl` reads the value.")
                             .example("#true")
                             .arg(Arg::Bool, Say::new("`network` needs #true or #false", "not a boolean",
                                 "`network #true` declares that the script step reaches the network"))
@@ -1509,7 +1509,7 @@ impl Component {
                     )
                     .at(*span, "not the component a build names")
                     .help(format!(
-                        "move `{name}` to the component that `builds` in repo.kdl names"
+                        "move `{name}` to the component that `builds` in buildc.kdl names"
                     )),
                 );
             }
@@ -1780,7 +1780,7 @@ impl Component {
             present,
             RepoSchema {
                 version: Some(crate::model::image::SCHEMA_VERSION),
-                src: &Source::new("repo.kdl", "schema-version 1\n"),
+                src: &Source::new("buildc.kdl", "schema-version 1\n"),
             },
             issues,
         )
@@ -2431,7 +2431,7 @@ impl Component {
                         "`{name}` belongs in the `base` block, as `base \"<image reference>\" {{ {name} \"…\" }}`"
                     )
                 }
-                "id" => "the build name in `repo.kdl` is the image's published name".to_string(),
+                "id" => "the build name in `buildc.kdl` is the image's published name".to_string(),
                 "name" | "pretty-name" | "url" | "issues-url" => format!(
                     "the os-release fields are options of the `os-release` component; list \
                      `os-release` in the image and set {} in its block",

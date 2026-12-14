@@ -2,7 +2,7 @@
 source: tests/golden/harness.rs
 ---
   x `deb` declares an install block, and nothing in the image provides `bootc`
-   ,-[tests/repos/media-recipe/repo.kdl:5:9]
+   ,-[tests/repos/media-recipe/buildc.kdl:5:9]
  4 |     deb {
  5 |         install {
    :         ^^^|^^^

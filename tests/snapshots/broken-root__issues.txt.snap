@@ -2,7 +2,7 @@
 source: tests/golden/harness.rs
 ---
   x build `same` is declared twice
-   ,-[tests/repos/broken-root/repo.kdl:5:5]
+   ,-[tests/repos/broken-root/buildc.kdl:5:5]
  4 | builds {
  5 |     same
    :     ^^|^

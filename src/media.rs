@@ -198,7 +198,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-media-recipe-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for file in [
-            "repo.kdl",
+            "buildc.kdl",
             "components/deb.kdl",
             "components/core/luks/component.kdl",
             "components/base-image/debian-forky/component.kdl",

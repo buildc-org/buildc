@@ -3,7 +3,7 @@ source: tests/golden/harness.rs
 ---
   x `debian` declares an install block, and nothing in the image provides
   | `bootc`
-   ,-[tests/repos/deb-families/repo.kdl:6:9]
+   ,-[tests/repos/deb-families/buildc.kdl:6:9]
  5 |     debian {
  6 |         install {
    :         ^^^|^^^
@@ -15,7 +15,7 @@ source: tests/golden/harness.rs
 
   x `forky` declares an install block, and nothing in the image provides
   | `bootc`
-    ,-[tests/repos/deb-families/repo.kdl:12:9]
+    ,-[tests/repos/deb-families/buildc.kdl:12:9]
  11 |     forky {
  12 |         install {
     :         ^^^|^^^
@@ -27,7 +27,7 @@ source: tests/golden/harness.rs
 
   x `ubuntu` declares an install block, and nothing in the image provides
   | `bootc`
-    ,-[tests/repos/deb-families/repo.kdl:17:9]
+    ,-[tests/repos/deb-families/buildc.kdl:17:9]
  16 |     ubuntu {
  17 |         install {
     :         ^^^|^^^

@@ -1224,7 +1224,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-check-content-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nname \"Example\"\n",
         )
         .unwrap();

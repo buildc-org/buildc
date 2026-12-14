@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           branch="update-components"
           title="chore(components): move the remote components to their library versions"
-          if [ -z "$(git status --porcelain -- repo.lock.kdl generated .github)" ]; then
+          if [ -z "$(git status --porcelain -- buildc.lock.kdl generated .github)" ]; then
             echo "Every locked component matches its library version."
             exit 0
           fi
@@ -49,11 +49,11 @@ jobs:
           paths=(generated .github)
           # git add refuses a pathspec that matches no file.
           # A lock that git tracks still matches after it is deleted.
-          if [ -e repo.lock.kdl ] || git ls-files --error-unmatch -- repo.lock.kdl > /dev/null 2>&1; then
-            paths+=(repo.lock.kdl)
+          if [ -e buildc.lock.kdl ] || git ls-files --error-unmatch -- buildc.lock.kdl > /dev/null 2>&1; then
+            paths+=(buildc.lock.kdl)
           fi
           git add -A -- "${paths[@]}"
-          git diff --cached -- repo.lock.kdl > "$RUNNER_TEMP/lock.diff"
+          git diff --cached -- buildc.lock.kdl > "$RUNNER_TEMP/lock.diff"
           git commit -m "$title"
           git push -f origin "$branch"
           {

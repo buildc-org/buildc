@@ -2,7 +2,7 @@
 source: tests/golden/harness.rs
 ---
   x `Not An Id` is not a build name
-   ,-[tests/repos/broken-image/repo.kdl:5:5]
+   ,-[tests/repos/broken-image/buildc.kdl:5:5]
  4 | builds {
  5 |     "Not An Id"
    :     ^^^^^|^^^^^

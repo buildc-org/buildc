@@ -27,7 +27,7 @@ const VALUE_DESCRIPTION: Node = Node::new("description", "What the value sets.")
 
 #[rustfmt::skip]
 const CHOICES: Node = Node::new("choices", "The values that the option or the argument accepts.")
-    .about("`buildc check` refuses a default or a `repo.kdl` value outside the list. A plugin \
+    .about("`buildc check` refuses a default or a `buildc.kdl` value outside the list. A plugin \
         command refuses a value outside the list when the user gives it. A `list` checks each \
         of its values. A `bool` takes no `choices`.")
     .example("\"json\" \"text\" \"yaml\"")
@@ -44,7 +44,7 @@ const VALUE_TYPE: Prop = Prop { name: "type", kind: Kind::One(&["string", "bool"
 
 #[rustfmt::skip]
 const FROM: Prop = Prop { name: "from", kind: Kind::One(&["builds"]),
-    desc: "Where the accepted values come from. `builds` offers the builds that `repo.kdl` declares.",
+    desc: "Where the accepted values come from. `builds` offers the builds that `buildc.kdl` declares.",
     say: Say::new("`{}` is not a source of values", "not a source", "`from` takes `builds`"),
     missing: Say::NONE };
 
@@ -107,7 +107,7 @@ const EXEC: Prop = Prop { name: "exec", kind: Kind::Str,
 
 #[rustfmt::skip]
 const SELECTION: Node = Node::new("", "A node whose name is one `{<option>}` segment runs the backend child that the option names.")
-    .about("The parent option names the child for this call. `repo.kdl` sets the option. \
+    .about("The parent option names the child for this call. `buildc.kdl` sets the option. \
         `--backend=<child>` sets it for one call. A property names an argument of \
         the command and the value that a call gives it for the node to serve the call. A node \
         with no property serves every call of its command. Each child node in the block sets an \
@@ -118,7 +118,7 @@ const SELECTION: Node = Node::new("", "A node whose name is one `{<option>}` seg
     .props(&[], Say::NONE)
     .children(&[], Say::NONE)
     .notes(&[
-        "A backend child declares no `hooks`, and `repo.kdl` neither names it nor sets its options.",
+        "A backend child declares no `hooks`, and `buildc.kdl` neither names it nor sets its options.",
         "`buildc check` refuses two nodes that one call can meet, an option value that names no \
          child folder, and a value that a backend's option does not accept.",
     ]);
@@ -155,7 +155,7 @@ const RUN: Node = Node::new("run", "The image that the plugin runs in and the ex
     .once("")
     .children(&[
         Node::new("image", "The image that the container runs.")
-            .about("The reference names a tag or a digest. `repo.lock.kdl` records the digest of a tag, and every run uses that digest. `{target-image}` runs the image of the build that the command names.")
+            .about("The reference names a tag or a digest. `buildc.lock.kdl` records the digest of a tag, and every run uses that digest. `{target-image}` runs the image of the build that the command names.")
             .example("\"ghcr.io/example/tool:1\"")
             .arg(Arg::Str, Say::new("`image` needs a reference", "no image given",
                 "`image \"<name>:<tag>\"` or `image \"<name>@sha256:<digest>\"`"))
@@ -214,7 +214,7 @@ const ACCESS: Node = Node::new("access", "What the container of the plugin gets.
          `privileged` and `secret`"));
 
 #[rustfmt::skip]
-const PLUGIN_OPTION: Node = Node::new("option", "One value that `repo.kdl` can set on the plugin.")
+const PLUGIN_OPTION: Node = Node::new("option", "One value that `buildc.kdl` can set on the plugin.")
     .about("The value reaches the container as `OPT_<NAME>`. `<NAME>` is the option name in upper \
         case with each dash as an underscore. An option of a child plugin reaches it as \
         `OPT_<CHILD>_<NAME>`.")
@@ -230,8 +230,8 @@ const PLUGIN_OPTION: Node = Node::new("option", "One value that `repo.kdl` can s
         "an option carries `type` and `env` and holds every other field as a child node"))
     .children(&[
         VALUE_DESCRIPTION,
-        Node::new("default", "The value that the plugin takes when `repo.kdl` sets none.")
-            .about("Every option that `repo.kdl` can set declares one. A backend's option may \
+        Node::new("default", "The value that the plugin takes when `buildc.kdl` sets none.")
+            .about("Every option that `buildc.kdl` can set declares one. A backend's option may \
                 omit it because the selection node of its parent passes the value.")
             .example("\"60\"")
             .arg(Arg::Strs, Say::NONE)
@@ -245,7 +245,7 @@ const ENABLED: Node = Node::new("", "One plugin to enable, named by its director
     .about("A block under the plugin enables the plugin and the children that the block names. If the \
         block names no child, then every child that extends the plugin is enabled. A dotted name \
         such as `parent.child` enables the child alone, as a dotted component path lists the child \
-        alone. `repo.kdl` never names a private child because the plugin reaches it through its own \
+        alone. `buildc.kdl` never names a private child because the plugin reaches it through its own \
         options. A child node with a value sets an option of the plugin or of the child that \
         holds the node.")
     .example("plugin-name version=\"0.1.0\"")
@@ -325,8 +325,8 @@ pub const PLUGIN: Node = Node::new("plugin",
             .arg(Arg::Strs, Say::new("`requires` needs a capability name", "nothing named",
                 "`requires \"plugin:other\"`")),
         Node::new("private", "Marks a child plugin that only its parent reaches.")
-            .about("A selection node of the parent runs a private child as a backend. `repo.kdl` \
-                cannot name it. A child without `private` may be named in `repo.kdl`.")
+            .about("A selection node of the parent runs a private child as a backend. `buildc.kdl` \
+                cannot name it. A child without `private` may be named in `buildc.kdl`.")
             .arg(Arg::None, Say::new("`private` takes no value", "unexpected value", "write `private` alone"))
             .once(""),
         PLUGIN_OPTION,
@@ -594,7 +594,7 @@ fn private_of(
             issues.push(
                 Issue::new(format!("plugin `{name}` is at the top of its directory and declares `private`"), src)
                     .at(node.name().span(), "on a top plugin")
-                    .help("only `repo.kdl` reaches the plugin at the top of its directory; `private` marks a child that only its parent reaches"),
+                    .help("only `buildc.kdl` reaches the plugin at the top of its directory; `private` marks a child that only its parent reaches"),
             );
             false
         }
@@ -792,7 +792,7 @@ fn backends_fit(plugin: &Plugin, src: &Source, issues: &mut Issues) {
                     &Source::new(held.dir.join(layout::PLUGIN_FILE).display().to_string(), ""),
                 ),
             };
-            issues.push(issue.help("the container reads every option that `repo.kdl` can set and needs a value for each one"));
+            issues.push(issue.help("the container reads every option that `buildc.kdl` can set and needs a value for each one"));
         }
     }
     for child in &plugin.children {

@@ -779,7 +779,7 @@ fn cache(
     let (Some(namespace), Some(image)) = (namespace, plan.cache_image()) else {
         if opts.cache_to {
             return Err(
-                "`--cache-to` needs a registry namespace and a default build in repo.kdl".into(),
+                "`--cache-to` needs a registry namespace and a default build in buildc.kdl".into(),
             );
         }
         eprintln!("buildc: skipping the registry layer cache");
@@ -970,9 +970,9 @@ mod tests {
         fs::create_dir(root.join("components")).expect("an empty components directory is made");
         fs::write(root.join("components/origins.kdl"), "not an origins file")
             .expect("a broken origins file is written");
-        let repo = root.join("repo.kdl");
-        let text = fs::read_to_string(&repo).expect("repo.kdl reads");
-        fs::write(&repo, format!("{text}backend \"buildx\"\n")).expect("repo.kdl writes");
+        let repo = root.join("buildc.kdl");
+        let text = fs::read_to_string(&repo).expect("buildc.kdl reads");
+        fs::write(&repo, format!("{text}backend \"buildx\"\n")).expect("buildc.kdl writes");
 
         let after = read_by_a_build(&root, "workstation");
         assert_eq!(before, after);
@@ -996,7 +996,7 @@ mod tests {
     }
 
     #[test]
-    fn the_flag_wins_over_the_variable_and_the_variable_over_repo_kdl() {
+    fn the_flag_wins_over_the_variable_and_the_variable_over_buildc_kdl() {
         let named = |name: &str| Some(name.to_string());
         let chosen = |flag, variable| chosen_backend(flag, variable, Backend::Buildx);
         assert_eq!(chosen(None, None), Ok(Backend::Buildx));

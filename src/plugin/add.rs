@@ -154,7 +154,7 @@ pub fn add(
     let taken = enabled_names(&list);
     if let Some(name) = request.name.as_deref().filter(|name| taken.contains(name)) {
         return Err(Error::Operation(format!(
-            "`plugins` in repo.kdl already enables `{name}`"
+            "`plugins` in buildc.kdl already enables `{name}`"
         )));
     }
     let (library, dir) = match &request.name {
@@ -172,7 +172,7 @@ pub fn add(
                 .collect();
             if offered.is_empty() {
                 return Err(Error::Operation(
-                    "no declared library holds a plugin that repo.kdl does not enable yet"
+                    "no declared library holds a plugin that buildc.kdl does not enable yet"
                         .to_string(),
                 ));
             }
@@ -312,14 +312,14 @@ pub(crate) fn agree_moved(
         } else if hold_back {
             let head = match was {
                 Some(was) => format!(
-                    "{} has been updated from {} to {}. It stays at {} because it asks for access that repo.lock.kdl does not record as agreed.",
+                    "{} has been updated from {} to {}. It stays at {} because it asks for access that buildc.lock.kdl does not record as agreed.",
                     plugin.name,
                     short(was),
                     short(&revision.commit),
                     short(was)
                 ),
                 None => format!(
-                    "{} asks for access that repo.lock.kdl does not record as agreed. It runs nothing until the user agrees.",
+                    "{} asks for access that buildc.lock.kdl does not record as agreed. It runs nothing until the user agrees.",
                     plugin.name
                 ),
             };
@@ -706,13 +706,13 @@ fn enable(root: &Path, name: &str, node: &str) -> Result<Enabled, Error> {
         .iter()
         .position(|enabled| enabled.plugin.name == name);
     match found {
-        // repo.kdl may hold issues before the edit. The edit stands only if it adds none.
+        // buildc.kdl may hold issues before the edit. The edit stands only if it adds none.
         Some(at) if issues.len() <= had => Ok(after.plugins.swap_remove(at)),
         _ => {
             std::fs::write(&file, before)
                 .map_err(|err| Error::Operation(format!("{}: {err}", file.display())))?;
             Err(Error::Operation(format!(
-                "{}repo.kdl stays unchanged because enabling `{name}` gives it the problems above",
+                "{}buildc.kdl stays unchanged because enabling `{name}` gives it the problems above",
                 issues.plain()
             )))
         }
@@ -1166,7 +1166,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let digest = "0".repeat(64);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();

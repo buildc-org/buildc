@@ -7,7 +7,7 @@ use kdl::KdlDocument;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub const FILE: &str = "repo.lock.kdl";
+pub const FILE: &str = "buildc.lock.kdl";
 
 #[rustfmt::skip]
 const LOCKED: Node = Node::new("component",
@@ -19,7 +19,7 @@ const LOCKED: Node = Node::new("component",
         "a build holds one entry for each component; run `buildc generate` to rewrite the lock"))
     .props(&[
         Prop { name: "library", kind: Kind::Str,
-            desc: "The library the build reads the component from, as `libraries` in `repo.kdl` names it.",
+            desc: "The library the build reads the component from, as `libraries` in `buildc.kdl` names it.",
             say: Say::new("`library` must be a string", "not a string", ""),
             missing: Say::new("a lock entry records no `library`", "library unknown", "run `buildc generate` to rewrite the lock") },
         Prop { name: "source", kind: Kind::Str,
@@ -45,7 +45,7 @@ const LOCKED: Node = Node::new("component",
 const BUILD: Node = Node::new("build", "The remote components of one build.")
     .example("\"build-name\"").minimal()
     .arg(Arg::Str, Say::new("`build` needs the name of a build", "no name given",
-        "`build \"build-name\"`, a name in `builds` in `repo.kdl`"))
+        "`build \"build-name\"`, a name in `builds` in `buildc.kdl`"))
     .unique(Say::new("`{}` is locked twice", "a second block would disagree",
         "the lock holds one block for each build; run `buildc generate` to rewrite it"))
     .children(&[LOCKED], Say::new("unknown node `{}` in a build's lock", "not part of the schema",
@@ -61,7 +61,7 @@ const PLUGIN: Node = Node::new("plugin",
         "the lock holds one entry for each plugin; run `buildc generate` to rewrite it"))
     .props(&[
         Prop { name: "library", kind: Kind::Str,
-            desc: "The library that holds the plugin, as `libraries` in `repo.kdl` names it. A plugin in the plugins folder of the repository has none.",
+            desc: "The library that holds the plugin, as `libraries` in `buildc.kdl` names it. A plugin in the plugins folder of the repository has none.",
             say: Say::new("`library` must be a string", "not a string", ""),
             missing: Say::NONE },
         Prop { name: "source", kind: Kind::Str,
@@ -98,7 +98,7 @@ const PLUGIN: Node = Node::new("plugin",
         "a plugin's lock holds `image` entries and one `access` list"));
 
 #[rustfmt::skip]
-pub(crate) const LOCK_FILE: Node = Node::new("repo.lock.kdl",
+pub(crate) const LOCK_FILE: Node = Node::new("buildc.lock.kdl",
     "The commit and content hash of every remote component that each build reads and of every remote plugin.")
     .about("`buildc update` moves each unpinned remote component to the commit of its library \
         `version` and records the commit. `buildc generate` records an entry that is missing and \

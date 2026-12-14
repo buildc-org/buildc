@@ -14,10 +14,10 @@ between runs. `buildx` cannot build a UKI image.
 
 ## Choose a backend
 
-Set `backend "buildx"` in `repo.kdl` to choose `buildx` for the repository.
+Set `backend "buildx"` in `buildc.kdl` to choose `buildx` for the repository.
 `--backend <name>` overrides the choice for one command. `$BUILD_BACKEND`
 overrides it while the variable is set. The flag wins over the variable. Either
-wins over `repo.kdl`.
+wins over `buildc.kdl`.
 
 Run `buildc generate` after you change the backend. The generated
 `image-build.yml` follows the declared backend.
@@ -36,7 +36,7 @@ Run `buildc generate` after you change the backend. The generated
 ## Registry cache
 
 `buildx` reads and writes a layer cache in `<namespace>/<default-build>-cache`.
-The namespace is the `registry` that `repo.kdl` declares. The default build is
+The namespace is the `registry` that `buildc.kdl` declares. The default build is
 the only build, or the build that `builds default=` names.
 
 By default, `buildx` reads the cache for the target. `--no-cache-from` skips
@@ -68,7 +68,7 @@ The generated `image-build.yml` runs the declared backend.
 
 ## In a local VM
 
-`buildc vm run --rebuild` always uses `buildah`, whatever `repo.kdl` declares.
+`buildc vm run --rebuild` always uses `buildah`, whatever `buildc.kdl` declares.
 The VM boots the image from the podman store. A local VM build of a `buildx`
 repository is therefore a `buildah` build.
 
@@ -79,5 +79,5 @@ the Docker store, or writes an OCI archive with `--oci-output`.
 
 Each image carries two files. `/usr/share/buildc/build.json` is the resolved
 build record, and it names the backend. `/usr/share/buildc/manifest.json` is
-the generated plan. If `repo.kdl` sets `manifest { label #true }`, the image
+the generated plan. If `buildc.kdl` sets `manifest { label #true }`, the image
 also carries an `org.buildc.manifest` label that points at the plan.

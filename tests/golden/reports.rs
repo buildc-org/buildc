@@ -105,7 +105,7 @@ fn scap() {
     let _ = std::fs::remove_dir_all(&root);
     copy(&enforced, &root);
 
-    let repo = root.join("repo.kdl");
+    let repo = root.join("buildc.kdl");
     let text = std::fs::read_to_string(&repo).unwrap();
     let (before, rest) = text.split_once("audit {").expect("the fixture enforces");
     let after = rest.split_once('}').expect("a closed block").1;

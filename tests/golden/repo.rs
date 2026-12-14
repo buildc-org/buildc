@@ -93,7 +93,7 @@ fn verify(name: &str, root: &Path) {
     out.push_str(&format!("==== gone, and one nobody claims\n{}", issues()));
 
     let dropped = root.join(".github/workflows/smoke-test.yml");
-    let repo = root.join("repo.kdl");
+    let repo = root.join("buildc.kdl");
     let text = std::fs::read_to_string(&repo).unwrap();
     std::fs::write(
         &repo,
@@ -209,9 +209,9 @@ fn copied(name: &str, root: &Path) {
         );
     }
     std::fs::remove_file(root.join("example.kdl")).unwrap();
-    // The rewritten `repo.kdl` names no build. Nothing then reads the image that `create repo` wrote.
+    // The rewritten `buildc.kdl` names no build. Nothing then reads the image that `create repo` wrote.
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         "schema-version 1\nname \"Imported\"\nlibraries default=\"imported-library\" {\n    local {\n        imported-library { source \".\" }\n        upstream { source \"libraries/upstream\" }\n        community { source \"libraries/community\" }\n    }\n}\n",
     )
     .unwrap();
@@ -457,9 +457,9 @@ fn why_unbuilt(root: &Path) {
         "schema-version 1\n\nbase-image {\n    base \"ghcr.io/ublue-os/bazzite:stable\"\nprovides \"rpm\" \"fedora\"\n}\n\napps {\n    flatpak\n}\n",
     )
     .unwrap();
-    let repo = std::fs::read_to_string(temp.join("repo.kdl")).unwrap();
+    let repo = std::fs::read_to_string(temp.join("buildc.kdl")).unwrap();
     std::fs::write(
-        temp.join("repo.kdl"),
+        temp.join("buildc.kdl"),
         repo.replacen("builds {\n", "builds {\n    also\n", 1),
     )
     .unwrap();
@@ -473,7 +473,7 @@ fn why_unbuilt(root: &Path) {
             .unwrap_or_default(),
     );
     std::fs::remove_file(temp.join("components/also.kdl")).unwrap();
-    std::fs::write(temp.join("repo.kdl"), repo).unwrap();
+    std::fs::write(temp.join("buildc.kdl"), repo).unwrap();
 
     std::fs::remove_dir_all(temp.join("components/apps/flatpak")).unwrap();
     out.push_str("==== and one whose manifest never loaded\n");
@@ -496,7 +496,7 @@ fn unenforced(root: &Path) {
     let temp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unenforced");
     let _ = std::fs::remove_dir_all(&temp);
     copy(root, &temp);
-    let repo = temp.join("repo.kdl");
+    let repo = temp.join("buildc.kdl");
     let text = std::fs::read_to_string(&repo).unwrap();
     let (before, rest) = text.split_once("audit {").expect("the fixture enforces");
     let after = rest.split_once('}').expect("a closed block").1;

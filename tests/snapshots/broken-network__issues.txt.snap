@@ -1,12 +1,12 @@
 ---
 source: tests/golden/harness.rs
 ---
-  x `core/tools` installs packages, and repo.kdl denies the package step the
+  x `core/tools` installs packages, and buildc.kdl denies the package step the
   | network
-  help: set `packages "allow"` in repo.kdl's `security-policy { network }`, or
-        leave this component out of the image
+  help: set `packages "allow"` in buildc.kdl's `security-policy { network }`,
+        or leave this component out of the image
 
-  x `core/fetcher` declares that its scripts reach the network, and repo.kdl
+  x `core/fetcher` declares that its scripts reach the network, and buildc.kdl
   | denies it
     ,-[tests/repos/broken-network/components/core/fetcher/component.kdl:9:9]
   8 |     scripts {
@@ -15,8 +15,8 @@ source: tests/golden/harness.rs
     :            `-- denied by `scripts "deny"`
  10 |     }
     `----
-  help: set `scripts "strict"` in repo.kdl's `security-policy { network }` to
-        honour this declaration, or leave this component out of the image
+  help: set `scripts "strict"` in buildc.kdl's `security-policy { network }`
+        to honour this declaration, or leave this component out of the image
 
   x `core/asset-only` declares an asset its script step cannot fetch
    ,-[tests/repos/broken-network/components/core/asset-only/component.kdl:7:1]
@@ -26,8 +26,8 @@ source: tests/golden/harness.rs
    :   `-- fetched with the network closed
  8 |     pin {
    `----
-  help: set `scripts "strict"` in repo.kdl's `security-policy { network }` and
-        declare `permissions { scripts { network #true } }`, or leave this
+  help: set `scripts "strict"` in buildc.kdl's `security-policy { network }`
+        and declare `permissions { scripts { network #true } }`, or leave this
         component out of the image
 
   x `core/fragment-only` declares a script step it has not got
@@ -49,6 +49,6 @@ source: tests/golden/harness.rs
    : `-- `dnf5` needs the network
  2 | 
    `----
-  help: set `scripts "strict"` in repo.kdl's `security-policy { network }` and
-        declare `permissions { scripts { network #true } }`, or leave this
+  help: set `scripts "strict"` in buildc.kdl's `security-policy { network }`
+        and declare `permissions { scripts { network #true } }`, or leave this
         component out of the image

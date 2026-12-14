@@ -61,7 +61,7 @@ fn bootstrap_holds_declared_hashes_to_their_cache_identity() {
     );
 
     fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         format!("  buildc-version \"1.2.3\" sha256=\"{hash}\"   // pinned\n"),
     )
     .unwrap();
@@ -75,7 +75,7 @@ fn bootstrap_holds_declared_hashes_to_their_cache_identity() {
 
     let changed = if hash.starts_with('a') { "b" } else { "a" }.repeat(64);
     fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         format!("buildc-version \"1.2.3\" sha256=\"{changed}\"\n"),
     )
     .unwrap();
@@ -85,7 +85,7 @@ fn bootstrap_holds_declared_hashes_to_their_cache_identity() {
 
     for malformed in ["", "bad"] {
         fs::write(
-            root.join("repo.kdl"),
+            root.join("buildc.kdl"),
             format!("buildc-version \"1.2.3\" sha256=\"{malformed}\"\n"),
         )
         .unwrap();

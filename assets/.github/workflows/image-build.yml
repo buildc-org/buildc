@@ -76,18 +76,18 @@ jobs:
 
           fixed=()
 
-          if grep -qxF repo.kdl <<< "$changed"; then
-            version="$(sed -n 's/^[[:space:]]*buildc-version[[:space:]]*"\([^"]*\)".*$/\1/p' repo.kdl)"
+          if grep -qxF buildc.kdl <<< "$changed"; then
+            version="$(sed -n 's/^[[:space:]]*buildc-version[[:space:]]*"\([^"]*\)".*$/\1/p' buildc.kdl)"
             asset="buildc-v${version}-x86_64-linux-musl.tar.gz"
             url="https://github.com/buildc-org/buildc/releases/download/v${version}/${asset}.sha256"
             actual="$(curl -fsSL --retry 3 "$url")" \
-              || { echo "::error file=repo.kdl::${url} did not download"; exit 1; }
+              || { echo "::error file=buildc.kdl::${url} did not download"; exit 1; }
             [[ "$actual" =~ ^[0-9a-f]{64}$ ]] \
-              || { echo "::error file=repo.kdl::${url} did not contain a sha256"; exit 1; }
+              || { echo "::error file=buildc.kdl::${url} did not contain a sha256"; exit 1; }
             sed -i -E "/^[[:space:]]*buildc-version[[:space:]]+\"/ {
               /sha256[[:space:]]*=/ s@sha256[[:space:]]*=[[:space:]]*\"[^\"]*\"@sha256=\"${actual}\"@
               /sha256[[:space:]]*=/! s@([[:space:]]*(//.*)?)\$@ sha256=\"${actual}\"\1@
-            }" repo.kdl
+            }" buildc.kdl
             fixed+=("buildc ${version}")
             echo "buildc ${version}: hash updated."
           fi
@@ -135,7 +135,7 @@ jobs:
             exit 0
           fi
 
-          mapfile -t moved < <(git diff -U0 -- repo.lock.kdl \
+          mapfile -t moved < <(git diff -U0 -- buildc.lock.kdl \
             | sed -n 's/^+ *component "\([^"]*\)".*/\1/p' | sort -u)
           if [ "${#fixed[@]}" -gt 0 ]; then
             message="update checksums: $(IFS=', '; echo "${fixed[*]}")"
@@ -321,7 +321,7 @@ jobs:
             echo "BASE_VERIFY=$(jq -r '.base.verify | if . == null then "" else "true" end' "$IMAGE_PLAN")"
           } >> "${GITHUB_ENV}"
           if [ -z "$reference" ]; then
-            echo "::notice::${TARGET} publishes nowhere, because repo.kdl names no registry"
+            echo "::notice::${TARGET} publishes nowhere, because buildc.kdl names no registry"
           fi
           if [ "$PUBLISHING" = true ] && [ -n "$reference" ]; then
             publish=true

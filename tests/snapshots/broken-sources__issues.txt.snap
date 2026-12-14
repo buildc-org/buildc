@@ -2,7 +2,7 @@
 source: tests/golden/harness.rs
 ---
   x unknown node `version` in a local library
-    ,-[tests/repos/broken-sources/repo.kdl:11:13]
+    ,-[tests/repos/broken-sources/buildc.kdl:11:13]
  10 |             source "../components"
  11 |             version "v1.0.0"
     :             ^^^|^^^
@@ -13,7 +13,7 @@ source: tests/golden/harness.rs
         `remote`
 
   x this library declares no `source`
-    ,-[tests/repos/broken-sources/repo.kdl:22:9]
+    ,-[tests/repos/broken-sources/buildc.kdl:22:9]
  21 |         unfetched { source "../components" }
  22 |         nowhere
     :         ^^^|^^^
@@ -24,7 +24,7 @@ source: tests/golden/harness.rs
         checkout
 
   x unknown node `stray` in libraries
-    ,-[tests/repos/broken-sources/repo.kdl:24:5]
+    ,-[tests/repos/broken-sources/buildc.kdl:24:5]
  23 |     }
  24 |     stray { source "../components" }
     :     ^^|^^
@@ -35,7 +35,7 @@ source: tests/golden/harness.rs
         "https://github.com/owner/library" } }`
 
   x `Scratch` is not a library name
-   ,-[tests/repos/broken-sources/repo.kdl:8:9]
+   ,-[tests/repos/broken-sources/buildc.kdl:8:9]
  7 |         buildc-org { source "../components" }
  8 |         Scratch { source "../components" }
    :         ^^^|^^^
@@ -45,7 +45,7 @@ source: tests/golden/harness.rs
   help: a tree node's `library=` names the library by it
 
   x `hosted` is a local library
-    ,-[tests/repos/broken-sources/repo.kdl:13:18]
+    ,-[tests/repos/broken-sources/buildc.kdl:13:18]
  12 |         }
  13 |         hosted { source "https://github.com/buildc-org/modules" }
     :                  ^^^|^^
@@ -56,14 +56,14 @@ source: tests/golden/harness.rs
         `remote` to read `https://github.com/buildc-org/modules` at a commit
 
   x library `buildc-org` is declared twice
-   ,-[tests/repos/broken-sources/repo.kdl:7:9]
+   ,-[tests/repos/broken-sources/buildc.kdl:7:9]
  6 |         broken-sources-library { source "." }
  7 |         buildc-org { source "../components" }
    :         ^^^^^|^^^^
    :              `-- first here
  8 |         Scratch { source "../components" }
    `----
-    ,-[tests/repos/broken-sources/repo.kdl:16:9]
+    ,-[tests/repos/broken-sources/buildc.kdl:16:9]
  15 |     remote {
  16 |         buildc-org {
     :         ^^^^^|^^^^
@@ -73,7 +73,7 @@ source: tests/golden/harness.rs
   help: one name is one library; merge the fields or rename one declaration
 
   x `insecure` does not use an HTTPS Git URL
-    ,-[tests/repos/broken-sources/repo.kdl:20:20]
+    ,-[tests/repos/broken-sources/buildc.kdl:20:20]
  19 |         }
  20 |         insecure { source "http://github.com/buildc-org/modules" }
     :                    ^^^|^^
@@ -84,7 +84,7 @@ source: tests/golden/harness.rs
         stay with Git
 
   x `../outside` is not a folder inside the repository
-    ,-[tests/repos/broken-sources/repo.kdl:27:11]
+    ,-[tests/repos/broken-sources/buildc.kdl:27:11]
  26 | 
  27 | library { components "../outside" }
     :           ^^^^^|^^^^
@@ -96,7 +96,7 @@ source: tests/golden/harness.rs
 
   x remote library `unfetched`: tests/repos/broken-sources/../components is
   | not a Git checkout
-    ,-[tests/repos/broken-sources/repo.kdl:21:9]
+    ,-[tests/repos/broken-sources/buildc.kdl:21:9]
  20 |         insecure { source "http://github.com/buildc-org/modules" }
  21 |         unfetched { source "../components" }
     :         ^^^^|^^^^
@@ -108,7 +108,7 @@ source: tests/golden/harness.rs
         folder is inside this repository
 
   x local library `buildc-org` is outside this repository
-   ,-[tests/repos/broken-sources/repo.kdl:7:9]
+   ,-[tests/repos/broken-sources/buildc.kdl:7:9]
  6 |         broken-sources-library { source "." }
  7 |         buildc-org { source "../components" }
    :         ^^^^^|^^^^
@@ -119,7 +119,7 @@ source: tests/golden/harness.rs
         under `remote` to read a Git checkout elsewhere at a commit
 
   x local library `pinned` is outside this repository
-    ,-[tests/repos/broken-sources/repo.kdl:9:9]
+    ,-[tests/repos/broken-sources/buildc.kdl:9:9]
   8 |         Scratch { source "../components" }
   9 |         pinned {
     :         ^^^|^^
@@ -130,7 +130,7 @@ source: tests/golden/harness.rs
         `remote` to read a Git checkout elsewhere at a commit
 
   x `libraries default=` names `absent`, which is not a declared library
-   ,-[tests/repos/broken-sources/repo.kdl:4:11]
+   ,-[tests/repos/broken-sources/buildc.kdl:4:11]
  3 | 
  4 | libraries default="absent" {
    :           ^^^^^^^^|^^^^^^^

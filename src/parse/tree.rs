@@ -236,7 +236,7 @@ impl Props {
                         out.library = Some(text);
                         continue;
                     }
-                    None => "`library=\"<name>\"` names a library that `repo.kdl` declares",
+                    None => "`library=\"<name>\"` names a library that `buildc.kdl` declares",
                 },
                 "pin" => match text.filter(|text| !text.is_empty()) {
                     Some(text) => {

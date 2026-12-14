@@ -115,9 +115,9 @@ pub(super) fn seed_bases(root: &Path) {
     library_root(&keyed);
 }
 
-// A cache with a `repo.kdl` is read as a repository. A repository keeps its components in `components/`.
+// A cache with a `buildc.kdl` is read as a repository. A repository keeps its components in `components/`.
 fn library_root(keyed: &Path) {
-    std::fs::write(keyed.join("repo.kdl"), "schema-version 1\n").unwrap();
+    std::fs::write(keyed.join("buildc.kdl"), "schema-version 1\n").unwrap();
 }
 
 pub(super) fn seed_library(root: &Path) {

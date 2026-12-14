@@ -178,7 +178,7 @@ impl Index {
         root_library: Option<&str>,
     ) {
         for (library, plugin) in plugins {
-            // Only an extension provides a capability here. A backend provides one only when `repo.kdl` names that backend.
+            // Only an extension provides a capability here. A backend provides one only when `buildc.kdl` names that backend.
             let provides = std::iter::once(plugin)
                 .chain(plugin.extensions())
                 .flat_map(|held| held.provides.iter().cloned())

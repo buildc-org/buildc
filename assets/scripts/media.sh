@@ -4,7 +4,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
-[ -f repo.kdl ] || cd ..
+[ -f buildc.kdl ] || cd ..
 source ./generated/lib/vm.helper.sh
 
 die() {
@@ -23,7 +23,7 @@ usage: scripts/media.sh <build|run> [options]
                       and the default build's published name)
   --tag <tag>         its tag (default: $DEFAULT_TAG, else latest)
   --target <build>    the build the media installs (default: the default
-                      build in repo.kdl)
+                      build in buildc.kdl)
   --rebuild           generate, then build the container image first. The one
                       form of this that changes the repository.
   --ram <size>        memory for the virtual machine (default: 8G)

@@ -2,9 +2,9 @@
 
 # `pipeline.kdl`
 
-Location: `pipelines/<name>/pipeline.kdl` in a library, and `pipelines/<name>/<fragment>/pipeline.kdl` for a fragment. The `library` block in `repo.kdl` can name another folder in place of `pipelines/`. A root file such as `nightly.pipeline.kdl` is a pipeline when the `pipelines` block names it as `"./nightly.pipeline"`.
+Location: `pipelines/<name>/pipeline.kdl` in a library, and `pipelines/<name>/<fragment>/pipeline.kdl` for a fragment. The `library` block in `buildc.kdl` can name another folder in place of `pipelines/`. A root file such as `nightly.pipeline.kdl` is a pipeline when the `pipelines` block names it as `"./nightly.pipeline"`.
 
-A pipeline is a directory in the pipelines folder of a library, and `pipeline.kdl` is its manifest. A directory below it that holds its own `pipeline.kdl` is a fragment. A fragment adds steps to the pipeline when `repo.kdl` names the fragment. A fragment in another library sits at the same path under the pipelines folder of that library. An executor plugin translates the ordered steps from `plan.json`.
+A pipeline is a directory in the pipelines folder of a library, and `pipeline.kdl` is its manifest. A directory below it that holds its own `pipeline.kdl` is a fragment. A fragment adds steps to the pipeline when `buildc.kdl` names the fragment. A fragment in another library sits at the same path under the pipelines folder of that library. An executor plugin translates the ordered steps from `plan.json`.
 
 ```kdl
 schema-version 1
@@ -26,7 +26,7 @@ description "Check, build, publish and promote each build"
 
 ## `schema-version` (required)
 
-The number states the release the file is written against. `buildc` reports a file whose number differs from the one `repo.kdl` declares, and it reports a file that carries none.
+The number states the release the file is written against. `buildc` reports a file whose number differs from the one `buildc.kdl` declares, and it reports a file that carries none.
 
 ```kdl
 schema-version 1
@@ -35,7 +35,7 @@ schema-version 1
 Accepts: *number*
 
 > [!NOTE]
-> A file cannot declare a schema newer than `repo.kdl`.
+> A file cannot declare a schema newer than `buildc.kdl`.
 >
 > Every command that writes a new schema file declares the current version. `buildc` never changes the schema version.
 
@@ -55,7 +55,7 @@ Accepts: *string*
 
 ## `trigger` (optional)
 
-A pipeline runs on its own triggers unless `repo.kdl` writes a `trigger` block under its node. The written block replaces the pipeline's own. A written `schedule` takes a property that it leaves out from the pipeline's own schedule. A fragment declares no trigger.
+A pipeline runs on its own triggers unless `buildc.kdl` writes a `trigger` block under its node. The written block replaces the pipeline's own. A written `schedule` takes a property that it leaves out from the pipeline's own schedule. A fragment declares no trigger.
 
 ```kdl
 trigger {

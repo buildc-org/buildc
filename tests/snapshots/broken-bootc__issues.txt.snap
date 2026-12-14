@@ -3,7 +3,7 @@ source: tests/golden/harness.rs
 ---
   x `runner` declares an install block, and nothing in the image provides
   | `bootc`
-   ,-[tests/repos/broken-bootc/repo.kdl:6:9]
+   ,-[tests/repos/broken-bootc/buildc.kdl:6:9]
  5 |     runner {
  6 |         install {
    :         ^^^|^^^

@@ -13,5 +13,5 @@ base image [1-2, 0 for none]: 2
 
 example/
 ├── + beta.kdl
-└── ~ repo.kdl  `beta` added as a build
+└── ~ buildc.kdl  `beta` added as a build
 ==== exit 0

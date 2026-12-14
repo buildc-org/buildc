@@ -22,7 +22,7 @@ components/<component-name>/
 | --- | --- |
 | `component.kdl` | What the component declares about itself. A component with only a script and `files/` can leave it out. A component fetched from another repository needs one. See [`component.kdl`](component.md). |
 | `component.sh` | The install logic. The build sources it in the layer of the component, after the keys and before the policies and `files/`. |
-| `packages.sh` | Package work that the declarations cannot express. The package step sources it after the declared packages, with the network that `packages` in `repo.kdl` allows. It can call the build environment's `install_packages`. |
+| `packages.sh` | Package work that the declarations cannot express. The package step sources it after the declared packages, with the network that `packages` in `buildc.kdl` allows. It can call the build environment's `install_packages`. |
 | `finalize.sh` | The finalize phase sources it, in resolved order. |
 | `files/` | An overlay that the build copies over `/`. |
 | `repo.sh` | A package repository file. The build sources it first. If `repo.sh` sets `REPO_ID` and `/etc/yum.repos.d/<REPO_ID>.repo` already exists, then the build skips it. |

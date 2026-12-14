@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ -f repo.kdl ] || cd ..
+[ -f buildc.kdl ] || cd ..
 
 roots=(generated/lib components)
 for dir in generated/scripts scripts; do

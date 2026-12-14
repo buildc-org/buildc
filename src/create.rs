@@ -695,7 +695,7 @@ impl Image {
         let names_default = implicit_default(&list, &id);
 
         let scaffolded;
-        // Until this run writes `repo.kdl`, the libraries come from the block it will put there.
+        // Until this run writes `buildc.kdl`, the libraries come from the block it will put there.
         let (sources, root_library, default_library) =
             match list.libraries.is_empty() && !root.join(layout::REPO_FILE).is_file() {
                 true => {
@@ -1965,7 +1965,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-base-url-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nbase-url \"https://example.org/example\"\n",
         )
         .unwrap();
@@ -1985,7 +1985,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-seed-url-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nname \"Example\"\nbase-url \"https://example.org/example\"\n",
         )
         .unwrap();
@@ -2392,7 +2392,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("buildc-inline-{case}-{}", std::process::id()));
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nbuilds {\n    one\n    two\n}\n",
         )
         .unwrap();
@@ -2534,7 +2534,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-create-shelf-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\n\nlibraries default=\"shelf\" {\n    local {\n        local-library { source \".\" }\n        shelf { source \"shelf\" }\n    }\n}\n",
         )
         .unwrap();
@@ -2571,7 +2571,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-create-remote-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\n\nlibraries default=\"upstream\" {\n    remote {\n        upstream { source \"https://example.invalid/library\" }\n    }\n}\n",
         )
         .unwrap();
@@ -2595,7 +2595,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-create-both-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\n\nlibraries default=\"shelf\" {\n    local {\n        local-library { source \".\" }\n        shelf { source \"shelf\" }\n    }\n}\n",
         )
         .unwrap();
@@ -2634,7 +2634,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-create-scoped-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\n\nlibraries default=\"shelf\" {\n    local {\n        local-library { source \".\" }\n        shelf { source \"shelf\" }\n    }\n}\n",
         )
         .unwrap();
@@ -2771,7 +2771,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("buildc-inline-namesake-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(&root.join("repo.kdl"), "schema-version 1\n").unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\n").unwrap();
         for component in ["desktop", "tools"] {
             crate::init::put(
                 &root.join(format!("components/{component}/component.kdl")),
@@ -2969,7 +2969,7 @@ mod tests {
     fn builds_that_read_a_bare_child_from_two_folders_are_refused() {
         let root = inline_repo("two-folders");
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nbuilds {\n    one\n    two \"./two\"\n}\n",
         )
         .unwrap();

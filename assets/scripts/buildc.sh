@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ -f repo.kdl ] || cd ..
+[ -f buildc.kdl ] || cd ..
 
 die() {
     echo "buildc: $*" >&2
@@ -10,12 +10,12 @@ die() {
 
 REPO="buildc-org/buildc"
 
-line="$(sed -n '/^[[:space:]]*buildc-version[[:space:]]/p' repo.kdl)"
+line="$(sed -n '/^[[:space:]]*buildc-version[[:space:]]/p' buildc.kdl)"
 if [[ "$line" =~ ^[[:space:]]*buildc-version[[:space:]]+\"([^\"]+)\"(.*)$ ]]; then
     version="${BASH_REMATCH[1]}"
     rest="${BASH_REMATCH[2]%%//*}"
 elif [ -n "$line" ]; then
-    die "repo.kdl declares no readable buildc-version"
+    die "buildc.kdl declares no readable buildc-version"
 else
     latest="$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
         "https://github.com/${REPO}/releases/latest")" \
@@ -24,7 +24,7 @@ else
         || die "cannot read a release out of ${latest}"
     version="${BASH_REMATCH[1]}"
     rest=""
-    echo "buildc: repo.kdl pins no release, using the latest, ${version}" >&2
+    echo "buildc: buildc.kdl pins no release, using the latest, ${version}" >&2
 fi
 
 sha256=""
@@ -32,10 +32,10 @@ if [[ "$rest" =~ (^|[[:space:]])sha256[[:space:]]*= ]]; then
     if [[ "$rest" =~ (^|[[:space:]])sha256[[:space:]]*=[[:space:]]*\"([^\"]*)\" ]]; then
         sha256="${BASH_REMATCH[2]}"
     else
-        die "repo.kdl declares no readable sha256 for buildc-version"
+        die "buildc.kdl declares no readable sha256 for buildc-version"
     fi
     [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] \
-        || die "repo.kdl declares a malformed sha256 for buildc-version"
+        || die "buildc.kdl declares a malformed sha256 for buildc-version"
 fi
 
 case "$(uname -m)" in
@@ -44,7 +44,7 @@ case "$(uname -m)" in
 esac
 
 if [ -n "$sha256" ] && [ "$arch" != "x86_64" ]; then
-    die "repo.kdl pins the sha256 of the x86_64 release, and this is ${arch}"
+    die "buildc.kdl pins the sha256 of the x86_64 release, and this is ${arch}"
 fi
 
 # The hash joins the cache name so a same-version repin cannot reuse the old binary.
@@ -64,7 +64,7 @@ if [ ! -x "$bin" ]; then
     if [ -n "$sha256" ]; then
         (cd "$tmp" && printf '%s  %s\n' "$sha256" "$asset" \
             | sha256sum --check --status) \
-            || die "${asset} does not match the sha256 repo.kdl declares"
+            || die "${asset} does not match the sha256 buildc.kdl declares"
     else
         curl -fsSL --retry 3 --retry-all-errors -o "${tmp}/sha256" "${url}.sha256" \
             || die "cannot fetch ${url}.sha256"

@@ -6,7 +6,7 @@ use kdl::{KdlDocument, KdlNode};
 pub const FILE_SCHEMA_VERSION: Node = Node::new("schema-version",
     "The schema release that this file is written against.")
     .about("The number states the release the file is written against. `buildc` reports a file \
-        whose number differs from the one `repo.kdl` declares, and it reports a file that \
+        whose number differs from the one `buildc.kdl` declares, and it reports a file that \
         carries none.")
     .example("1")
     .arg(Arg::Int, Say::new("`{}` needs a number", "not a version", "`schema-version 1`"))
@@ -14,7 +14,7 @@ pub const FILE_SCHEMA_VERSION: Node = Node::new("schema-version",
         "`schema-version 1`, so the repository and every file state which reader they need"))
     .once("")
     .notes(&[
-        "A file cannot declare a schema newer than `repo.kdl`.",
+        "A file cannot declare a schema newer than `buildc.kdl`.",
         "Every command that writes a new schema file declares the current version. `buildc` never changes the schema version.",
     ]);
 

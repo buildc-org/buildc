@@ -178,7 +178,7 @@ impl Unresolved {
             Self::Undeclared(library) => (
                 format!("{kind} `{name}` reads from `{library}` and `libraries` declares no such library"),
                 "no such library",
-                format!("declare `{library}` in `libraries` in repo.kdl or drop `library=\"{library}\"`"),
+                format!("declare `{library}` in `libraries` in buildc.kdl or drop `library=\"{library}\"`"),
             ),
             Self::Absent { library, unread } => {
                 let problem = match library {

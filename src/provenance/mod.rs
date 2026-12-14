@@ -182,11 +182,11 @@ pub fn check_network(
 ) {
     let reopen = match scripts_rule {
         crate::model::image::NetRule::Deny => {
-            "set `scripts \"strict\"` in repo.kdl's `security-policy { network }` and declare \
+            "set `scripts \"strict\"` in buildc.kdl's `security-policy { network }` and declare \
              `permissions { scripts { network #true } }`, or leave this component out of the image"
         }
         crate::model::image::NetRule::Allow | crate::model::image::NetRule::Strict => {
-            "declare `permissions { scripts { network #true } }`, which a `strict` rule in repo.kdl opens the \
+            "declare `permissions { scripts { network #true } }`, which a `strict` rule in buildc.kdl opens the \
              script step for"
         }
     };
@@ -217,13 +217,13 @@ pub fn check_network(
             issues.push(
                 Issue::new(
                     format!(
-                        "`{}` installs packages, and repo.kdl denies the package step the network",
+                        "`{}` installs packages, and buildc.kdl denies the package step the network",
                         component.path
                     ),
                     &component.src,
                 )
                 .help(
-                    "set `packages \"allow\"` in repo.kdl's `security-policy { network }`, or leave this \
+                    "set `packages \"allow\"` in buildc.kdl's `security-policy { network }`, or leave this \
                        component out of the image",
                 ),
             );
@@ -235,14 +235,14 @@ pub fn check_network(
             Some(span) => issues.push(
                 Issue::new(
                     format!(
-                        "`{}` declares that its scripts reach the network, and repo.kdl denies it",
+                        "`{}` declares that its scripts reach the network, and buildc.kdl denies it",
                         component.path
                     ),
                     &component.src,
                 )
                 .at(span, "denied by `scripts \"deny\"`")
                 .help(
-                    "set `scripts \"strict\"` in repo.kdl's `security-policy { network }` to honour this \
+                    "set `scripts \"strict\"` in buildc.kdl's `security-policy { network }` to honour this \
                        declaration, or leave this component out of the image",
                 ),
             ),

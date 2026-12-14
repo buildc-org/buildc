@@ -73,8 +73,8 @@ const NAMED: Say = Say::new(
 
 const LIBRARY_ABOUT: &str =
     "The node name is the library's local name, and `library=` on a tree node names the library by its value. A \
-     source with a `repo.kdl` keeps its components where its `library` node says, else in \
-     `components/`. A source without a `repo.kdl` is a folder of components.";
+     source with a `buildc.kdl` keeps its components where its `library` node says, else in \
+     `components/`. A source without a `buildc.kdl` is a folder of components.";
 
 const LOCAL_LIBRARY: Node = Node::new("", "One local library, named by its node.")
     .about(LIBRARY_ABOUT)
@@ -123,7 +123,7 @@ pub const LOCAL: Node = Node::new("local", "The libraries that the user edits in
 
 pub const REMOTE: Node = Node::new("remote", "The libraries that buildc reads at a commit.")
     .about(
-        "`buildc` reads a remote library from its cache at a commit. `repo.lock.kdl` records \
+        "`buildc` reads a remote library from its cache at a commit. `buildc.lock.kdl` records \
          the commit and the content hash of each component that a build reads.",
     )
     .scaffolds(&[""])

@@ -1,6 +1,6 @@
-<a id="repo.kdl"></a>
+<a id="buildc.kdl"></a>
 
-# `repo.kdl`
+# `buildc.kdl`
 
 Location: The root of the repository.
 
@@ -690,7 +690,7 @@ Accepts: optionally {&nbsp;[fields](#libraries-local-fields)&nbsp;}
 
 #### `<name>` (optional, repeatable)
 
-The node name is the library's local name, and `library=` on a tree node names the library by its value. A source with a `repo.kdl` keeps its components where its `library` node says, else in `components/`. A source without a `repo.kdl` is a folder of components.
+The node name is the library's local name, and `library=` on a tree node names the library by its value. A source with a `buildc.kdl` keeps its components where its `library` node says, else in `components/`. A source without a `buildc.kdl` is a folder of components.
 
 ```kdl
 libraries default="stable" {
@@ -730,7 +730,7 @@ Accepts: *string*
 
 ### `remote` (optional)
 
-`buildc` reads a remote library from its cache at a commit. `repo.lock.kdl` records the commit and the content hash of each component that a build reads.
+`buildc` reads a remote library from its cache at a commit. `buildc.lock.kdl` records the commit and the content hash of each component that a build reads.
 
 ```kdl
 libraries default="stable" {
@@ -750,7 +750,7 @@ Accepts: optionally {&nbsp;[fields](#libraries-remote-fields)&nbsp;}
 
 #### `<name>` (optional, repeatable)
 
-The node name is the library's local name, and `library=` on a tree node names the library by its value. A source with a `repo.kdl` keeps its components where its `library` node says, else in `components/`. A source without a `repo.kdl` is a folder of components.
+The node name is the library's local name, and `library=` on a tree node names the library by its value. A source with a `buildc.kdl` keeps its components where its `library` node says, else in `components/`. A source without a `buildc.kdl` is a folder of components.
 
 ```kdl
 libraries default="stable" {
@@ -836,7 +836,7 @@ Accepts: {&nbsp;[fields](#plugins-fields)&nbsp;}
 
 ### `<name>` (optional, repeatable)
 
-A block under the plugin enables the plugin and the children that the block names. If the block names no child, then every child that extends the plugin is enabled. A dotted name such as `parent.child` enables the child alone, as a dotted component path lists the child alone. `repo.kdl` never names a private child because the plugin reaches it through its own options. A child node with a value sets an option of the plugin or of the child that holds the node.
+A block under the plugin enables the plugin and the children that the block names. If the block names no child, then every child that extends the plugin is enabled. A dotted name such as `parent.child` enables the child alone, as a dotted component path lists the child alone. `buildc.kdl` never names a private child because the plugin reaches it through its own options. A child node with a value sets an option of the plugin or of the child that holds the node.
 
 ```kdl
 plugins {
@@ -1044,7 +1044,7 @@ Each check runs in the command named before it:
 > [!NOTE]
 > `buildc` also reports a `component.sh` or `finalize.sh` that reaches the network with no `asset` that declares the download. This report does not depend on `enforce`.
 >
-> `buildc` refuses a remote component whose cached content no longer matches its entry in `repo.lock.kdl`. This refusal does not depend on `enforce`.
+> `buildc` refuses a remote component whose cached content no longer matches its entry in `buildc.lock.kdl`. This refusal does not depend on `enforce`.
 
 <a id="security-policy"></a>
 

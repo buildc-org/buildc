@@ -227,7 +227,7 @@ fn unresolved(by: &str, path: &str, why: Unresolved, src: &Source, span: Span) -
         )
         .at(span, "no such library")
         .help(format!(
-            "declare `{name}` in `libraries` in repo.kdl, or drop `library=\"{name}\"`"
+            "declare `{name}` in `libraries` in buildc.kdl, or drop `library=\"{name}\"`"
         )),
         Unresolved::Absent { library, unread } => match (&library, unread.as_slice()) {
             (Some(name), []) => Issue::new(
@@ -238,7 +238,7 @@ fn unresolved(by: &str, path: &str, why: Unresolved, src: &Source, span: Span) -
             .help(format!(
                 "a relative path stays in the library that lists it; write `\"/{path}\"` \
                  to read `{path}` from a library root, or name the `library=` that holds it \
-                 after declaring that library in `libraries` in repo.kdl"
+                 after declaring that library in `libraries` in buildc.kdl"
             )),
             (Some(name), _) => Issue::new(
                 format!(
@@ -258,7 +258,7 @@ fn unresolved(by: &str, path: &str, why: Unresolved, src: &Source, span: Span) -
             .at(span, "not in a library")
             .help(
                 "a name is a component path below the components folder of a library that \
-                 repo.kdl declares or of this repository. A dotted name is never an inline \
+                 buildc.kdl declares or of this repository. A dotted name is never an inline \
                  component. An inline component takes an undotted name.",
             ),
             (None, names) => {

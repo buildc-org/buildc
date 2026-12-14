@@ -60,7 +60,7 @@ pub(crate) fn selector(collection: &Collection) -> &str {
 fn named(root: &Path, collection: &Collection, tree: &Path, refresh: bool) -> Result<(), String> {
     let selector = selector(collection);
     for url in layout::named_repositories(tree) {
-        // A library is content from outside the repository. A local or SSH address in the library's repo.kdl reaches the files or the keys of the user.
+        // A library is content from outside the repository. A local or SSH address in the library's buildc.kdl reaches the files or the keys of the user.
         if !url.starts_with("https://") {
             return Err(format!(
                 "`{}` names {url} but buildc uses only HTTPS to fetch a repository that a library names",
@@ -517,7 +517,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-cache-named-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("lib/repo.kdl"),
+            &root.join("lib/buildc.kdl"),
             "schema-version 1\nlibrary {\n    plugins \"file:///etc\"\n}\n",
         )
         .unwrap();

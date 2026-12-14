@@ -551,7 +551,7 @@ mod tests {
     fn repository(case: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("buildc-add-{case}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(&root.join("repo.kdl"), "schema-version 1\n").unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\n").unwrap();
         root
     }
 
@@ -1204,7 +1204,7 @@ mod tests {
     #[test]
     fn a_new_group_lands_in_the_local_default_library() {
         let root = repository("default-library");
-        crate::init::put(&root.join("repo.kdl"), SHELF_DEFAULT).unwrap();
+        crate::init::put(&root.join("buildc.kdl"), SHELF_DEFAULT).unwrap();
         std::fs::create_dir_all(root.join("shelf")).unwrap();
         add(&root, &["htop"], "tools").unwrap();
         let text = std::fs::read_to_string(root.join("shelf/tools/component.kdl"));
@@ -1218,7 +1218,7 @@ mod tests {
     fn a_remote_default_library_is_refused() {
         let root = repository("remote-default");
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\n\nlibraries default=\"upstream\" {\n    remote {\n        upstream { source \"https://example.invalid/library\" }\n    }\n}\n",
         )
         .unwrap();
@@ -1233,7 +1233,7 @@ mod tests {
     fn an_existing_group_takes_packages_under_a_remote_default_library() {
         let root = repository("remote-default-existing");
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\n\nlibraries default=\"upstream\" {\n    local {\n        local-library { source \".\" }\n    }\n    remote {\n        upstream { source \"https://example.invalid/library\" }\n    }\n}\n",
         )
         .unwrap();
@@ -1249,7 +1249,7 @@ mod tests {
     fn a_new_group_beside_two_local_libraries_and_no_default_is_refused() {
         let root = repository("no-default");
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\n\nlibraries {\n    local {\n        a { source \"a\" }\n        b { source \"b\" }\n    }\n}\n",
         )
         .unwrap();
@@ -1265,7 +1265,7 @@ mod tests {
     #[test]
     fn a_group_in_two_folders_takes_the_packages_in_the_default_library() {
         let root = repository("two-folders");
-        crate::init::put(&root.join("repo.kdl"), SHELF_DEFAULT).unwrap();
+        crate::init::put(&root.join("buildc.kdl"), SHELF_DEFAULT).unwrap();
         crate::init::put(
             &root.join("shelf/tools/component.kdl"),
             "schema-version 1\n",
@@ -1285,7 +1285,7 @@ mod tests {
     fn a_new_group_beside_the_root_library_and_another_with_no_default_lands_in_components() {
         let root = repository("root-no-default");
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\n\nlibraries {\n    local {\n        local-library { source \".\" }\n        shelf { source \"shelf\" }\n    }\n}\n",
         )
         .unwrap();

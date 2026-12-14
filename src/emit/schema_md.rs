@@ -21,11 +21,11 @@ impl Area {
     pub fn file(self) -> &'static str {
         match self {
             Area::Repository => "repository.md",
-            Area::Repo => "repo.md",
+            Area::Repo => "buildc.md",
             Area::Components => "components.md",
             Area::Component => "component.md",
             Area::Origins => "origins.md",
-            Area::RepoLock => "repo-lock.md",
+            Area::RepoLock => "buildc-lock.md",
             Area::Plugin => "plugin.md",
             Area::Pipeline => "pipeline.md",
             Area::Config => "config.md",
@@ -57,18 +57,18 @@ struct Section {
 
 #[rustfmt::skip]
 const SECTIONS: &[Section] = &[
-    Section { name: "repo.kdl", node: &repo::REPO, declared: false, area: Area::Repo,
+    Section { name: "buildc.kdl", node: &repo::REPO, declared: false, area: Area::Repo,
         at: "The root of the repository." },
     Section { name: "component.kdl", node: &component::COMPONENT, declared: false, area: Area::Component,
         at: "`components/<name>.kdl`, or `components/<name>/component.kdl` in the directory of the component. A `<name>.kdl` file at the repository root is a component when `builds` names it as `./<name>` or another root file reaches it as `\"./<name>\"`." },
     Section { name: "origins.kdl", node: &origins::ORIGINS_FILE, declared: false, area: Area::Origins,
-        at: "The root of the components folder of each local library. In this repository that is `components/` unless the `library` block in `repo.kdl` names another folder." },
-    Section { name: "repo.lock.kdl", node: &repo_lock::LOCK_FILE, declared: false, area: Area::RepoLock,
+        at: "The root of the components folder of each local library. In this repository that is `components/` unless the `library` block in `buildc.kdl` names another folder." },
+    Section { name: "buildc.lock.kdl", node: &repo_lock::LOCK_FILE, declared: false, area: Area::RepoLock,
         at: "The root of the repository." },
     Section { name: "plugin.kdl", node: &crate::parse::plugin::PLUGIN, declared: false, area: Area::Plugin,
-        at: "`plugins/<name>/plugin.kdl` in a library, and `plugins/<name>/<child>/plugin.kdl` for a child plugin. The `library` block in `repo.kdl` can name another folder in place of `plugins/`." },
+        at: "`plugins/<name>/plugin.kdl` in a library, and `plugins/<name>/<child>/plugin.kdl` for a child plugin. The `library` block in `buildc.kdl` can name another folder in place of `plugins/`." },
     Section { name: "pipeline.kdl", node: &crate::parse::pipeline::PIPELINE, declared: false, area: Area::Pipeline,
-        at: "`pipelines/<name>/pipeline.kdl` in a library, and `pipelines/<name>/<fragment>/pipeline.kdl` for a fragment. The `library` block in `repo.kdl` can name another folder in place of `pipelines/`. A root file such as `nightly.pipeline.kdl` is a pipeline when the `pipelines` block names it as `\"./nightly.pipeline\"`." },
+        at: "`pipelines/<name>/pipeline.kdl` in a library, and `pipelines/<name>/<fragment>/pipeline.kdl` for a fragment. The `library` block in `buildc.kdl` can name another folder in place of `pipelines/`. A root file such as `nightly.pipeline.kdl` is a pipeline when the `pipelines` block names it as `\"./nightly.pipeline\"`." },
     Section { name: "config.kdl", node: &crate::parse::config::CONFIG, declared: false, area: Area::Config,
         at: "`$XDG_CONFIG_HOME/buildc/config.kdl`, or `~/.config/buildc/config.kdl` when `XDG_CONFIG_HOME` is unset or empty. No repository holds it." },
 ];

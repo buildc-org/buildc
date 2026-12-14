@@ -481,7 +481,9 @@ fn order(
 
 fn unmet(name: &str, capability: &str, span: Span, src: &Source) -> Issue {
     let help = match capability.starts_with("plugin:") {
-        true => format!("enable a plugin that provides `{capability}` under `plugins` in repo.kdl"),
+        true => {
+            format!("enable a plugin that provides `{capability}` under `plugins` in buildc.kdl")
+        }
         false => format!(
             "name a fragment that provides `{capability}` under pipeline `{name}` in `pipelines`"
         ),
@@ -510,10 +512,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("a temp root");
         std::fs::write(
-            root.join("repo.kdl"),
+            root.join("buildc.kdl"),
             format!("schema-version 1\nname \"Root\"\nbuilds {{\n    one \"./one\"\n    two \"./two\"\n}}\npipelines {{\n{pipelines}\n}}\n"),
         )
-        .expect("repo.kdl");
+        .expect("buildc.kdl");
         for build in ["one", "two"] {
             std::fs::write(root.join(format!("{build}.kdl")), "schema-version 1\n")
                 .expect("an image file");
@@ -741,7 +743,7 @@ mod tests {
         let parsed = crate::parse::pipeline::load(
             &file,
             Some(1),
-            &crate::diag::Source::new("repo.kdl", ""),
+            &crate::diag::Source::new("buildc.kdl", ""),
             &mut crate::diag::Issues::default(),
         );
         std::fs::remove_file(&file).unwrap();

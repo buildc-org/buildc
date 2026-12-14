@@ -90,7 +90,7 @@ impl Copy {
             sources.retain(|library| library.name == *from);
             if sources.is_empty() {
                 return Err(Error::Operation(format!(
-                    "`{from}` is no library to copy from; `--from` names a library that repo.kdl declares, other than the one that takes the copy"
+                    "`{from}` is no library to copy from; `--from` names a library that buildc.kdl declares, other than the one that takes the copy"
                 )));
             }
         }
@@ -363,7 +363,7 @@ fn build_named<'a>(list: &'a List, name: &str) -> Result<&'a Image, Error> {
     list.images
         .iter()
         .find(|image| image.id == name)
-        .ok_or_else(|| Error::Operation(format!("`builds` in repo.kdl names no build `{name}`")))
+        .ok_or_else(|| Error::Operation(format!("`builds` in buildc.kdl names no build `{name}`")))
 }
 
 fn shelf(root: &Path, library: &Collection) -> Option<(PathBuf, PathBuf)> {

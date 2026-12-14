@@ -1158,7 +1158,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let files = [
             (
-                "repo.kdl",
+                "buildc.kdl",
                 "schema-version 1\n\nlibraries default=\"me\" {\n    local {\n        me { source \".\" }\n        shelf { source \"shelf\" }\n    }\n}\n\nbuilds default=\"ws\" {\n    ws\n}\n",
             ),
             (
@@ -1199,7 +1199,7 @@ mod tests {
     fn a_component_of_a_local_default_library_is_offered_once() {
         let root = repo("default-shelf");
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\n\nlibraries default=\"shelf\" {\n    local {\n        me { source \".\" }\n        shelf { source \"shelf\" }\n    }\n}\n\nbuilds default=\"ws\" {\n    ws\n}\n",
         )
         .unwrap();
@@ -1279,7 +1279,7 @@ mod tests {
         let root = repo(case);
         let files = [
             (
-                "repo.kdl",
+                "buildc.kdl",
                 "schema-version 1\n\nlibraries default=\"me\" {\n    local {\n        me { source \".\" }\n        shelf { source \"shelf\" }\n        up { source \"up\" }\n    }\n}\n\nbuilds default=\"ws\" {\n    ws\n}\n",
             ),
             ("components/ws.kdl", ws),

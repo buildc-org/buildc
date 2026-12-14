@@ -38,23 +38,23 @@ pub fn repository_kdl(kind: u8, text: &str) {
     let root = root(&kind.to_string());
     match kind % 4 {
         0 => {
-            write(&root.path().join("repo.kdl"), text);
+            write(&root.path().join("buildc.kdl"), text);
             let _ = List::load(root.path());
         }
         1 => {
-            write(&root.path().join("repo.kdl"), REPO);
+            write(&root.path().join("buildc.kdl"), REPO);
             write(&root.path().join("image.kdl"), text);
             let _ = List::load(root.path());
         }
         2 => {
-            write(&root.path().join("repo.kdl"), REPO);
+            write(&root.path().join("buildc.kdl"), REPO);
             write(&root.path().join("image.kdl"), IMAGE);
             write(&root.path().join(BASE), BASE_MANIFEST);
             write(&root.path().join("components/fuzz/component.kdl"), text);
             let _ = crate::load(root.path());
         }
         _ => {
-            write(&root.path().join("repo.kdl"), REPO);
+            write(&root.path().join("buildc.kdl"), REPO);
             write(&root.path().join("image.kdl"), IMAGE);
             write(&root.path().join(BASE), text);
             let _ = crate::bases::catalog(root.path(), &[]);
@@ -99,7 +99,7 @@ pub fn component_scripts(text: &str) {
     let root = root("scripts");
     let component = "schema-version 1\ndescription \"Fuzz\"\ntargets \"fedora\"\n";
     let repo = "schema-version 1\nname \"Fuzz\"\nbuilds { fuzz \"./image\"; }\nsecurity-policy {\n    network {\n        scripts \"deny\"\n    }\n}\n";
-    write(&root.path().join("repo.kdl"), repo);
+    write(&root.path().join("buildc.kdl"), repo);
     write(&root.path().join("image.kdl"), IMAGE);
     write(&root.path().join(BASE), BASE_MANIFEST);
     write(

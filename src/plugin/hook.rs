@@ -343,7 +343,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-hook-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nbuilds {\n    one \"./one\"\n}\n",
         )
         .unwrap();
@@ -364,7 +364,7 @@ mod tests {
     fn a_finding_renders_at_its_line_without_control_characters() {
         let root = repo("finding");
         let answer = Json::parse(
-            r#"{"v":1,"findings":[{"message":"builds one image\u001b[2J","file":"repo.kdl","line":3,"label":"this build","help":"add a second"}]}"#,
+            r#"{"v":1,"findings":[{"message":"builds one image\u001b[2J","file":"buildc.kdl","line":3,"label":"this build","help":"add a second"}]}"#,
         )
         .unwrap();
         let mut issues = Issues::default();
@@ -710,7 +710,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-hook-plan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nname \"Root\"\nbuilds {\n    one \"./one\"\n}\nplugins {\n    reader\n}\n",
         )
         .unwrap();

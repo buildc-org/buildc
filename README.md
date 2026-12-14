@@ -40,7 +40,7 @@ what each build resolved.
 - **Inspectable images.** Built images retain both the repository manifest and
   a record of what the build resolved, so their composition remains available
   after deployment.
-- **Repository-wide control.** `repo.kdl` provides one place for rules and
+- **Repository-wide control.** `buildc.kdl` provides one place for rules and
   requirements that apply across the repository. Components declare what they
   need, while the repository owner decides what the build permits. Defaults
   remain permissive unless the owner opts into stricter policy.
@@ -88,7 +88,7 @@ workstation/
 ├── components/
 ├── scripts/
 │   └── Containerfile.skeleton
-├── repo.kdl
+├── buildc.kdl
 └── workstation.kdl
 ```
 
@@ -122,7 +122,7 @@ The generated Containerfile and capability graph can be reviewed before the
 build. Generated files are committed but not edited by hand; `buildc` verifies
 them against the declarations before every build. `buildc generate` also writes
 the declared workflows, and `.github/renovate.json5` from the `renovate` block
-in `repo.kdl`.
+in `buildc.kdl`.
 
 Build the default image:
 
@@ -142,10 +142,10 @@ The full documentation is at
 - [CLI reference](docs/cli.md)
 - [KDL syntax](docs/kdl.md)
 - [Repository layout](docs/schema/repository.md)
-- [Repository schema](docs/schema/repo.md)
+- [Repository schema](docs/schema/buildc.md)
 - [Component layout](docs/schema/components.md)
 - [Component schema](docs/schema/component.md)
-- [Repository lock schema](docs/schema/repo-lock.md)
+- [Repository lock schema](docs/schema/buildc-lock.md)
 - [Component origins schema](docs/schema/origins.md)
 - [Plugin schema](docs/schema/plugin.md)
 - [Pipeline schema](docs/schema/pipeline.md)

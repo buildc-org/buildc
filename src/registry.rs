@@ -18,7 +18,7 @@ pub fn reference(list: &List, target: Option<&str>, tag: Option<&str>) -> Result
     Ok(format!("{reference}:{}", self::tag(tag)))
 }
 
-const NOWHERE: &str = "repo.kdl names no `registry`, such as `registry \"ghcr.io/owner\"`, \
+const NOWHERE: &str = "buildc.kdl names no `registry`, such as `registry \"ghcr.io/owner\"`, \
     and `IMAGE_REGISTRY` is not set";
 
 // IMAGE_REGISTRY replaces the namespace of a full reference. A publish target follows the caller's registry.

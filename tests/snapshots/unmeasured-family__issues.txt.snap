@@ -3,7 +3,7 @@ source: tests/golden/harness.rs
 ---
   x `arch` declares an install block, and nothing in the image provides
   | `bootc`
-   ,-[tests/repos/unmeasured-family/repo.kdl:6:9]
+   ,-[tests/repos/unmeasured-family/buildc.kdl:6:9]
  5 |     arch {
  6 |         install {
    :         ^^^|^^^

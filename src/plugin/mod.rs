@@ -94,7 +94,7 @@ impl Plugin {
         out
     }
 
-    /// An extension is a child that `repo.kdl` may name and that no selection node picks.
+    /// An extension is a child that `buildc.kdl` may name and that no selection node picks.
     pub fn extensions(&self) -> Vec<&Plugin> {
         let backends = self.backends();
         self.children
@@ -428,7 +428,7 @@ fn resolve_where(plugin: &mut Plugin, moves: impl Fn(&Run) -> bool) -> Vec<Strin
                 run.image
             )),
             (Err(why), None) => out.push(format!(
-                "`{}` could not be resolved and repo.lock.kdl records no digest for it: {why}",
+                "`{}` could not be resolved and buildc.lock.kdl records no digest for it: {why}",
                 run.image
             )),
         }
@@ -500,7 +500,7 @@ impl Enabled {
         (!self.unagreed.is_empty()).then(|| {
             (
                 format!(
-                    "plugin `{}` asks for access that repo.lock.kdl does not record as agreed: {}",
+                    "plugin `{}` asks for access that buildc.lock.kdl does not record as agreed: {}",
                     self.plugin.name,
                     crate::said(&self.unagreed)
                 ),
@@ -609,7 +609,7 @@ pub fn enable(
                     issues.push(
                         Issue::new(
                             format!(
-                                "repo.kdl pins plugin `{}` to version {pin} and its plugin.kdl declares {version}",
+                                "buildc.kdl pins plugin `{}` to version {pin} and its plugin.kdl declares {version}",
                                 want.name
                             ),
                             src,
@@ -770,7 +770,7 @@ fn narrow(plugin: &mut Plugin, want: &Wanted, src: &Source, issues: &mut Issues)
             Some(held) if held.private => issues.push(
                 Issue::new(
                     format!(
-                        "child `{}` of plugin `{}` is private and repo.kdl cannot name it",
+                        "child `{}` of plugin `{}` is private and buildc.kdl cannot name it",
                         child.name, want.name
                     ),
                     src,
@@ -790,11 +790,11 @@ fn narrow(plugin: &mut Plugin, want: &Wanted, src: &Source, issues: &mut Issues)
                 .at(child.span, "no such child")
                 .help(match nameable.is_empty() {
                     true => format!(
-                        "`{}` holds no child plugin that repo.kdl can name; a value after the name sets an option, as `{} \"<value>\"`",
+                        "`{}` holds no child plugin that buildc.kdl can name; a value after the name sets an option, as `{} \"<value>\"`",
                         want.name, child.name
                     ),
                     false => format!(
-                        "the children of `{}` that repo.kdl can name are {}",
+                        "the children of `{}` that buildc.kdl can name are {}",
                         want.name,
                         crate::said(&nameable)
                     ),
@@ -831,13 +831,13 @@ fn passed_settings(
         issues.push(
             Issue::new(
                 format!(
-                    "plugin `{}` passes `{}` to its backend `{}` on each call and repo.kdl cannot set it",
+                    "plugin `{}` passes `{}` to its backend `{}` on each call and buildc.kdl cannot set it",
                     plugin.name, set.name, child.name
                 ),
                 src,
             )
             .at(set.span, "set by the parent")
-            .help(format!("drop `{}` from repo.kdl", set.name)),
+            .help(format!("drop `{}` from buildc.kdl", set.name)),
         );
     }
 }
@@ -871,7 +871,7 @@ fn settings(plugin: &Plugin, settings: &[Setting], src: &Source, issues: &mut Is
             issues.push(
                 Issue::new(format!("`remove` has no list to take `{}` out of", set.name), src)
                     .at(set.span, "a plugin option")
-                    .help("a plugin option takes its value from `repo.kdl` alone; write the values it holds"),
+                    .help("a plugin option takes its value from `buildc.kdl` alone; write the values it holds"),
             );
         }
         check_values(
@@ -979,7 +979,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-plugin-summary-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();
@@ -1007,7 +1007,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-plugin-own-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nlibraries default=\"mine\" {\n    local {\n        mine { source \".\" }\n    }\n}\nplugins {\n    disk\n}\n",
         )
         .unwrap();
@@ -1030,7 +1030,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-plugin-env-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk {\n        timeout \"90\"\n        qemu {\n            memory \"4G\"\n        }\n    }\n}\n",
         )
         .unwrap();
@@ -1070,7 +1070,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-plugin-access-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();
@@ -1101,7 +1101,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-plugin-clash-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    one\n    two\n    three\n}\n",
         )
         .unwrap();
@@ -1118,7 +1118,7 @@ mod tests {
         let (_, issues) = crate::model::image::List::load(&root);
         std::fs::remove_dir_all(&root).unwrap();
         let said = issues.plain();
-        assert!(said.contains("repo.kdl:5:5]"), "{said}");
+        assert!(said.contains("buildc.kdl:5:5]"), "{said}");
         assert!(
             said.contains("plugins `one` and `two` both add the command `boot`"),
             "{said}"
@@ -1135,7 +1135,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-plugin-unpinned-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();
@@ -1148,7 +1148,7 @@ mod tests {
         let (list, issues) = crate::model::image::List::load(&root);
         let digest = format!("sha256:{}", "1".repeat(64));
         crate::init::put(
-            &root.join("repo.lock.kdl"),
+            &root.join("buildc.lock.kdl"),
             &format!("plugin \"disk\" {{\n    image \"registry.fedoraproject.org/fedora:44\" digest=\"{digest}\"\n}}\n"),
         )
         .unwrap();
@@ -1236,7 +1236,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-plugin-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             &format!("schema-version 1\nname \"Root\"\nbuilds {{\n    one \"./one\"\n}}\nplugins {{\n    disk version=\"{pin}\"\n}}\n"),
         )
         .unwrap();
@@ -1293,7 +1293,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-plugin-manifest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();
@@ -1364,7 +1364,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-plugin-depth-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();
@@ -1394,7 +1394,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-plugin-values-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();
@@ -1429,7 +1429,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();
@@ -1459,7 +1459,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-plugin-flag-image-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();
@@ -1488,7 +1488,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-plugin-command-text-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();
@@ -1518,7 +1518,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-plugin-escape-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();
@@ -1548,7 +1548,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-plugin-child-name-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();

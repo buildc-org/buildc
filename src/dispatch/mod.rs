@@ -102,7 +102,7 @@ fn repo_root(here: &Context) -> Result<PathBuf, Error> {
         }
         Context::Loose => {
             return Err(Error::Invocation(format!(
-                "no repo.kdl in {} or any parent directory",
+                "no buildc.kdl in {} or any parent directory",
                 std::env::current_dir()
                     .unwrap_or_else(|_| PathBuf::from("."))
                     .display()

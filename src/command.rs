@@ -80,16 +80,16 @@ impl Verb {
             Self::CreateScripts => Some(("`scripts/`", Area::Repository, "")),
             Self::CopyComponent => Some(("`origins.kdl`", Area::Origins, "")),
             Self::AddPlugin | Self::CopyPlugin => {
-                Some(("`repo.kdl`&nbsp;›&nbsp;`plugins`", Area::Repo, "plugins"))
+                Some(("`buildc.kdl`&nbsp;›&nbsp;`plugins`", Area::Repo, "plugins"))
             }
-            Self::SetWorkflows => Some(("`repo.kdl`&nbsp;›&nbsp;`github`", Area::Repo, "github")),
+            Self::SetWorkflows => Some(("`buildc.kdl`&nbsp;›&nbsp;`github`", Area::Repo, "github")),
             Self::SetPipelines => Some((
-                "`repo.kdl`&nbsp;›&nbsp;`pipelines`",
+                "`buildc.kdl`&nbsp;›&nbsp;`pipelines`",
                 Area::Repo,
                 "pipelines",
             )),
             Self::SetLibrary => Some((
-                "`repo.kdl`&nbsp;›&nbsp;`libraries`",
+                "`buildc.kdl`&nbsp;›&nbsp;`libraries`",
                 Area::Repo,
                 "libraries",
             )),
@@ -640,7 +640,7 @@ const SURFACE: &[Place] = &[
     next_display_order = 100
 )]
 pub struct Cli {
-    /// the repository root; the nearest `repo.kdl` at or above the working directory if absent
+    /// the repository root; the nearest `buildc.kdl` at or above the working directory if absent
     #[arg(long, global = true, value_name = "dir")]
     pub root: Option<PathBuf>,
     /// ask no questions; use flags and defaults, and fail when an answer has no default
@@ -944,7 +944,7 @@ pub enum CreateWhat {
         /// the image name
         #[arg(value_name = "name")]
         name: Option<String>,
-        /// the account or organisation for the seeded home URL; ignored when repo.kdl declares base-url
+        /// the account or organisation for the seeded home URL; ignored when buildc.kdl declares base-url
         #[arg(long, value_name = "name")]
         owner: Option<String>,
         /// a bootc image reference, catalogued or not; skips the base picker
@@ -1594,7 +1594,7 @@ pub fn host_labels() -> Vec<String> {
 pub enum Context {
     Repo(PathBuf),
     /// The user gave no `--root`.
-    /// No repo.kdl is in the working directory or above it.
+    /// No buildc.kdl is in the working directory or above it.
     /// The baked build manifest is present.
     Host,
     Loose,
@@ -2104,7 +2104,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-usage-plugins-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nplugins {\n    disk\n}\n",
         )
         .unwrap();

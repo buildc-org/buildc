@@ -9,7 +9,7 @@ Example
 Creating example...
 
   1) sensible defaults  fill every row that has a default
-  2) minimal repo  write only the tree, git and repo.kdl
+  2) minimal repo  write only the tree, git and buildc.kdl
 repo setup [1-2, 0 for none]: 2
 
 initialised a git repository in example
@@ -24,7 +24,7 @@ example/
 ├── + .gitignore
 ├── + .shellcheckrc
 ├── + README.md
-└── + repo.kdl
+└── + buildc.kdl
 
 next:
   cd example

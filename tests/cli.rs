@@ -32,7 +32,7 @@ fn generate_leaves_the_image_file_byte_identical() {
     let _ = std::fs::remove_dir_all(&root);
     let files = [
         (
-            "repo.kdl",
+            "buildc.kdl",
             "schema-version 1\nname \"Checked\"\nbuilds { checked }\n",
         ),
         (
@@ -90,7 +90,7 @@ fn create_image_refuses_a_base_path_no_component_names() {
     let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-base-typo");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("components")).expect("the test repository is writable");
-    std::fs::write(root.join("repo.kdl"), "schema-version 1\n")
+    std::fs::write(root.join("buildc.kdl"), "schema-version 1\n")
         .expect("the test repository is writable");
     let (code, stderr) = refused(&[
         "create",
@@ -163,7 +163,7 @@ fn plugin_command_with_pin(name: &str, pin: &str) -> (i32, String) {
     let digest = "0".repeat(64);
     for (path, text) in [
         (
-            "repo.kdl".to_string(),
+            "buildc.kdl".to_string(),
             format!("schema-version 1\nname \"Root\"\nbuilds {{\n    one \"./one\"\n}}\nplugins {{\n    disk version=\"{pin}\"\n}}\n"),
         ),
         (
@@ -203,7 +203,7 @@ fn a_plugin_whose_pin_differs_runs_no_command() {
     let (code, refused) = plugin_command_with_pin("pin-moved", "0.2.0");
     assert_eq!(code, 1, "{refused}");
     assert!(
-        refused.contains("runs no plugin while repo.kdl"),
+        refused.contains("runs no plugin while buildc.kdl"),
         "{refused}"
     );
     assert!(!refused.contains("BUILDC_CONTAINER"), "{refused}");

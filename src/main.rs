@@ -179,7 +179,7 @@ fn plugin_command(words: &[String]) -> Result<Option<ExitCode>, Error> {
     if !issues.is_empty() {
         eprint!("{}", issues.plain());
         return Err(Error::Invocation(format!(
-            "`{}` runs no plugin while repo.kdl has the problems above",
+            "`{}` runs no plugin while buildc.kdl has the problems above",
             found
                 .path
                 .iter()

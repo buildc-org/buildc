@@ -2,7 +2,7 @@
 
 # `plugin.kdl`
 
-Location: `plugins/<name>/plugin.kdl` in a library, and `plugins/<name>/<child>/plugin.kdl` for a child plugin. The `library` block in `repo.kdl` can name another folder in place of `plugins/`.
+Location: `plugins/<name>/plugin.kdl` in a library, and `plugins/<name>/<child>/plugin.kdl` for a child plugin. The `library` block in `buildc.kdl` can name another folder in place of `plugins/`.
 
 A plugin is a directory in the plugins folder of a library, and `plugin.kdl` is its manifest. A subdirectory that holds its own `plugin.kdl` is a child plugin. A child that a selection node of a command names is a backend, and the parent owns its interface. Any other child extends its parent with its own interface.
 
@@ -22,7 +22,7 @@ licence "Apache-2.0"
 | [`provides`](#provides) (optional,&nbsp;repeatable) | *list of strings* | Capabilities that the plugin provides to every image of the repository. |
 | [`requires`](#requires) (optional,&nbsp;repeatable) | *list of strings* | Capabilities of other plugins that this plugin needs. |
 | [`private`](#private) (optional) |  | Marks a child plugin that only its parent reaches. |
-| [`option`](#option) (optional,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#option-fields)&nbsp;} | One value that `repo.kdl` can set on the plugin. |
+| [`option`](#option) (optional,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#option-fields)&nbsp;} | One value that `buildc.kdl` can set on the plugin. |
 | [`run`](#run) (optional) | {&nbsp;[fields](#run-fields)&nbsp;} | The image that the plugin runs in and the executable inside it. |
 | [`access`](#access) (optional) | optionally {&nbsp;[fields](#access-fields)&nbsp;} | What the container of the plugin gets. |
 | [`hooks`](#hooks) (optional) | optionally any of `check` or `generate` | The hooks that the plugin answers. |
@@ -32,7 +32,7 @@ licence "Apache-2.0"
 
 ## `schema-version` (required)
 
-The number states the release the file is written against. `buildc` reports a file whose number differs from the one `repo.kdl` declares, and it reports a file that carries none.
+The number states the release the file is written against. `buildc` reports a file whose number differs from the one `buildc.kdl` declares, and it reports a file that carries none.
 
 ```kdl
 schema-version 1
@@ -41,7 +41,7 @@ schema-version 1
 Accepts: *number*
 
 > [!NOTE]
-> A file cannot declare a schema newer than `repo.kdl`.
+> A file cannot declare a schema newer than `buildc.kdl`.
 >
 > Every command that writes a new schema file declares the current version. `buildc` never changes the schema version.
 
@@ -109,7 +109,7 @@ Accepts: *list of strings*
 
 ## `private` (optional)
 
-A selection node of the parent runs a private child as a backend. `repo.kdl` cannot name it. A child without `private` may be named in `repo.kdl`.
+A selection node of the parent runs a private child as a backend. `buildc.kdl` cannot name it. A child without `private` may be named in `buildc.kdl`.
 
 ```kdl
 private
@@ -137,7 +137,7 @@ Accepts: *string*, then optionally {&nbsp;[fields](#option-fields)&nbsp;}
 | Field | Accepts | Description |
 | --- | --- | --- |
 | [`description`](#option-description) (optional) | *string* | What the value sets. |
-| [`default`](#option-default) (optional) | *list of strings* | The value that the plugin takes when `repo.kdl` sets none. |
+| [`default`](#option-default) (optional) | *list of strings* | The value that the plugin takes when `buildc.kdl` sets none. |
 | [`choices`](#option-choices) (optional) | *list of strings* | The values that the option or the argument accepts. |
 
 <a id="option-description"></a>
@@ -158,7 +158,7 @@ Accepts: *string*
 
 ### `default` (optional)
 
-Every option that `repo.kdl` can set declares one. A backend's option may omit it because the selection node of its parent passes the value.
+Every option that `buildc.kdl` can set declares one. A backend's option may omit it because the selection node of its parent passes the value.
 
 ```kdl
 option "timeout" type="string" {
@@ -172,7 +172,7 @@ Accepts: *list of strings*
 
 ### `choices` (optional)
 
-`buildc check` refuses a default or a `repo.kdl` value outside the list. A plugin command refuses a value outside the list when the user gives it. A `list` checks each of its values. A `bool` takes no `choices`.
+`buildc check` refuses a default or a `buildc.kdl` value outside the list. A plugin command refuses a value outside the list when the user gives it. A `list` checks each of its values. A `bool` takes no `choices`.
 
 ```kdl
 option "timeout" type="string" {
@@ -209,7 +209,7 @@ Accepts: {&nbsp;[fields](#run-fields)&nbsp;}
 
 ### `image` (required)
 
-The reference names a tag or a digest. `repo.lock.kdl` records the digest of a tag, and every run uses that digest. `{target-image}` runs the image of the build that the command names.
+The reference names a tag or a digest. `buildc.lock.kdl` records the digest of a tag, and every run uses that digest. `{target-image}` runs the image of the build that the command names.
 
 ```kdl
 run {
@@ -520,7 +520,7 @@ Accepts: optionally {&nbsp;[fields](#commands-command-args-name-fields)&nbsp;}
 | Property | Accepts | Description |
 | --- | --- | --- |
 | `type=` (optional) | `string` or `bool` or `list` | The type of the value. A value with no `type` is a `string`. |
-| `from=` (optional) | `builds` | Where the accepted values come from. `builds` offers the builds that `repo.kdl` declares. |
+| `from=` (optional) | `builds` | Where the accepted values come from. `builds` offers the builds that `buildc.kdl` declares. |
 
 <a id="commands-command-args-name-fields"></a>
 
@@ -626,7 +626,7 @@ Accepts: *string*
 
 #### `<name>` (optional, repeatable)
 
-The parent option names the child for this call. `repo.kdl` sets the option. `--backend=<child>` sets it for one call. A property names an argument of the command and the value that a call gives it for the node to serve the call. A node with no property serves every call of its command. Each child node in the block sets an option of the backend child. A value may read an argument or flag of the command, `{target-image}`, `{filesystem}` and `{bootloader}`.
+The parent option names the child for this call. `buildc.kdl` sets the option. `--backend=<child>` sets it for one call. A property names an argument of the command and the value that a call gives it for the node to serve the call. A node with no property serves every call of its command. Each child node in the block sets an option of the backend child. A value may read an argument or flag of the command, `{target-image}`, `{filesystem}` and `{bootloader}`.
 
 ```kdl
 commands {
@@ -637,6 +637,6 @@ commands {
 ```
 
 > [!NOTE]
-> A backend child declares no `hooks`, and `repo.kdl` neither names it nor sets its options.
+> A backend child declares no `hooks`, and `buildc.kdl` neither names it nor sets its options.
 >
 > `buildc check` refuses two nodes that one call can meet, an option value that names no child folder, and a value that a backend's option does not accept.

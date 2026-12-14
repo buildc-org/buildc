@@ -87,7 +87,7 @@ pub fn refusal(list: &List, name: &str) -> String {
     }
     format!(
         "`{name}` answers no {}, and guessing one erases a disk before it fails to \
-         boot\n\nhelp: declare each in the build's `install {{ }}` block in repo.kdl. The base \
+         boot\n\nhelp: declare each in the build's `install {{ }}` block in buildc.kdl. The base \
          component's `base` block can answer each one except the bootloader. The build picks \
          the bootloader from those the base component lists",
         unanswered(
@@ -308,7 +308,7 @@ mod tests {
             generic: None,
             admin_group: String::new(),
             span: crate::diag::Span::default(),
-            src: crate::diag::Source::new("repo.kdl", ""),
+            src: crate::diag::Source::new("buildc.kdl", ""),
         }
     }
 

@@ -9,7 +9,7 @@ pub(super) const ROOT_NOTES: &str = r#"> [!NOTE]
 > the options that it opens with."#;
 
 pub(super) const UPDATE: &str = r#"Moves the remote components and plugins of the repository to the latest commits
-of their libraries and records them in `repo.lock.kdl`. In a terminal, it asks
+of their libraries and records them in `buildc.lock.kdl`. In a terminal, it asks
 what to update:
 
 1. Everything in this repository, as `--all` does.
@@ -18,7 +18,7 @@ what to update:
 4. `buildc` itself, as `buildc update buildc` does."#;
 
 pub(super) const UPDATE_NOTES: &str = r#"> [!NOTE]
-> It writes `repo.lock.kdl` alone and the user commits it. `buildc generate`
+> It writes `buildc.lock.kdl` alone and the user commits it. `buildc generate`
 > then writes the build files from the new lock.
 >
 > Without a terminal, `buildc update` needs `--all`, `component <path>`,
@@ -37,12 +37,12 @@ pub(super) const UPDATE_NOTES: &str = r#"> [!NOTE]
 > holds and says so."#;
 
 pub(super) const UPDATE_COMPONENT: &str = r#"Moves one remote component to the latest commit of its library in every build
-that reads it. It records the commit in `repo.lock.kdl`. Every other component
+that reads it. It records the commit in `buildc.lock.kdl`. Every other component
 and plugin keeps its locked commit. In a terminal, it asks for the component when
 no path is given."#;
 
 pub(super) const UPDATE_PLUGIN: &str = r#"Moves one enabled plugin to the latest commit of its library and resolves the tags
-of its images again. It records both in `repo.lock.kdl`. A local plugin moves
+of its images again. It records both in `buildc.lock.kdl`. A local plugin moves
 only its image digests. Every other plugin and component keeps its locked
 commit. In a terminal, it asks for the plugin when no name is given."#;
 
@@ -50,7 +50,7 @@ pub(super) const UPDATE_PLUGIN_NOTES: &str = r#"> [!NOTE]
 > If the moved plugin asks for new or changed access, then the command shows each
 > entry and asks before it writes. Without a terminal, `--agree` agrees.
 > Without it, the command refuses and changes nothing. A remote plugin runs no
-> hook and no command until `repo.lock.kdl` records the user's agreement to its
+> hook and no command until `buildc.lock.kdl` records the user's agreement to its
 > access."#;
 
 pub(super) const UPDATE_BUILDC: &str = r#"Replaces this `buildc` and the assets it scaffolds from with the latest
@@ -83,23 +83,23 @@ pub(super) const UPDATE_BUILDC_NOTES: &str = r#"> [!NOTE]
 > On a machine with no `buildc`, the install script does the same job:
 > `curl -fsSL https://raw.githubusercontent.com/buildc-org/buildc/main/install.sh | sh`."#;
 
-pub(super) const CREATE_REPO: &str = r#"Creates a repository for images. Every other command reads the `repo.kdl` that
+pub(super) const CREATE_REPO: &str = r#"Creates a repository for images. Every other command reads the `buildc.kdl` that
 it writes, so it runs first. It creates a directory named after the repository,
 or uses the directory that `--root` names.
 
 It asks for the repository name and the setup path. The defaults path fills the
 provider, the libraries, the first image and its base, the workflows, the
-schedule and the scripts. The minimal path writes the tree, git and `repo.kdl`.
-`repo.kdl` declares the default libraries. When the user gives an owner,
-`repo.kdl` also declares `base-url`, the repository URL that image option
+schedule and the scripts. The minimal path writes the tree, git and `buildc.kdl`.
+`buildc.kdl` declares the default libraries. When the user gives an owner,
+`buildc.kdl` also declares `base-url`, the repository URL that image option
 values read as `{base-url}`. The minimal path's review screen names the
 command that sets each other unset row. The command shows every answer on a
 review screen before it writes."#;
 
 pub(super) const CREATE_REPO_NOTES: &str = r#"> [!WARNING]
-> The `buildc` library that `repo.kdl` declares names no `version`, so it
+> The `buildc` library that `buildc.kdl` declares names no `version`, so it
 > follows its default branch. Each `buildc update` moves its components to
-> the head of that branch and records the commit in `repo.lock.kdl`.
+> the head of that branch and records the commit in `buildc.lock.kdl`.
 
 > [!NOTE]
 > It runs `git init` and does no other git step. It prints the commands for the
@@ -113,7 +113,7 @@ pub(super) const CREATE_REPO_NOTES: &str = r#"> [!WARNING]
 > directory."#;
 
 pub(super) const CREATE_IMAGE: &str = r#"Adds an image to the repository as a new component file at the repository
-root, and names it in `builds` in `repo.kdl`. The file name derives from the
+root, and names it in `builds` in `buildc.kdl`. The file name derives from the
 image name, so "My Desktop" writes `my-desktop.kdl`.
 
 It asks for the image name, which defaults to the repository name, and for the
@@ -130,7 +130,7 @@ accepted component by its path. Nothing is copied and the build reads each
 component from its library. If two libraries hold the path, then the line names
 the library with `library=`.
 
-When `repo.kdl` declares `base-url`, the command also sets the `home-url` of
+When `buildc.kdl` declares `base-url`, the command also sets the `home-url` of
 `os-release` to `{base-url}` and its `bug-report-url` to `{base-url}/issues`."#;
 
 pub(super) const CREATE_IMAGE_NOTES: &str = r#"> [!NOTE]
@@ -322,13 +322,13 @@ pub(super) const ADD_COMPONENT_NOTES: &str = r#"> [!NOTE]
 > component that would satisfy it."#;
 
 pub(super) const ADD_PLUGIN: &str = r#"Enables a plugin from a declared library. The command writes the plugin's node
-in `plugins` in `repo.kdl` with the library and version that apply, records the plugin in
-`repo.lock.kdl`, and pulls the plugin's images by their digests.
+in `plugins` in `buildc.kdl` with the library and version that apply, records the plugin in
+`buildc.lock.kdl`, and pulls the plugin's images by their digests.
 
 It asks for:
 
 1. The plugin, from the plugins that the declared libraries hold and that
-   `repo.kdl` does not enable yet.
+   `buildc.kdl` does not enable yet.
 2. The library, if more than one library holds the named plugin.
 3. Whether the user agrees to the permissions of the plugin's containers. The
    command first shows the plugin's description and each backend with the
@@ -342,15 +342,15 @@ pub(super) const ADD_PLUGIN_NOTES: &str = r#"> [!NOTE]
 > It reads each remote library from the cache and fetches one only when the cache
 > holds none.
 >
-> After the write, the command loads `repo.kdl` again. If the node adds a
-> problem, then `repo.kdl` goes back as it was. If the pull fails, then the
+> After the write, the command loads `buildc.kdl` again. If the node adds a
+> problem, then `buildc.kdl` goes back as it was. If the pull fails, then the
 > plugin stays enabled. Its first run pulls the image."#;
 
 pub(super) const COPY_PLUGIN: &str = r#"Copies a plugin from a library into a `local` library. If `plugins` in
-`repo.kdl` enables the plugin, then its node reads the copy. The copy is the
+`buildc.kdl` enables the plugin, then its node reads the copy. The copy is the
 repository's own, and the user may edit it. No fetch changes it.
 
-The command copies the plugin at the commit that `repo.lock.kdl` records, or at
+The command copies the plugin at the commit that `buildc.lock.kdl` records, or at
 the cached commit of its library if the lock records none. It refuses a plugin
 that the destination already holds and a plugin folder that holds a link. It
 then pulls the plugin's images by their digests."#;
@@ -488,12 +488,12 @@ pub(super) const SET_KEY_NOTES: &str = r#"> [!WARNING]
 > - `ssh-keygen` takes an OpenSSH key line."#;
 
 pub(super) const SET_WORKFLOWS: &str = r#"Chooses the CI workflows that the repository generates, and writes the choice
-into the `github` block in `repo.kdl`. Run `buildc generate` next to write the
+into the `github` block in `buildc.kdl`. Run `buildc generate` next to write the
 workflow files. A workflow that the repository cannot run shows its reason and
 cannot be chosen.
 
 With no workflow named, it asks for the workflows, and with no terminal it
-changes nothing and says to edit `repo.kdl`. A newly chosen workflow runs on
+changes nothing and says to edit `buildc.kdl`. A newly chosen workflow runs on
 its shipped triggers, and a workflow already listed keeps the triggers written
 for it. If the repository declares more than one build, then it asks which
 builds each newly chosen per-build workflow runs for. If the user chooses every
@@ -508,15 +508,15 @@ pub(super) const SET_WORKFLOWS_NOTES: &str = r#"> [!NOTE]
 > no CI. Leaving the picker changes nothing.
 >
 > A trigger's own `builds` and a schedule's `frequency` and `time` are written
-> in `repo.kdl` by hand."#;
+> in `buildc.kdl` by hand."#;
 
 pub(super) const SET_PIPELINES: &str = r#"Chooses the pipelines that the repository runs and the fragments that each
 pipeline includes, and writes the choice into the `pipelines` block in
-`repo.kdl`. Run `buildc generate` next to write the pipelines into `plan.json`.
+`buildc.kdl`. Run `buildc generate` next to write the pipelines into `plan.json`.
 
 The picker lists each pipeline and fragment of the libraries if the enabled
 plugins meet its `plugin:` requirements. A chosen fragment brings its pipeline.
-With no terminal, the command changes nothing and says to edit `repo.kdl`."#;
+With no terminal, the command changes nothing and says to edit `buildc.kdl`."#;
 
 pub(super) const SET_PIPELINES_NOTES: &str = r#"> [!NOTE]
 > A pipeline that stays chosen keeps the triggers and the `builds` written for
@@ -524,12 +524,12 @@ pub(super) const SET_PIPELINES_NOTES: &str = r#"> [!NOTE]
 > the picker lists only the pipelines of the libraries. Leaving the picker
 > changes nothing."#;
 
-pub(super) const SET_LIBRARY: &str = r#"Adds a library to the `libraries` block in `repo.kdl`. A library holds
+pub(super) const SET_LIBRARY: &str = r#"Adds a library to the `libraries` block in `buildc.kdl`. A library holds
 components and base components alike.
 
 A name on its own adds that library from the libraries buildc offers.
 `--source` declares the library at an HTTPS Git URL or a path. Its name comes
-from the `name` in the source's `repo.kdl`, else from a URL's owner segment or
+from the `name` in the source's `buildc.kdl`, else from a URL's owner segment or
 a path's folder name. A name given with `--source` wins. With either argument,
 the command asks nothing.
 
@@ -625,8 +625,8 @@ and the listed components that the base provides."#;
 pub(super) const CHECK_NOTES: &str = r#"> [!NOTE]
 > It also reports these findings, which do not change the exit code:
 >
-> - A build reads a remote component that `repo.lock.kdl` does not record.
-> - A locked library has moved at its remote since `repo.lock.kdl` recorded it.
+> - A build reads a remote component that `buildc.lock.kdl` does not record.
+> - A locked library has moved at its remote since `buildc.lock.kdl` recorded it.
 > - A components folder is in no library, because no `local` library has the
 >   source `.`.
 > - `buildc-version` names a release with no `sha256`.
@@ -639,10 +639,10 @@ pub(super) const CHECK_NOTES: &str = r#"> [!NOTE]
 > no listed component claims, and names the components that would claim them.
 > `buildc scap content` prints the path to give it."#;
 
-pub(super) const GENERATE: &str = r#"Writes the build files, and the CI workflows that `repo.kdl` names. Run it
+pub(super) const GENERATE: &str = r#"Writes the build files, and the CI workflows that `buildc.kdl` names. Run it
 after a change to a KDL file. `buildc build` refuses build files that are not
 current. It reads each remote component and plugin at the commit that
-`repo.lock.kdl` records. It records an entry that the lock lacks. It fetches a
+`buildc.lock.kdl` records. It records an entry that the lock lacks. It fetches a
 remote library only when the cache holds none. `buildc update` moves the locked
 commits. It also reaches the network for the SCAP datastream a conforming
 image's base pins, and for the commit each cloned asset's tag names. It writes:
@@ -653,9 +653,9 @@ image's base pins, and for the commit each cloned asset's tag names. It writes:
 - `generated/<image>/scap/<file>`, the pinned datastream of a conforming image
 - `generated/<image>/graph.md` and `graph.json`, the capability graph
 - `generated/plan.json`
-- `generated/seed.kdl`, if `repo.kdl` names a seedable image
+- `generated/seed.kdl`, if `buildc.kdl` names a seedable image
 - each workflow that the `github` block names, under `.github/workflows/`
-- `.github/renovate.json5`, if `repo.kdl` holds a `renovate` block"#;
+- `.github/renovate.json5`, if `buildc.kdl` holds a `renovate` block"#;
 
 pub(super) const GENERATE_NOTES: &str = r#"> [!NOTE]
 > It clears `generated/` first, so the files of a removed image or component go
@@ -698,7 +698,7 @@ pub(super) const PUSH_NOTES: &str = r#"> [!NOTE]
 > and the tag from `$DEFAULT_TAG` or `latest`. Give `buildc push` the same
 > `--tag` values that `buildc build` took.
 >
-> `$IMAGE_REGISTRY` replaces the registry that `repo.kdl` names. It copies with
+> `$IMAGE_REGISTRY` replaces the registry that `buildc.kdl` names. It copies with
 > `skopeo`. `skopeo` reads the local buildah store or the docker daemon by the
 > target's backend.
 >
@@ -906,8 +906,8 @@ pub(super) const SCAP_TAILORING_NOTES: &str = r#"> [!NOTE]
 > still checks every claim outside the profile."#;
 
 pub(super) const REGISTRY_NAMESPACE: &str = r#"Prints where the images publish. If `$IMAGE_REGISTRY` is set, then it prints
-that value. Otherwise it prints the `registry` that `repo.kdl` names, and it
-fails if `repo.kdl` names none."#;
+that value. Otherwise it prints the `registry` that `buildc.kdl` names, and it
+fails if `buildc.kdl` names none."#;
 
 pub(super) const REGISTRY_REF: &str = r#"Prints the full reference that one target publishes under. The reference joins
 the namespace, the name the target publishes under and its tag. A `publish`
@@ -940,9 +940,9 @@ the component is read from, or the origin of a copy and whether the copy was
 edited since. It lists what the component fetches and whether the component adds
 a package repository.
 
-`plugin:<name>` explains one plugin that `repo.kdl` enables. It lists the library
+`plugin:<name>` explains one plugin that `buildc.kdl` enables. It lists the library
 and the pin, or the origin of a copy and whether the copy was edited since. It
-lists each image with the digest that `repo.lock.kdl` records. It lists the
+lists each image with the digest that `buildc.lock.kdl` records. It lists the
 access and the children. It names the access that the lock does not yet
 record as agreed."#;
 

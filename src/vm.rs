@@ -273,7 +273,7 @@ mod tests {
     fn the_package_manager_names_the_converter_before_anything_is_pulled() {
         let root = std::env::temp_dir().join(format!("buildc-vm-family.{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(&root.join("repo.kdl"), "schema-version 1\nname \"Deb\"\n").unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\nname \"Deb\"\n").unwrap();
         crate::testing::images(&root, &[("deb", "base-image {\n    debian\n}\n\nlogin\n")]);
         for (path, image, provides) in [
             ("debian", "docker.io/library/debian:forky", "deb"),
@@ -373,7 +373,7 @@ mod tests {
         )
         .unwrap();
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nname \"Deb\"\nbuilds default=\"fed\" {\n    deb\n    fed\n}\n",
         )
         .unwrap();
@@ -394,7 +394,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let files = [
             (
-                "repo.kdl",
+                "buildc.kdl",
                 "schema-version 1\n\nlibraries default=\"me\" {\n    local {\n        me { source \".\" }\n        shelf { source \"shelf\" }\n    }\n}\n\nbuilds {\n    ws\n}\n",
             ),
             (

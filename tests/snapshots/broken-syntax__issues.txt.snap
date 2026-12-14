@@ -1,20 +1,21 @@
 ---
 source: tests/golden/harness.rs
 ---
-  x unknown node `colour` in repo.kdl
-   ,-[tests/repos/broken-syntax/repo.kdl:3:1]
+  x unknown node `colour` in buildc.kdl
+   ,-[tests/repos/broken-syntax/buildc.kdl:3:1]
  2 | name "Broken Syntax"
  3 | colour "blue"
    : ^^^|^^
    :    `-- not part of the schema
  4 | 
    `----
-  help: repo.kdl holds `schema-version`, `buildc-version`, `name`, `base-url`,
-        `registry`, `backend`, `seed`, a `builds` block, a `github` block, a
-        `libraries` block, a `library` block, a `plugins` block, a `pipelines`
-        block, a `renovate` block, a `manifest` block, an `audit` block and a
-        `security-policy` block. These nodes state what is true of the
-        repository. An image is the component that a build in `builds` names
+  help: buildc.kdl holds `schema-version`, `buildc-version`, `name`, `base-
+        url`, `registry`, `backend`, `seed`, a `builds` block, a `github`
+        block, a `libraries` block, a `library` block, a `plugins` block, a
+        `pipelines` block, a `renovate` block, a `manifest` block, an `audit`
+        block and a `security-policy` block. These nodes state what is true of
+        the repository. An image is the component that a build in `builds`
+        names
 
   x tests/repos/broken-syntax/components/broken-syntax.kdl is not valid KDL
    ,-[tests/repos/broken-syntax/components/broken-syntax.kdl:3:12]

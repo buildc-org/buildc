@@ -14,7 +14,7 @@ Buildc v{version}
         neither does the base `base-image/fedora`. `buildc add component`
         lists what the declared libraries provide
 
-buildc: 1 problem in ./components/core/one/component.kdl; none in ./repo.kdl, ./example.kdl
-buildc: repo.lock.kdl does not record `base-image/fedora` that `example` reads from `buildc` at 111111111111; `buildc generate` records it
-buildc: repo.lock.kdl does not record `fedora-family` that `example` reads from `buildc` at 111111111111; `buildc generate` records it
+buildc: 1 problem in ./components/core/one/component.kdl; none in ./buildc.kdl, ./example.kdl
+buildc: buildc.lock.kdl does not record `base-image/fedora` that `example` reads from `buildc` at 111111111111; `buildc generate` records it
+buildc: buildc.lock.kdl does not record `fedora-family` that `example` reads from `buildc` at 111111111111; `buildc generate` records it
 ==== exit 2

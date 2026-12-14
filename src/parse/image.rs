@@ -510,7 +510,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("the temporary directory is writable");
         std::fs::write(
-            root.join("repo.kdl"),
+            root.join("buildc.kdl"),
             "schema-version 1\nbuilds { x \"image\" }\n",
         )
         .expect("the temporary directory is writable");
@@ -535,7 +535,7 @@ mod tests {
 
     fn installs(root: &std::path::Path, install: &str) {
         std::fs::write(
-            root.join("repo.kdl"),
+            root.join("buildc.kdl"),
             format!(
                 "schema-version 1\nbuilds {{ x \"image\" {{ install {{ {install}; }}; }}; }}\n"
             ),
@@ -964,7 +964,7 @@ mod tests {
             &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
         std::fs::write(
-            root.join("repo.kdl"),
+            root.join("buildc.kdl"),
             "schema-version 1\nbuilds { x \"image\" }\nlibraries {\n local {\n  owner { source \".\" }\n }\n}\nseed \"x\" collection=\"owner\"\n",
         )
         .expect("the temporary directory is writable");
@@ -986,7 +986,7 @@ mod tests {
         let helps = crate::load(&root).issues.helps();
         let _ = std::fs::remove_dir_all(&root);
         for wanted in [
-            "the build name in `repo.kdl` is the image's published name",
+            "the build name in `buildc.kdl` is the image's published name",
             "the os-release fields are options of the `os-release` component",
         ] {
             assert!(
@@ -1008,7 +1008,8 @@ mod tests {
                 ("tools", "description \"Tools\"\n"),
             ],
         );
-        std::fs::write(lists.join("repo.kdl"), seed).expect("the temporary directory is writable");
+        std::fs::write(lists.join("buildc.kdl"), seed)
+            .expect("the temporary directory is writable");
         std::fs::create_dir_all(lists.join("components/tools/files/etc"))
             .expect("the temporary directory is writable");
         std::fs::write(lists.join("components/tools/files/etc/tools"), "x\n")
@@ -1020,7 +1021,7 @@ mod tests {
             "packages \"vim\"\n x\n",
             &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
-        std::fs::write(declares.join("repo.kdl"), seed)
+        std::fs::write(declares.join("buildc.kdl"), seed)
             .expect("the temporary directory is writable");
         let declaring = List::load(&declares).1.findings();
         let _ = std::fs::remove_dir_all(&declares);
@@ -1029,7 +1030,8 @@ mod tests {
             " x\n",
             &[("x", "base \"x\"\nprovides \"rpm\" \"fedora\"\n")],
         );
-        std::fs::write(ships.join("repo.kdl"), seed).expect("the temporary directory is writable");
+        std::fs::write(ships.join("buildc.kdl"), seed)
+            .expect("the temporary directory is writable");
         std::fs::create_dir_all(ships.join("components/image/files/etc"))
             .expect("the temporary directory is writable");
         std::fs::write(ships.join("components/image/files/etc/image"), "x\n")

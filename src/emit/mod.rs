@@ -98,7 +98,7 @@ pub(crate) const SCRIPTS: &[Script] = &[
     },
     Script {
         name: "buildc.sh",
-        about: "fetches and runs the buildc release that repo.kdl pins",
+        about: "fetches and runs the buildc release that buildc.kdl pins",
         body: include_str!("../../assets/scripts/buildc.sh"),
     },
     Script {

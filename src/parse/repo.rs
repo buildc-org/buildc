@@ -75,7 +75,7 @@ const NETWORK: Node = Node::new("network", "The rule that decides whether each s
 #[rustfmt::skip]
 const REMOVE: Node = Node::new("remove", "Builds that leave the selection.").example("\"workstation-dev\"")
     .arg(Arg::Strs, Say::new("`remove` needs a build name", "no build given",
-        "`remove \"workstation-dev\"`, a name in `builds` in `repo.kdl`"));
+        "`remove \"workstation-dev\"`, a name in `builds` in `buildc.kdl`"));
 
 #[rustfmt::skip]
 const SELECTED: Node = Node::new("builds", "The builds a workflow or a trigger runs for.")
@@ -180,7 +180,7 @@ pub const REPO: Node = Node::new("repo",
                 repository node.")
             .example("1")
             .arg(Arg::Int, Say::new("`{}` needs a number", "not a version", "`schema-version 1`"))
-            .missing(Say::new("repo.kdl declares no `{}`", "no schema version",
+            .missing(Say::new("buildc.kdl declares no `{}`", "no schema version",
                 "`schema-version 1`, so a tool from a different release says so plainly. Without \
                  it, the tool reports every node it does not recognise"))
             .once("")
@@ -463,7 +463,7 @@ pub const REPO: Node = Node::new("repo",
                 Node::new("enforce", "Whether a failed provenance check stops the command that runs it.").example("#true")
                     .arg(Arg::Bool, Say::new("`enforce` needs #true or #false", "not a boolean",
                         "`enforce #true` makes each failed provenance check an error, and \
-                         the `repo.kdl` reference lists the checks"))
+                         the `buildc.kdl` reference lists the checks"))
                     .once("")
                     .values(&[
                         ("`#true`", "A failed check is an error, and the command stops."),
@@ -483,7 +483,7 @@ pub const REPO: Node = Node::new("repo",
                          network with no `asset` that declares the download. This report does \
                          not depend on `enforce`.",
                         "`buildc` refuses a remote component whose cached content no longer \
-                         matches its entry in `repo.lock.kdl`. This refusal does not depend on \
+                         matches its entry in `buildc.lock.kdl`. This refusal does not depend on \
                          `enforce`.",
                     ]),
             ], Say::new("unknown node `{}` in audit", "not part of the schema",
@@ -507,8 +507,8 @@ pub const REPO: Node = Node::new("repo",
             .notes(&[
                 "If the `security-policy` block is absent, then every step keeps the network.",
             ]),
-    ], Say::new("unknown node `{}` in repo.kdl", "not part of the schema",
-        "repo.kdl holds `schema-version`, `buildc-version`, `name`, `base-url`, `registry`, \
+    ], Say::new("unknown node `{}` in buildc.kdl", "not part of the schema",
+        "buildc.kdl holds `schema-version`, `buildc-version`, `name`, `base-url`, `registry`, \
          `backend`, `seed`, a `builds` block, a `github` block, \
          a `libraries` block, a `library` block, a `plugins` block, a `pipelines` block, a `renovate` block, a `manifest` block, an `audit` block and a \
          `security-policy` block. These nodes state what is true of the repository. An image \
@@ -2199,7 +2199,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("buildc-pin-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a temp root");
-        std::fs::write(dir.join(layout::REPO_FILE), text).expect("repo.kdl");
+        std::fs::write(dir.join(layout::REPO_FILE), text).expect("buildc.kdl");
         dir
     }
 
@@ -2257,7 +2257,7 @@ mod tests {
         let image = crate::load(&dir).issues.plain();
         assert!(image.contains("example.kdl declares schema"), "{image}");
         assert!(image.contains("version 3, but"), "{image}");
-        assert!(image.contains("repo.kdl declares 1"), "{image}");
+        assert!(image.contains("buildc.kdl declares 1"), "{image}");
 
         std::fs::write(&file, "schema-version 1\n\nexample\nhello\n").unwrap();
         std::fs::create_dir_all(dir.join("components/hello")).unwrap();
@@ -2274,7 +2274,7 @@ mod tests {
         let component = crate::load(&dir).issues.plain();
         assert!(component.contains("component.kdl"), "{component}");
         assert!(component.contains("version 3, but"), "{component}");
-        assert!(component.contains("repo.kdl declares 1"), "{component}");
+        assert!(component.contains("buildc.kdl declares 1"), "{component}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2355,7 +2355,7 @@ colour "blue"
                 "unknown node `colour` in a build",
                 "`on` is not a bare trigger",
                 "unknown node `pull` in a workflow",
-                "unknown node `colour` in repo.kdl",
+                "unknown node `colour` in buildc.kdl",
             ]
         );
     }
@@ -3242,7 +3242,7 @@ library { path "src" }
         let root = std::env::temp_dir().join(format!("buildc-repo-folders-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let text = "schema-version 1\nname \"Root\"\nlibrary {\n    plugins \"https://example.invalid/plugins\"\n    pipelines \"http://example.invalid/pipelines\"\n    components \"../outside\"\n}\n";
-        crate::init::put(&root.join("repo.kdl"), text).unwrap();
+        crate::init::put(&root.join("buildc.kdl"), text).unwrap();
         let (_, issues) = crate::model::image::List::load(&root);
         std::fs::remove_dir_all(&root).unwrap();
         let said = issues.plain();

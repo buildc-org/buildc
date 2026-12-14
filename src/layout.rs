@@ -351,7 +351,7 @@ pub fn has_content(dir: &Path) -> bool {
 
 pub const WORKFLOW_DIR: &str = ".github/workflows";
 
-pub const REPO_FILE: &str = "repo.kdl";
+pub const REPO_FILE: &str = "buildc.kdl";
 pub const MANIFEST_FILE: &str = "component.kdl";
 pub const ORIGINS_FILE: &str = crate::provenance::origins::FILE;
 pub const LOCK_FILE: &str = crate::provenance::repo_lock::FILE;
@@ -386,7 +386,7 @@ pub fn named_repository(tree: &Path, kind: &str) -> Option<String> {
     crate::parse::repo::library_repository(&text, kind)
 }
 
-/// A separate repository without a repo.kdl of its own holds its items at its root.
+/// A separate repository without a buildc.kdl of its own holds its items at its root.
 pub fn named_folder(tree: &Path, kind: &str) -> PathBuf {
     match tree.join(REPO_FILE).is_file() {
         true => library_folder(tree, kind),
@@ -507,15 +507,15 @@ pub struct Tree {
 #[rustfmt::skip]
 pub const REPOSITORY: Tree = Tree {
     root: "<repository>/",
-    intro: "A repository is a git repository with `repo.kdl` at its root, which is how `buildc` \
+    intro: "A repository is a git repository with `buildc.kdl` at its root, which is how `buildc` \
         finds the root. `buildc create repo` scaffolds the layout below. Every path that `buildc` \
         reads or writes has a fixed place, so every repository looks alike.",
     places: &[
         Place { path: &[REPO_FILE], writer: "`buildc create repo`, then the user", tracked: true,
-            what: "The settings of the whole repository. See [`repo.kdl`](repo.md)." },
+            what: "The settings of the whole repository. See [`buildc.kdl`](buildc.md)." },
         Place { path: &[crate::provenance::repo_lock::FILE], writer: "`buildc generate`", tracked: true,
             what: "The commit and content hash of each remote component that each build reads. See \
-                [`repo.lock.kdl`](repo-lock.md)." },
+                [`buildc.lock.kdl`](buildc-lock.md)." },
         Place { path: &[COMPONENTS, "/"], writer: "the user, `buildc create component` or `buildc copy component`", tracked: true,
             what: "The components of the repository. A component is a directory, a `<name>.kdl` file \
                 beside where its directory would be, or an inline definition in another component. \
@@ -528,7 +528,7 @@ pub const REPOSITORY: Tree = Tree {
                 `pipeline.kdl`. See [`pipeline.kdl`](pipeline.md)." },
         Place { path: &["<name>.kdl"], writer: "`buildc create image`, then the user", tracked: true,
             what: "A `.kdl` file at the repository root is an image or a component. `builds` in \
-                `repo.kdl` names an image as `./<name>`. Another root file reaches a component \
+                `buildc.kdl` names an image as `./<name>`. Another root file reaches a component \
                 as `\"./<name>\"`. A bare child of a root file reads from the library \
                 root. The `pipelines` block names a root pipeline file as `\"./<name>\"`. The \
                 name of a root file ends at the first dot of its file name. `builds` names \
@@ -548,17 +548,17 @@ pub const REPOSITORY: Tree = Tree {
             what: "The scripts that the repository keeps in place of the ones `buildc generate` \
                 writes into `generated/scripts/`." },
         Place { path: &[WORKFLOW_DIR, "/"], writer: "`buildc generate`", tracked: true,
-            what: "The CI workflows that the `github` block in `repo.kdl` names." },
+            what: "The CI workflows that the `github` block in `buildc.kdl` names." },
         Place { path: &[OUT, "/"], writer: "`buildc`", tracked: false,
             what: "Local exports, caches and scratch. `buildc` reads nothing here as a declaration." },
         Place { path: &[SOURCES_CACHE, "/"], writer: "`buildc`", tracked: false,
             what: "The remote libraries, one tree for each commit. A build reads a remote component \
-                from here at the commit that `repo.lock.kdl` records." },
+                from here at the commit that `buildc.lock.kdl` records." },
         Place { path: &["disk_config/"], writer: "`buildc create repo`, then the user", tracked: true,
             what: "The settings that bootc-image-builder reads when it builds a Fedora or RHEL disk \
                 image. `disk.toml` sets the smallest size of `/`." },
         Place { path: &[".github/renovate.json5"], writer: "`buildc generate`", tracked: true,
-            what: "The Renovate settings, written from the `renovate` block in `repo.kdl`. Its custom \
+            what: "The Renovate settings, written from the `renovate` block in `buildc.kdl`. Its custom \
                 managers keep the `buildc` release, the base images, each pin that declares \
                 `renovate` and each image entry's tracked `version` current." },
         Place { path: &[".gitignore"], writer: "`buildc create repo`", tracked: true,
@@ -591,7 +591,7 @@ pub const COMPONENT_DIR: Tree = Tree {
                 keys and before the policies and `files/`." },
         Place { path: &[PACKAGES_SCRIPT], writer: "", tracked: true,
             what: "Package work that the declarations cannot express. The package step sources it \
-                after the declared packages, with the network that `packages` in `repo.kdl` \
+                after the declared packages, with the network that `packages` in `buildc.kdl` \
                 allows. It can call the build environment's `install_packages`." },
         Place { path: &[FINALIZE_SCRIPT], writer: "", tracked: true,
             what: "The finalize phase sources it, in resolved order." },

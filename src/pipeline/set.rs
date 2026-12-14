@@ -11,7 +11,7 @@ use common::ui::{Answer, Choice};
 use std::path::{Path, PathBuf};
 
 pub const BY_HAND: &str =
-    "buildc cannot ask here; edit the `pipelines` block in repo.kdl and run `buildc generate`";
+    "buildc cannot ask here; edit the `pipelines` block in buildc.kdl and run `buildc generate`";
 
 const QUESTION: &str = "Which pipelines and fragments run?";
 
@@ -186,7 +186,7 @@ mod tests {
             .map_err(|err| err.to_string())?
             .expect("the scripted answer chooses");
         set.apply(&root)?;
-        let text = std::fs::read_to_string(root.join("repo.kdl")).expect("repo.kdl");
+        let text = std::fs::read_to_string(root.join("buildc.kdl")).expect("buildc.kdl");
         let _ = std::fs::remove_dir_all(&root);
         Ok(text)
     }

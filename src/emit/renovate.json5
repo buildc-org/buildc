@@ -1,5 +1,5 @@
-// `buildc generate` writes this file from the `renovate` block in repo.kdl.
-// `buildc verify` byte-compares it, so the policy is changed in repo.kdl.
+// `buildc generate` writes this file from the `renovate` block in buildc.kdl.
+// `buildc verify` byte-compares it, so the policy is changed in buildc.kdl.
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
 
@@ -21,7 +21,7 @@
       "customType": "regex",
       // The tag carries the version, so the leading v comes back off.
       "description": "The pinned build tool release",
-      "managerFilePatterns": ["/^repo\\.kdl$/"],
+      "managerFilePatterns": ["/^buildc\\.kdl$/"],
       "extractVersionTemplate": "^v(?<version>.+)$",
       "matchStrings": [
         "// renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s*\\nbuildc-version \"(?<currentValue>[^\"]+)\"",

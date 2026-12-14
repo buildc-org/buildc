@@ -55,8 +55,8 @@ source: tests/golden/harness.rs
     :                `-- unsatisfied
     `----
   help: no component in the repository declares `provides "bootc-base"`, and
-        neither does the base `base-image/fedora-bootc-44`. repo.kdl declares
-        no `libraries`, so there is no library to add one from
+        neither does the base `base-image/fedora-bootc-44`. buildc.kdl
+        declares no `libraries`, so there is no library to add one from
 
   x `core/one` requires `package-manager` and nothing enabled provides it
     ,-[tests/repos/broken-graph/components/core/one/component.kdl:10:10]
@@ -67,7 +67,7 @@ source: tests/golden/harness.rs
  11 | requires "apparmor-policy"
     `----
   help: no component in the repository declares `provides "package-manager"`,
-        and neither does the base `base-image/fedora-bootc-44`. repo.kdl
+        and neither does the base `base-image/fedora-bootc-44`. buildc.kdl
         declares no `libraries`, so there is no library to add one from
 
   x `core/one` requires `apparmor-policy` and nothing enabled provides it
@@ -79,7 +79,7 @@ source: tests/golden/harness.rs
  12 | requires "nothing"
     `----
   help: no component in the repository declares `provides "apparmor-policy"`,
-        and neither does the base `base-image/fedora-bootc-44`. repo.kdl
+        and neither does the base `base-image/fedora-bootc-44`. buildc.kdl
         declares no `libraries`, so there is no library to add one from
 
   x `core/one` requires `nothing` and nothing enabled provides it
@@ -90,5 +90,5 @@ source: tests/golden/harness.rs
     :              `-- unsatisfied
     `----
   help: no component in the repository declares `provides "nothing"`, and
-        neither does the base `base-image/fedora-bootc-44`. repo.kdl declares
-        no `libraries`, so there is no library to add one from
+        neither does the base `base-image/fedora-bootc-44`. buildc.kdl
+        declares no `libraries`, so there is no library to add one from

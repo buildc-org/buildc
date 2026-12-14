@@ -81,7 +81,7 @@ pub(crate) const ORIGINS_FILE: Node = Node::new("origins.kdl",
     .notes(&[
         "The user does not edit the file. `buildc copy component` and `buildc copy plugin` rewrite it.",
         "The origin of a remote library is its URL, and the pin is the commit that was fetched.",
-        "The origin of a local library is the `base-url` of its `repo.kdl`, else its path. The pin \
+        "The origin of a local library is the `base-url` of its `buildc.kdl`, else its path. The pin \
          is its Git `HEAD`. A checkout gives no pin if it holds uncommitted or ignored files or a \
          submodule, if its own config defines a filter, or if another user owns it.",
         "A copy renamed by hand loses its entry, and `buildc why` then says it was written in \

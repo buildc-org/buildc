@@ -258,7 +258,7 @@ fn layered(
                         )
                         .at(span, "an unknown reference")
                         .help(match reference.as_str() {
-                            "base-url" => "declare `base-url \"https://host/owner/repository\"` in repo.kdl".to_string(),
+                            "base-url" => "declare `base-url \"https://host/owner/repository\"` in buildc.kdl".to_string(),
                             _ => "an option value may read `{base-url}` and `{image-id}`".to_string(),
                         }),
                     );

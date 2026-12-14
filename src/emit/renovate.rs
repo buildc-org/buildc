@@ -186,6 +186,15 @@ mod tests {
     }
 
     #[test]
+    fn the_template_watches_the_root_manifest() {
+        let pattern = escaped(crate::layout::REPO_FILE).replace('\\', "\\\\");
+        assert!(
+            TEMPLATE.contains(&format!("\"/^{pattern}$/\"")),
+            "{pattern}"
+        );
+    }
+
+    #[test]
     fn a_pattern_holds_no_lookaround() {
         let pattern = entry_match("apps/browser", "version", "currentValue", "[^\"]+");
         for lookaround in ["(?=", "(?!", "(?<=", "(?<!"] {

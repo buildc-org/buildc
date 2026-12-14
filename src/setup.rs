@@ -674,7 +674,7 @@ pub(crate) fn workflow_options(basis: &Basis) -> Vec<Choice> {
         .collect()
 }
 
-pub const BY_HAND: &str = "nothing can be asked here; edit the `github` block in repo.kdl, \
+pub const BY_HAND: &str = "nothing can be asked here; edit the `github` block in buildc.kdl, \
                            then run `buildc generate`";
 
 #[cfg(test)]

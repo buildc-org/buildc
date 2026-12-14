@@ -2,7 +2,7 @@
 
 # `origins.kdl`
 
-Location: The root of the components folder of each local library. In this repository that is `components/` unless the `library` block in `repo.kdl` names another folder.
+Location: The root of the components folder of each local library. In this repository that is `components/` unless the `library` block in `buildc.kdl` names another folder.
 
 `buildc copy component` writes this file in the folder of components that holds the copy. `buildc copy plugin` writes it in the folder of plugins. The copy belongs to the repository and the user may edit it. The entry keeps where the copy came from and what its content hashed to. `buildc why` then tells whether a copied component was edited since. `buildc check` tells the same for a copied plugin.
 
@@ -21,7 +21,7 @@ origin "https://github.com/buildc-org/library" {
 >
 > The origin of a remote library is its URL, and the pin is the commit that was fetched.
 >
-> The origin of a local library is the `base-url` of its `repo.kdl`, else its path. The pin is its Git `HEAD`. A checkout gives no pin if it holds uncommitted or ignored files or a submodule, if its own config defines a filter, or if another user owns it.
+> The origin of a local library is the `base-url` of its `buildc.kdl`, else its path. The pin is its Git `HEAD`. A checkout gives no pin if it holds uncommitted or ignored files or a submodule, if its own config defines a filter, or if another user owns it.
 >
 > A copy renamed by hand loses its entry, and `buildc why` then says it was written in this repository.
 

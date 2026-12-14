@@ -826,7 +826,7 @@ key "keylime-ca" {
         let _ = std::fs::remove_dir_all(&root);
         let files = [
             (
-                "repo.kdl",
+                "buildc.kdl",
                 "schema-version 1\n\nlibraries default=\"me\" {\n    local {\n        me { source \".\" }\n        shelf { source \"shelf\" }\n    }\n}\n\nbuilds {\n    ws\n}\n",
             ),
             (

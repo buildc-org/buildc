@@ -22,15 +22,15 @@ buildc does not trust a plugin the way it trusts the repository. It runs each pl
 
 ## Trust boundaries
 
-### The image repository and `repo.kdl`
+### The image repository and `buildc.kdl`
 
 - `audit { enforce #true }` turns each provenance check into an error in the
-  command that runs it. The [`repo.kdl`](schema/repo.md#audit-enforce) page
+  command that runs it. The [`buildc.kdl`](schema/buildc.md#audit-enforce) page
   lists each check and its command. `src/provenance/mod.rs` `enforce_build`
   refuses a build whose base did not resolve to a digest, and a build from a
   tree with no commit.
 - Every command that reads the resolved images refuses a remote component
-  whose cached content no longer matches its entry in `repo.lock.kdl`
+  whose cached content no longer matches its entry in `buildc.lock.kdl`
   (`src/resolve/library.rs` `Libraries::revise`). The refusal does not depend
   on `audit`.
 - A copy that `buildc copy component` makes belongs to the repository.
@@ -50,7 +50,7 @@ buildc does not trust a plugin the way it trusts the repository. It runs each pl
 
 ### Libraries
 
-A library is a tree of components and base components that `repo.kdl`
+A library is a tree of components and base components that `buildc.kdl`
 declares under `libraries`. A `local` library is a folder of the repository,
 and `buildc` edits it in place. A `remote` library is a Git repository that
 `buildc` fetches and never writes.
@@ -80,23 +80,23 @@ and `buildc` edits it in place. A `remote` library is a Git repository that
 - `buildc update` is the one command that moves a remote component or plugin.
   It fetches each library's `version`, or its default branch when it names
   none. It records the commit and the content hash of each remote component a
-  build reads in `repo.lock.kdl` (`src/provenance/repo_lock.rs`). It also reads
+  build reads in `buildc.lock.kdl` (`src/provenance/repo_lock.rs`). It also reads
   each tag that a `pin=` names again. `buildc generate` records an entry that
   the lock lacks and moves none. Every other command reads a remote component
   at its locked commit from `.cache/sources/` and fetches nothing to resolve
   it. An entry applies only while the tree sets the `pin=` that the entry
   records.
-- A remote plugin runs only while `repo.lock.kdl` records the user's agreement
+- A remote plugin runs only while `buildc.lock.kdl` records the user's agreement
   to each access entry that its manifest asks for (`plugin::Enabled::agreed`).
   Only `buildc add plugin` and `buildc update` record an agreement, and each
   asks the user first. `buildc generate` records a new plugin entry with no
   agreement.
-- `buildc check` reports each remote component that `repo.lock.kdl` does not
+- `buildc check` reports each remote component that `buildc.lock.kdl` does not
   record, or whose content cannot be hashed (`repo_lock::unlocked`). With
   network, it asks each remote where a library `version` and a pinned tag point
   now, and it reports each one that moved away from the lock
   (`repo_lock::moved`).
-- A library is never signature-verified. The content hash in `repo.lock.kdl`
+- A library is never signature-verified. The content hash in `buildc.lock.kdl`
   and the review of the change that moves it are the controls. See *Accepted
   risks*.
 - Resolution refuses a component whose path resolves through a link outside
@@ -118,15 +118,15 @@ and `buildc` edits it in place. A `remote` library is a Git repository that
   generate` with a token that can push a branch and open a pull request. It
   passes no `--agree`, so a plugin that asks for new access stays at its
   locked commit until the user agrees locally. The workflow inherits the
-  agreement that the lock records and grants none. The commits it moves `repo.lock.kdl`
+  agreement that the lock records and grants none. The commits it moves `buildc.lock.kdl`
   to reach `main` only through the review of that pull request.
 
 ### Plugins
 
 **Where a plugin comes from**
 
-- A plugin comes from a library, the same as a component, and runs only when `repo.kdl` enables it.
-- buildc locks a remote plugin in `repo.lock.kdl` by its library's commit, a hash of its directory and its image digest (`src/provenance/repo_lock.rs`). A plugin image named by a tag runs at the digest the lock records.
+- A plugin comes from a library, the same as a component, and runs only when `buildc.kdl` enables it.
+- buildc locks a remote plugin in `buildc.lock.kdl` by its library's commit, a hash of its directory and its image digest (`src/provenance/repo_lock.rs`). A plugin image named by a tag runs at the digest the lock records.
 - A remote plugin runs nothing until the lock records the user's agreement to each access entry its manifest asks for (`src/plugin/mod.rs` `Enabled::agreed`). See [Libraries](#libraries) for which commands record that agreement.
 - buildc refuses a plugin image name that starts with `-`. This stops a manifest from passing a flag to the container tool (`src/parse/plugin.rs` `referenced`).
 
@@ -196,12 +196,12 @@ fetches while its layer builds.
 
 ### The `buildc` binary a build runs
 
-- `buildc-version` in `repo.kdl` pins the release that `buildc.sh` fetches. With
+- `buildc-version` in `buildc.kdl` pins the release that `buildc.sh` fetches. With
   `sha256=`, the tarball is held to that hash. Without it, `buildc.sh` checks
   the `.sha256` published beside the tarball, which proves only that the
   download is complete. `buildc check` warns about a pin with no `sha256=`
   (`src/dispatch/read.rs` `reading`).
-- If `repo.kdl` declares no `buildc-version`, then `buildc.sh` resolves the latest
+- If `buildc.kdl` declares no `buildc-version`, then `buildc.sh` resolves the latest
   release on each run (`assets/scripts/buildc.sh`). A build then takes a new
   release as soon as it is published, and `buildc check` does not warn. See
   *Known gaps*.
@@ -306,7 +306,7 @@ carries a `// SAFETY:` comment, and the `[lints]` table in
   `--locked`, so CI builds the committed lock and never resolves around it.
 - In the three tool repositories, Renovate proposes a release only after it
   has stood for seven days (`.github/renovate.json5`). The Renovate
-  policy that `buildc create repo` writes into an image repository's `repo.kdl`
+  policy that `buildc create repo` writes into an image repository's `buildc.kdl`
   has no such wait. See *Known gaps*.
 
 ## Accepted risks
@@ -316,8 +316,8 @@ reopen it.
 
 | Risk | Why it is accepted | What reopens it |
 | --- | --- | --- |
-| A library is locked by commit and content hash and never signature-verified. | The hash binds the exact tree the reviewer read, and the review of `repo.lock.kdl` approves each move. | A library publisher that signs its releases, or an adopter that needs to trust a publisher instead of a tree. |
-| A remote library with no `version` follows its default branch. | A simple repository can follow its library, and only `buildc update` moves it. `buildc check` reports each remote component that the lock does not record. | An adopter that needs a `repo.kdl` rule that requires every library to name a version. |
+| A library is locked by commit and content hash and never signature-verified. | The hash binds the exact tree the reviewer read, and the review of `buildc.lock.kdl` approves each move. | A library publisher that signs its releases, or an adopter that needs to trust a publisher instead of a tree. |
+| A remote library with no `version` follows its default branch. | A simple repository can follow its library, and only `buildc update` moves it. `buildc check` reports each remote component that the lock does not record. | An adopter that needs a `buildc.kdl` rule that requires every library to name a version. |
 | `buildc update buildc` trusts a `.sha256` from the same release as the tarball. | No pin exists before the tool does. The GitHub attestation can be checked with `gh attestation verify`. | A signed release manifest. |
 | The composefs digest runs the image under build with `--privileged`. | The image's own `bootc` computes the digest from the container storage. The image is already trusted as the repository's own code. | An unprivileged digest command upstream. |
 | The install runs the image's own `bootc` privileged on the target machine. | The image is what the user chose to install, so its `bootc` is trusted with the machine. | None. |
@@ -333,7 +333,7 @@ Each gap is current behaviour that a control does not yet cover.
 - A repository with no `buildc-version` takes each new `buildc` release on its
   next build, with no warning from `buildc check`.
 - A `Containerfile.inc` fragment's `RUN` lines run outside the network rule.
-- The Renovate policy that `buildc create repo` writes into `repo.kdl` merges a
+- The Renovate policy that `buildc create repo` writes into `buildc.kdl` merges a
   pin update with no wait after the release.
 - A rewrite of the whole installer media, recorded ID included, passes the
   installer's check.
@@ -344,7 +344,7 @@ These parts work with no network:
 
 - a `local` library, and a remote library whose source is a path;
 - the library cache in `.cache/sources/`, which holds each remote library by commit;
-- `buildc check` and `buildc build`, which read each remote component at the commit `repo.lock.kdl` records;
+- `buildc check` and `buildc build`, which read each remote component at the commit `buildc.lock.kdl` records;
 - `buildc generate`, which keeps the commit the cache holds for a library `version` or a tag when a remote does not answer;
 - installer media that carries the image in its own storage.
 

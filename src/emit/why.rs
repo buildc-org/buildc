@@ -1271,7 +1271,7 @@ pub fn baked(
 ) -> Result<(Json, Option<Json>), String> {
     let raw = std::fs::read_to_string(manifest).map_err(|err| {
         format!(
-            "{}: {err}\n\nno repo.kdl here and no baked manifest either, so there is nothing to \
+            "{}: {err}\n\nno buildc.kdl here and no baked manifest either, so there is nothing to \
              answer from",
             manifest.display()
         )

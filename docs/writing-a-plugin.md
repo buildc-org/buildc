@@ -14,15 +14,15 @@ A plugin lives in a directory inside a library's `plugins/` folder. A library is
 
 The plugin's directory holds its manifest, `plugin.kdl`.
 
-A repository turns a plugin on by adding a node named for the plugin inside the `plugins` block of its `repo.kdl` file. Running `buildc add plugin` writes that node once the user agrees to the access your plugin asks for. The node's `version=` property must equal the `version` your manifest declares.
+A repository turns a plugin on by adding a node named for the plugin inside the `plugins` block of its `buildc.kdl` file. Running `buildc add plugin` writes that node once the user agrees to the access your plugin asks for. The node's `version=` property must equal the `version` your manifest declares.
 
 ## Child plugins
 
 A subdirectory of a plugin that holds its own `plugin.kdl` is a child plugin. Most children extend their parent: each adds its own commands, options and hooks alongside the parent's. A backend is the exception. One of the parent's commands picks a backend through an option instead of running it on its own. See [Backends](#backends) for how that works.
 
-A child plugin can declare itself `private`. `repo.kdl` can never name a private child directly. A private child is reached only through the selection node that a backend uses. [Backends](#backends) describes that node. Every other child, including a backend that is not private, can be named directly in `repo.kdl`.
+A child plugin can declare itself `private`. `buildc.kdl` can never name a private child directly. A private child is reached only through the selection node that a backend uses. [Backends](#backends) describes that node. Every other child, including a backend that is not private, can be named directly in `buildc.kdl`.
 
-`repo.kdl` names a plugin and its children the way a build names components in its tree. Writing `vm` enables the plugin and every child that extends it. Writing `vm { gpu }` enables the plugin and the `gpu` child. Writing `vm.gpu` enables `gpu` alone. The parent's own commands, hooks and `provides` stay off in that case.
+`buildc.kdl` names a plugin and its children the way a build names components in its tree. Writing `vm` enables the plugin and every child that extends it. Writing `vm { gpu }` enables the plugin and the `gpu` child. Writing `vm.gpu` enables `gpu` alone. The parent's own commands, hooks and `provides` stay off in that case.
 
 A plugin offers a capability only by declaring it. Write `provides "plugin:<name>"` in your manifest to offer that capability, for example `provides "plugin:vm"`. A plugin's own name provides nothing by default. `provides` accepts only names that start with `plugin:`. An enabled plugin provides its declared names to every image of the repository.
 
@@ -32,7 +32,7 @@ If your plugin needs another plugin's capability, declare `requires "plugin:<nam
 
 Your plugin runs as a container. Build its image and publish it to a registry. Then name it in the manifest's `run` block by tag or by digest.
 
-Running `buildc add plugin` resolves the tag to a digest and records that digest in `repo.lock.kdl`. Every run after that uses the recorded digest until the user runs `buildc update plugin <name>` to resolve the tag again.
+Running `buildc add plugin` resolves the tag to a digest and records that digest in `buildc.lock.kdl`. Every run after that uses the recorded digest until the user runs `buildc update plugin <name>` to resolve the tag again.
 
 While you develop a plugin in the repository's own `plugins/` folder, you can skip the registry entirely. Build the image locally with podman and leave it unpushed. It keeps its `localhost/` name. buildc reads its digest straight from your image store.
 
@@ -120,7 +120,7 @@ Answer the `check` hook with a `findings` list. Each finding needs a `message`.
   "findings": [
     {
       "message": "the repository builds one image",
-      "file": "repo.kdl",
+      "file": "buildc.kdl",
       "line": 3,
       "label": "this build",
       "help": "add a second build to compare against"
@@ -189,7 +189,7 @@ A command can name its own executable with `exec=`. Its subcommands inherit that
 
 ## Backends
 
-A command can hand its work to a backend: a child plugin that one of your plugin's options names. The user picks the backend by setting that option in `repo.kdl`. For a single call, the user can instead pass `--backend=<child>`.
+A command can hand its work to a backend: a child plugin that one of your plugin's options names. The user picks the backend by setting that option in `buildc.kdl`. For a single call, the user can instead pass `--backend=<child>`.
 
 Inside the command, a selection node chooses which backend runs. Its name is one `{<option>}` segment, naming the option that picks the backend. Its `type=` property names the argument value the node serves. Its block passes values into the backend's own options.
 
@@ -231,7 +231,7 @@ run {
 }
 ```
 
-A backend's option can leave out `default` because the selection node supplies the value instead. `repo.kdl` cannot set an option that a selection node already passes.
+A backend's option can leave out `default` because the selection node supplies the value instead. `buildc.kdl` cannot set an option that a selection node already passes.
 
 `buildc check` refuses each of these mistakes:
 

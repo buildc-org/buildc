@@ -21,7 +21,7 @@ mkdir buildc-tutorial
 cd buildc-tutorial
 buildc create git
 mkdir components
-touch repo.kdl workstation-1.kdl
+touch buildc.kdl workstation-1.kdl
 ```
 
 `buildc create git` runs `git init` and writes a `.gitignore` that ignores `keys/private/`, `out/` and `.cache/`. It refuses a directory that is already inside a git repository because a repository does not nest.
@@ -32,21 +32,21 @@ You now have:
 buildc-tutorial/
 ├── .gitignore
 ├── components/
-├── repo.kdl
+├── buildc.kdl
 └── workstation-1.kdl
 ```
 
-`repo.kdl` holds the repository settings: the schema version, the name, the builds, the libraries the repository reads, where images publish and the CI workflows. `workstation-1.kdl` is an image file. An image file is a component file at the repository root, and a build in `repo.kdl` names it. `components/` holds the components you write yourself. A component is a directory under `components/`.
+`buildc.kdl` holds the repository settings: the schema version, the name, the builds, the libraries the repository reads, where images publish and the CI workflows. `workstation-1.kdl` is an image file. An image file is a component file at the repository root, and a build in `buildc.kdl` names it. `components/` holds the components you write yourself. A component is a directory under `components/`.
 
 The [repository layout](https://buildc-org.github.io/buildc/schema/repository/) page lists every file and directory a repository can hold.
 
 `buildc create repo` writes all of this with defaults in one step. This page adds one line at a time instead, so you can see what each line does.
 
-## Write repo.kdl
+## Write buildc.kdl
 
-Write this into `repo.kdl`:
+Write this into `buildc.kdl`:
 
-<!-- kdl-file: repo.kdl -->
+<!-- kdl-file: buildc.kdl -->
 ```kdl
 schema-version 1
 name "Buildc Tutorial"
@@ -62,7 +62,7 @@ builds {
 
 A build name is the published image name, the build target and the cache tag. It takes lowercase letters, digits and dashes. It starts with a letter.
 
-The [repo.kdl](https://buildc-org.github.io/buildc/schema/repo/) page lists every node `repo.kdl` takes.
+The [buildc.kdl](https://buildc-org.github.io/buildc/schema/repo/) page lists every node `buildc.kdl` takes.
 
 ## Write the image file
 
@@ -83,7 +83,7 @@ An image holds one base, and every layer builds on it.
 
 The image's display name is not a field of the image itself. The `os-release` component's `name` option sets it. The component writes the name into `/usr/lib/os-release`. The boot menu and the desktop read it from there. An image that does not list `os-release`, or that lists it without `name`, keeps the name its base image ships. When an image lists `os-release`, its `default-hostname` option defaults to the build name.
 
-An option value can read two values that buildc supplies. `{image-id}` is the build name, and `{base-url}` is the repository URL that `repo.kdl` declares as `base-url`. `buildc generate` writes the value in place of the reference, so the generated files hold the text itself. For example:
+An option value can read two values that buildc supplies. `{image-id}` is the build name, and `{base-url}` is the repository URL that `buildc.kdl` declares as `base-url`. `buildc generate` writes the value in place of the reference, so the generated files hold the text itself. For example:
 
 <!-- kdl-fragment -->
 ```kdl
@@ -94,7 +94,7 @@ os-release {
 }
 ```
 
-If `repo.kdl` declares no `base-url`, `buildc check` refuses a value that reads `{base-url}` and tells you to declare `base-url "https://host/owner/repository"` in `repo.kdl`. `buildc create repo` writes `base-url` when you give it an owner. In a repository written by hand, you add the line yourself.
+If `buildc.kdl` declares no `base-url`, `buildc check` refuses a value that reads `{base-url}` and tells you to declare `base-url "https://host/owner/repository"` in `buildc.kdl`. `buildc create repo` writes `base-url` when you give it an owner. In a repository written by hand, you add the line yourself.
 
 A doubled brace writes a literal brace. A dollar sign is not a reference. An empty `os-release` option writes no line, and the base's own value stays.
 
@@ -173,9 +173,9 @@ buildc set library buildc
 
 A library name on its own adds that default library and asks nothing. Without an argument, a terminal offers the default libraries and another location. `--source` declares a library at an HTTPS Git URL or a path.
 
-`repo.kdl` now reads:
+`buildc.kdl` now reads:
 
-<!-- kdl-file: repo.kdl -->
+<!-- kdl-file: buildc.kdl -->
 ```kdl
 schema-version 1
 name "Buildc Tutorial"
@@ -224,7 +224,7 @@ os-release {
 }
 ```
 
-It also adds the build to `repo.kdl`:
+It also adds the build to `buildc.kdl`:
 
 <!-- kdl-fragment -->
 ```kdl
@@ -303,17 +303,17 @@ option "version" type="string" {
 Run `buildc check`:
 
 ```text
-buildc: `workstation-2` reads `base-image/fedora-bootc` from `buildc` at b400fcd09c4f, which repo.lock.kdl does not record; `buildc generate` records it
-buildc: `workstation-2` reads `build-environment/dnf` from `buildc` at b400fcd09c4f, which repo.lock.kdl does not record; `buildc generate` records it
-buildc: `workstation-2` reads `os-release` from `buildc` at b400fcd09c4f, which repo.lock.kdl does not record; `buildc generate` records it
+buildc: `workstation-2` reads `base-image/fedora-bootc` from `buildc` at b400fcd09c4f, which buildc.lock.kdl does not record; `buildc generate` records it
+buildc: `workstation-2` reads `build-environment/dnf` from `buildc` at b400fcd09c4f, which buildc.lock.kdl does not record; `buildc generate` records it
+buildc: `workstation-2` reads `os-release` from `buildc` at b400fcd09c4f, which buildc.lock.kdl does not record; `buildc generate` records it
 buildc: 2 images, 7 components
 ```
 
 The commit in your own output will differ.
 
-Each library component is read at a commit. `repo.lock.kdl` records the commit and the content hash of each library component a build reads. Until `buildc generate` writes the lock, `buildc check` reports each component the lock does not record.
+Each library component is read at a commit. `buildc.lock.kdl` records the commit and the content hash of each library component a build reads. Until `buildc generate` writes the lock, `buildc check` reports each component the lock does not record.
 
-The [repo.lock.kdl](https://buildc-org.github.io/buildc/schema/repo-lock/) page documents the lock file format.
+The [buildc.lock.kdl](https://buildc-org.github.io/buildc/schema/repo-lock/) page documents the lock file format.
 
 ## Create a component with the CLI
 
@@ -376,10 +376,10 @@ Run `buildc check`:
   help: `buildc/desktop/gnome` and `buildc/desktop/kde-plasma` each provide
         it; list one of them in this image
 
-buildc: 1 problem in ./components/browser/component.kdl; none in ./repo.kdl, ./workstation-1.kdl, ./workstation-2.kdl
-buildc: `workstation-2` reads `base-image/fedora-bootc` from `buildc` at b400fcd09c4f, which repo.lock.kdl does not record; `buildc generate` records it
-buildc: `workstation-2` reads `build-environment/dnf` from `buildc` at b400fcd09c4f, which repo.lock.kdl does not record; `buildc generate` records it
-buildc: `workstation-2` reads `os-release` from `buildc` at b400fcd09c4f, which repo.lock.kdl does not record; `buildc generate` records it
+buildc: 1 problem in ./components/browser/component.kdl; none in ./buildc.kdl, ./workstation-1.kdl, ./workstation-2.kdl
+buildc: `workstation-2` reads `base-image/fedora-bootc` from `buildc` at b400fcd09c4f, which buildc.lock.kdl does not record; `buildc generate` records it
+buildc: `workstation-2` reads `build-environment/dnf` from `buildc` at b400fcd09c4f, which buildc.lock.kdl does not record; `buildc generate` records it
+buildc: `workstation-2` reads `os-release` from `buildc` at b400fcd09c4f, which buildc.lock.kdl does not record; `buildc generate` records it
 ```
 
 Nothing in workstation-2 provides `graphical-session` yet. The help names the two library components that provide it, `buildc/desktop/gnome` and `buildc/desktop/kde-plasma`. It tells you to list one of them.
@@ -552,7 +552,7 @@ buildc set library contrib --source https://github.com/buildc-contrib/components
 buildc add component flatpak/app/bitwarden --in workstation-2
 ```
 
-This declares the community library under the name `contrib` and adds its `flatpak/app/bitwarden` component. `repo.kdl`'s `remote` block now reads:
+This declares the community library under the name `contrib` and adds its `flatpak/app/bitwarden` component. `buildc.kdl`'s `remote` block now reads:
 
 <!-- kdl-fragment -->
 ```kdl
@@ -599,7 +599,7 @@ buildc generate
 
 `buildc generate` writes `generated/`. Each build gets `generated/<build>/` with its `Containerfile`, its component scripts under `components/`, `finalize.sh` and the capability graph `graph.md`. `generated/plan.json` records the resolved plan. `generated/lib/` and `generated/scripts/` hold shared helpers and scripts.
 
-`buildc generate` also writes `repo.lock.kdl`. It records the commit and content hash of each library component that the lock does not hold yet. Every command reads each library component at the commit the lock records. `buildc update` moves the lock to the libraries' new commits. Commit the lock.
+`buildc generate` also writes `buildc.lock.kdl`. It records the commit and content hash of each library component that the lock does not hold yet. Every command reads each library component at the commit the lock records. `buildc update` moves the lock to the libraries' new commits. Commit the lock.
 
 Run:
 
@@ -813,7 +813,7 @@ buildc build
 buildc: tags workstation-1:latest
 ```
 
-An image publishes under a registry namespace. `IMAGE_REGISTRY` sets it for one command, and `registry "ghcr.io/<owner>"` in `repo.kdl` sets it for the repository. Run:
+An image publishes under a registry namespace. `IMAGE_REGISTRY` sets it for one command, and `registry "ghcr.io/<owner>"` in `buildc.kdl` sets it for the repository. Run:
 
 <!-- transcript-command: IMAGE_REGISTRY=ghcr.io/example buildc registry ref -->
 ```sh
@@ -836,7 +836,7 @@ buildc set workflows image-build
 buildc generate
 ```
 
-`buildc set workflows` chooses the GitHub Actions workflows and writes them into `repo.kdl`:
+`buildc set workflows` chooses the GitHub Actions workflows and writes them into `buildc.kdl`:
 
 <!-- kdl-fragment -->
 ```kdl
@@ -853,6 +853,6 @@ Pushed to GitHub, `image-build` builds each image, generates its SBOM (software 
 
 A build whose image declares `conforms` is also scanned against its benchmark profile. This tutorial declares none.
 
-The `update-components` workflow runs `buildc update --all` and `buildc generate` on a schedule. It opens a pull request that moves `repo.lock.kdl` to the libraries' new commits. Each library update is then reviewed before it builds.
+The `update-components` workflow runs `buildc update --all` and `buildc generate` on a schedule. It opens a pull request that moves `buildc.lock.kdl` to the libraries' new commits. Each library update is then reviewed before it builds.
 
-The [repo.kdl workflows](schema/repo.md#github) page documents the `github` block.
+The [buildc.kdl workflows](schema/buildc.md#github) page documents the `github` block.

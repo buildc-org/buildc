@@ -40,7 +40,7 @@ const PATTERN: Prop = Prop { name: "pattern", kind: Kind::Str,
 
 #[rustfmt::skip]
 const TRIGGER: Node = Node::new("trigger", "The events that start the pipeline.")
-    .about("A pipeline runs on its own triggers unless `repo.kdl` writes a `trigger` block under \
+    .about("A pipeline runs on its own triggers unless `buildc.kdl` writes a `trigger` block under \
         its node. The written block replaces the pipeline's own. A written `schedule` takes a \
         property that it leaves out from the pipeline's own schedule. A fragment declares no trigger.")
     .example("")
@@ -137,7 +137,7 @@ pub const PIPELINE: Node = Node::new("pipeline",
     "A pipeline is one run that a trigger starts, as a set of ordered `buildc` commands.")
     .about("A pipeline is a directory in the pipelines folder of a library, and `pipeline.kdl` is \
         its manifest. A directory below it that holds its own `pipeline.kdl` is a fragment. A \
-        fragment adds steps to the pipeline when `repo.kdl` names the fragment. A fragment in another \
+        fragment adds steps to the pipeline when `buildc.kdl` names the fragment. A fragment in another \
         library sits at the same path under the pipelines folder of that library. An executor \
         plugin translates the ordered steps from `plan.json`.")
     .scaffolds(&["schema-version", "description"])

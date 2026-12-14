@@ -217,7 +217,7 @@ impl Flow {
     fn repo_sourced(&self, name: &str) -> PathBuf {
         let root = self.repo(name);
         let collections = crate_dir().join("tests/collections");
-        let mut repo = std::fs::read_to_string(root.join("repo.kdl"))
+        let mut repo = std::fs::read_to_string(root.join("buildc.kdl"))
             .unwrap()
             .replace(&scaffolded_sources(), "");
         repo.push_str(&local_libraries(
@@ -227,13 +227,13 @@ impl Flow {
                 ("community", &collections.join("community")),
             ],
         ));
-        std::fs::write(root.join("repo.kdl"), repo).unwrap();
+        std::fs::write(root.join("buildc.kdl"), repo).unwrap();
         root
     }
 
     fn repo_with(&self, name: &str, collection: &str) -> PathBuf {
         let root = self.repo(name);
-        let mut repo = std::fs::read_to_string(root.join("repo.kdl"))
+        let mut repo = std::fs::read_to_string(root.join("buildc.kdl"))
             .unwrap()
             .replace(&scaffolded_sources(), "");
         repo.push_str(&local_libraries(
@@ -243,7 +243,7 @@ impl Flow {
                 &crate_dir().join("tests/collections").join(collection),
             )],
         ));
-        std::fs::write(root.join("repo.kdl"), repo).unwrap();
+        std::fs::write(root.join("buildc.kdl"), repo).unwrap();
         let upstream = crate_dir().join("tests/collections/upstream");
         for held in ["base-image/fedora", "fedora-family"] {
             copy(&upstream.join(held), &root.join("components").join(held));
@@ -257,7 +257,7 @@ impl Flow {
 
     fn repo_enforcing(&self, name: &str) -> PathBuf {
         let root = self.repo_claiming(name);
-        let file = root.join("repo.kdl");
+        let file = root.join("buildc.kdl");
         let mut repo = std::fs::read_to_string(&file).unwrap();
         repo.push_str("\naudit {\n    enforce #true\n}\n");
         std::fs::write(&file, repo).unwrap();
@@ -580,7 +580,7 @@ fn setup_create_repo(flow: &Flow) {
     flow.run(target, &dir, gh, &args);
     if target == "flow-create-repo" {
         let created = flow.at("flow-create-repo-in").join("example");
-        let repo = std::fs::read_to_string(created.join("repo.kdl")).unwrap();
+        let repo = std::fs::read_to_string(created.join("buildc.kdl")).unwrap();
         assert!(
             repo.contains("base-url \"https://github.com/someone/example\""),
             "{repo}"
@@ -588,7 +588,7 @@ fn setup_create_repo(flow: &Flow) {
         assert!(repo.contains("registry \"ghcr.io/someone\""), "{repo}");
         scaffolded(
             buildc::emit::schema_md::Area::Repo,
-            &created.join("repo.kdl"),
+            &created.join("buildc.kdl"),
         );
         known(
             buildc::emit::schema_md::Area::Component,
@@ -597,7 +597,7 @@ fn setup_create_repo(flow: &Flow) {
     }
     if target == "flow-create-repo-minimal" {
         let created = flow.at("flow-create-repo-minimal-in").join("example");
-        let repo = std::fs::read_to_string(created.join("repo.kdl")).unwrap();
+        let repo = std::fs::read_to_string(created.join("buildc.kdl")).unwrap();
         assert!(repo.contains("buildc { source "), "{repo}");
         assert!(!repo.contains("workflows"), "{repo}");
         assert!(!repo.contains("runner"), "{repo}");
@@ -846,9 +846,9 @@ fn setup_add_package(flow: &Flow) {
     assert!(manifest.ends_with("\npackages \"nano\"\n"), "{manifest}");
     let example = std::fs::read_to_string(root.join("example.kdl")).unwrap();
     std::fs::write(root.join("second.kdl"), example).unwrap();
-    let repo = std::fs::read_to_string(root.join("repo.kdl")).unwrap();
+    let repo = std::fs::read_to_string(root.join("buildc.kdl")).unwrap();
     std::fs::write(
-        root.join("repo.kdl"),
+        root.join("buildc.kdl"),
         repo.replacen(
             "builds default=\"example\" {\n",
             "builds default=\"example\" {\n    second \"./second\"\n",
@@ -955,13 +955,13 @@ fn setup_set_conforms_copy_cancelled(flow: &Flow) {
 
 fn setup_set_library_named(flow: &Flow) {
     let dir = flow.empty("flow-set-library-named-in");
-    std::fs::write(dir.join("repo.kdl"), "schema-version 1\n").unwrap();
+    std::fs::write(dir.join("buildc.kdl"), "schema-version 1\n").unwrap();
     flow.run_silent(
         flow.target,
         &dir,
         &["--no-tui", "--root", ".", "set", "library", "buildc"],
     );
-    let text = std::fs::read_to_string(dir.join("repo.kdl")).unwrap();
+    let text = std::fs::read_to_string(dir.join("buildc.kdl")).unwrap();
     assert!(
         text.contains("buildc { source \"https://github.com/buildc-org/library\" }"),
         "{text}"
@@ -1122,7 +1122,7 @@ fn setup_workflows(flow: &Flow) {
         &["--root", ".", "set", "workflows"],
     );
     let declaration = "github {\n    workflows {\n        image-build {\n            pr\n            push\n            schedule frequency=\"daily\" time=\"12:30\"\n        }\n        base-sig-probe\n    }\n}";
-    let prompted_repo = std::fs::read_to_string(prompted.join("repo.kdl")).unwrap();
+    let prompted_repo = std::fs::read_to_string(prompted.join("buildc.kdl")).unwrap();
     assert!(prompted_repo.contains(declaration), "{prompted_repo}");
 
     let generated_build = |root: &Path| {
@@ -1169,7 +1169,7 @@ fn setup_workflows(flow: &Flow) {
             "tag=v*",
         ],
     );
-    let direct_repo = std::fs::read_to_string(direct.join("repo.kdl")).unwrap();
+    let direct_repo = std::fs::read_to_string(direct.join("buildc.kdl")).unwrap();
     assert!(
         direct_repo.contains(
             "        image-build {\n            push\n            tag \"v*\"\n        }\n"
@@ -1509,7 +1509,7 @@ fn setup_add_component_unavailable(flow: &Flow) {
 fn setup_add_component_default(flow: &Flow) {
     let target = flow.target;
     let defaulted = flow.repo("flow-add-component-default-in");
-    let repo = defaulted.join("repo.kdl");
+    let repo = defaulted.join("buildc.kdl");
     let text = std::fs::read_to_string(&repo)
         .unwrap()
         .replace(&scaffolded_sources(), "")
@@ -2052,7 +2052,7 @@ fn buildc_terminal_smoke_waits_for_each_screen() {
             "beta.kdl",
         ),
     ] {
-        let before = std::fs::read_to_string(root.join("repo.kdl")).unwrap();
+        let before = std::fs::read_to_string(root.join("buildc.kdl")).unwrap();
         let (status, errors, raw) = drawn_run(&root, &command, &steps);
         assert!(
             status.success(),
@@ -2061,9 +2061,9 @@ fn buildc_terminal_smoke_waits_for_each_screen() {
         );
         assert!(!root.join(absent).exists(), "Escape wrote {absent}");
         assert_eq!(
-            std::fs::read_to_string(root.join("repo.kdl")).unwrap(),
+            std::fs::read_to_string(root.join("buildc.kdl")).unwrap(),
             before,
-            "Escape edited repo.kdl"
+            "Escape edited buildc.kdl"
         );
     }
 

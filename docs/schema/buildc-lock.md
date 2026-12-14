@@ -1,6 +1,6 @@
-<a id="repo.lock.kdl"></a>
+<a id="buildc.lock.kdl"></a>
 
-# `repo.lock.kdl`
+# `buildc.lock.kdl`
 
 Location: The root of the repository.
 
@@ -77,7 +77,7 @@ Accepts: *string*
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `library=` (required) | *string* | The library the build reads the component from, as `libraries` in `repo.kdl` names it. |
+| `library=` (required) | *string* | The library the build reads the component from, as `libraries` in `buildc.kdl` names it. |
 | `source=` (required) | *string* | The Git repository that holds the component. |
 | `pin=` (optional) | *string* | The `pin=` that the build's tree sets on the component. The entry applies only while the tree sets this pin. |
 | `commit=` (required) | *string* | The commit the build reads the component at. |
@@ -97,7 +97,7 @@ Accepts: *string*, then optionally {&nbsp;[fields](#plugin-fields)&nbsp;}
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `library=` (optional) | *string* | The library that holds the plugin, as `libraries` in `repo.kdl` names it. A plugin in the plugins folder of the repository has none. |
+| `library=` (optional) | *string* | The library that holds the plugin, as `libraries` in `buildc.kdl` names it. A plugin in the plugins folder of the repository has none. |
 | `source=` (optional) | *string* | The Git repository that holds a remote plugin. |
 | `commit=` (optional) | *string* | The commit that a remote plugin is read at. |
 | `content=` (optional) | *string* | The hash of a remote plugin's directory at that commit, child plugins included. |

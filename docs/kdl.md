@@ -4,7 +4,7 @@ Every file that `buildc` reads is written in [KDL](https://kdl.dev) 2. KDL is a 
 
 ## A node
 
-This `repo.kdl` holds three nodes:
+This `buildc.kdl` holds three nodes:
 
 ```kdl
 schema-version 1

@@ -2,7 +2,7 @@
 source: tests/golden/harness.rs
 ---
   x unknown filesystem property `subvolumes`
-   ,-[tests/repos/broken-layout/repo.kdl:6:30]
+   ,-[tests/repos/broken-layout/buildc.kdl:6:30]
  5 |         install {
  6 |             filesystem "xfs" subvolumes=#true pool="rpool"
    :                              ^^^^^^^^|^^^^^^^
@@ -12,7 +12,7 @@ source: tests/golden/harness.rs
   help: `filesystem` takes only its filesystem name
 
   x unknown filesystem property `pool`
-   ,-[tests/repos/broken-layout/repo.kdl:6:47]
+   ,-[tests/repos/broken-layout/buildc.kdl:6:47]
  5 |         install {
  6 |             filesystem "xfs" subvolumes=#true pool="rpool"
    :                                               ^^^^^^|^^^^^
@@ -22,7 +22,7 @@ source: tests/golden/harness.rs
   help: `filesystem` takes only its filesystem name
 
   x unknown node `var-disk` in install
-   ,-[tests/repos/broken-layout/repo.kdl:7:13]
+   ,-[tests/repos/broken-layout/buildc.kdl:7:13]
  6 |             filesystem "xfs" subvolumes=#true pool="rpool"
  7 |             var-disk "sdb"
    :             ^^^^|^^^
@@ -33,7 +33,7 @@ source: tests/golden/harness.rs
         `admin-group` and `bootloader`
 
   x `zfs` is not a filesystem the installer formats
-    ,-[tests/repos/broken-layout/repo.kdl:12:13]
+    ,-[tests/repos/broken-layout/buildc.kdl:12:13]
  11 |         install {
  12 |             filesystem "zfs"
     :             ^^^^^|^^^^
@@ -44,7 +44,7 @@ source: tests/golden/harness.rs
 
   x `sealed` declares an install block, and nothing in the image provides
   | `bootc`
-   ,-[tests/repos/broken-layout/repo.kdl:5:9]
+   ,-[tests/repos/broken-layout/buildc.kdl:5:9]
  4 |     sealed {
  5 |         install {
    :         ^^^|^^^
@@ -55,7 +55,7 @@ source: tests/golden/harness.rs
         that provides `bootc`, or drop `install`
 
   x `sealed` names no bootloader
-   ,-[tests/repos/broken-layout/repo.kdl:5:9]
+   ,-[tests/repos/broken-layout/buildc.kdl:5:9]
  4 |     sealed {
  5 |         install {
    :         ^^^|^^^
@@ -66,7 +66,7 @@ source: tests/golden/harness.rs
         the base component lists
 
   x `sealed` installs a sealed deployment onto xfs
-   ,-[tests/repos/broken-layout/repo.kdl:5:9]
+   ,-[tests/repos/broken-layout/buildc.kdl:5:9]
  4 |     sealed {
  5 |         install {
    :         ^^^|^^^
@@ -79,7 +79,7 @@ source: tests/golden/harness.rs
 
   x `halfway` declares an install block, and nothing in the image provides
   | `bootc`
-    ,-[tests/repos/broken-layout/repo.kdl:11:9]
+    ,-[tests/repos/broken-layout/buildc.kdl:11:9]
  10 |     halfway {
  11 |         install {
     :         ^^^|^^^
@@ -90,7 +90,7 @@ source: tests/golden/harness.rs
         that provides `bootc`, or drop `install`
 
   x `halfway` declares half an install block
-    ,-[tests/repos/broken-layout/repo.kdl:11:9]
+    ,-[tests/repos/broken-layout/buildc.kdl:11:9]
  10 |     halfway {
  11 |         install {
     :         ^^^|^^^

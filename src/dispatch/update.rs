@@ -98,7 +98,7 @@ pub(super) fn buildc(call: Call) -> Result<ExitCode, Error> {
 fn moved(root: &Path, follow: &Follow, agree: bool, prompt: &Prompt) -> Result<ExitCode, Error> {
     let wrote = crate::update::update(root, follow, agree, prompt)?;
     match wrote.is_empty() {
-        true => eprintln!("buildc: repo.lock.kdl is unchanged"),
+        true => eprintln!("buildc: buildc.lock.kdl is unchanged"),
         false => {
             crate::report::report(root, &wrote);
             eprintln!("buildc: `buildc generate` writes the build files from the new lock");

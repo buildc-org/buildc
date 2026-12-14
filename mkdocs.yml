@@ -29,8 +29,8 @@ nav:
       - KDL: kdl.md
       - Repository:
           - Layout: schema/repository.md
-          - repo.kdl: schema/repo.md
-          - repo.lock.kdl: schema/repo-lock.md
+          - buildc.kdl: schema/buildc.md
+          - buildc.lock.kdl: schema/buildc-lock.md
       - Components:
           - Layout: schema/components.md
           - component.kdl: schema/component.md

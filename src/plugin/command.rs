@@ -138,7 +138,7 @@ fn usage(found: &Found) -> String {
     }
     if !leaf.selections.is_empty() {
         out.push_str(&format!(
-            "  --{BACKEND} <child>  the backend that serves this call in place of the one that repo.kdl sets\n"
+            "  --{BACKEND} <child>  the backend that serves this call in place of the one that buildc.kdl sets\n"
         ));
     }
     let owner = match std::ptr::eq(found.owner, &found.enabled.plugin) {
@@ -769,7 +769,7 @@ mod tests {
     #[test]
     fn without_a_tui_a_default_stands_in_and_a_missing_value_names_its_flag() {
         let root = std::env::temp_dir().join(format!("buildc-command-{}", std::process::id()));
-        crate::init::put(&root.join("repo.kdl"), "schema-version 1\n").unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\n").unwrap();
         let (list, _) = List::load(&root);
         std::fs::remove_dir_all(&root).unwrap();
         let silent = Prompt::silent();
@@ -853,7 +853,7 @@ mod tests {
     }
 
     #[test]
-    fn a_backend_reads_the_option_that_repo_kdl_sets_for_that_backend() {
+    fn a_backend_reads_the_option_that_buildc_kdl_sets_for_that_backend() {
         let mut enabled = disk();
         enabled.plugin.children[0]
             .options
@@ -892,7 +892,7 @@ mod tests {
             std::env::temp_dir().join(format!("buildc-command-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
-            &root.join("repo.kdl"),
+            &root.join("buildc.kdl"),
             "schema-version 1\nname \"Root\"\nbuilds {\n    one \"./one\"\n    two \"./two\"\n}\n",
         )
         .unwrap();
@@ -928,7 +928,7 @@ mod tests {
             usage(&found),
             "usage: buildc disk build [type] [--size <size>] [--quiet] [--backend <child>]\n\nBuilds a disk image\n\n  \
              type     The disk format\n  --size   \n  --quiet  \n  --backend <child>  the backend that serves this call in place of \
-             the one that repo.kdl sets\n\nplugin `disk` provides this command.\n"
+             the one that buildc.kdl sets\n\nplugin `disk` provides this command.\n"
         );
         let said = words("disk --help");
         let found = find(&plugins, &said).unwrap();

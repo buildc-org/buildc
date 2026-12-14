@@ -2,7 +2,7 @@
 source: tests/golden/harness.rs
 ---
   x this repository is written against schema version 3
-   ,-[tests/repos/future-schema/repo.kdl:1:1]
+   ,-[tests/repos/future-schema/buildc.kdl:1:1]
  1 | schema-version 3
    : ^^^^^^^|^^^^^^
    :        `-- this tool knows 1

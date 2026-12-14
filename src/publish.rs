@@ -71,7 +71,7 @@ pub fn promote(root: &Path, opts: &Options) -> Result<Stopped, String> {
 fn destination(target: &Target<'_>, given: &[String]) -> Result<(String, Vec<String>), String> {
     let reference = target.reference().ok_or_else(|| {
         format!(
-            "`{}` publishes nowhere: repo.kdl names no `registry` and `IMAGE_REGISTRY` is not set",
+            "`{}` publishes nowhere: buildc.kdl names no `registry` and `IMAGE_REGISTRY` is not set",
             target.name
         )
     })?;

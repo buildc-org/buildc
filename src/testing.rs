@@ -5,7 +5,7 @@ pub(crate) fn image_file(root: &Path, build: &str) -> PathBuf {
     layout::manifest_file(root, build)
 }
 
-// repo.kdl must not hold a builds block yet because this helper appends one.
+// buildc.kdl must not hold a builds block yet because this helper appends one.
 pub(crate) fn images(root: &Path, images: &[(&str, &str)]) {
     let mut builds = String::new();
     for (build, body) in images {

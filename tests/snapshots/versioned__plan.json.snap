@@ -30,7 +30,7 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": false,
       "allows": [],
-      "layout": null,
+      "install": null,
       "base": {
         "path": "base-image/pinned-base",
         "defined": null,
@@ -282,6 +282,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [
             "/usr/bin/dnf5"
           ],
@@ -325,7 +330,7 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": false,
       "allows": [],
-      "layout": null,
+      "install": null,
       "base": {
         "path": "base-image/pinned-base",
         "defined": null,
@@ -470,6 +475,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [
             "/usr/bin/dnf5"
           ],
@@ -513,7 +523,7 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": false,
       "allows": [],
-      "layout": null,
+      "install": null,
       "base": {
         "path": "base-image/plain-base",
         "defined": null,
@@ -655,6 +665,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [
             "/usr/bin/dnf5"
           ],

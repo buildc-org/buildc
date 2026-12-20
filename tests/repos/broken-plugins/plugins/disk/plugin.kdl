@@ -7,7 +7,6 @@ provides "plugin:disk"
 
 option "qcow2" type="string" {
     description "The backend that builds a qcow2 image"
-    choices "bootc" "image-builder"
     default "bootc"
 }
 

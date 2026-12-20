@@ -79,6 +79,9 @@ fn ask(
         writable: false,
         stdin: true,
         terminal: false,
+        files: &[],
+        unconfined: false,
+        typed_secrets: &[],
     };
     let (status, out) = call(&launch, Some(document.as_bytes()))?;
     let hook = hook.word();
@@ -526,6 +529,7 @@ mod tests {
             active: Vec::new(),
             child_options: Vec::new(),
             unagreed: Vec::new(),
+            foreign_backends: Vec::new(),
         }];
         let mut issues = Issues::default();
         let written = super::generate(&enabled, &root, "{}", &[], &mut issues);
@@ -584,6 +588,7 @@ mod tests {
             active: Vec::new(),
             child_options: Vec::new(),
             unagreed: Vec::new(),
+            foreign_backends: Vec::new(),
         }];
         let plan = "{\n  \"pipelines\": {\n    \"image-build\": {\n      \"steps\": []\n    },\n    \"nightly\": {\n      \"steps\": []\n    }\n  }\n}\n";
         let mut issues = Issues::default();
@@ -633,6 +638,7 @@ mod tests {
             active: Vec::new(),
             child_options: Vec::new(),
             unagreed: Vec::new(),
+            foreign_backends: Vec::new(),
         }
     }
 

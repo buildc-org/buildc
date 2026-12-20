@@ -98,63 +98,6 @@ pub(super) fn attribute(call: Call) -> Result<ExitCode, Error> {
     Ok(crate::attribute::run(&root, &image, target.as_deref())?.into())
 }
 
-fn vm_options(flags: Flags) -> crate::vm::Options {
-    let Flags {
-        mut images,
-        target,
-        mut tags,
-        ram,
-        rebuild,
-        ..
-    } = flags;
-    crate::vm::Options {
-        target,
-        image: images.pop(),
-        tag: tags.pop(),
-        ram,
-        rebuild,
-    }
-}
-
-pub(super) fn vm(call: Call) -> Result<ExitCode, Error> {
-    let Call {
-        name,
-        rest,
-        prompt,
-        here,
-        flags,
-        ..
-    } = call;
-    let root = repo_root(here)?;
-    let opts = vm_options(flags);
-    let noun = name.rsplit(' ').next().expect("a vm command has a noun");
-    crate::vm::run(
-        &root,
-        noun,
-        name,
-        one_name(rest, name)?.as_deref(),
-        &opts,
-        prompt,
-    )?;
-    Ok(ExitCode::SUCCESS)
-}
-
-pub(super) fn media(call: Call) -> Result<ExitCode, Error> {
-    let Call {
-        name,
-        rest,
-        here,
-        flags,
-        ..
-    } = call;
-    let root = repo_root(here)?;
-    let opts = vm_options(flags);
-    one_name(rest, name)?;
-    let noun = name.rsplit(' ').next().expect("a media command has a noun");
-    crate::media::run(&root, noun, &opts)?;
-    Ok(ExitCode::SUCCESS)
-}
-
 pub(super) fn registry_namespace(call: Call) -> Result<ExitCode, Error> {
     let Call { here, .. } = call;
     let root = repo_root(here)?;
@@ -205,7 +148,7 @@ pub(super) fn recipe(call: Call) -> Result<ExitCode, Error> {
     let imgref =
         crate::registry::reference(&list, Some(&selected), tags.last().map(String::as_str))?;
     let image = images.last().map_or(imgref.as_str(), String::as_str);
-    let recipe = crate::emit::recipe::build(&list, &selected, image, &imgref, &[])
+    let recipe = crate::emit::recipe::build(&list, &selected, image, &imgref)
         .ok_or_else(|| Error::Invocation(crate::emit::recipe::refusal(&list, &selected)))?;
     print!("{}", recipe.render());
     Ok(ExitCode::SUCCESS)

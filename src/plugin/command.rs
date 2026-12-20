@@ -1,16 +1,17 @@
 use crate::error::Error;
 use crate::model::image::List;
-use crate::model::options::{OptType, Value};
+use crate::model::options::{env_value, is_null, OptType, Value};
 use crate::plugin::container::{call, fill, mounted, private_dir, Launch};
-use crate::plugin::{Command, Enabled, Param, Plugin};
+use crate::plugin::{Command, Enabled, Files, Param, Plugin};
 use common::prompt::Prompt;
 use common::ui::Choice;
 use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod form;
+
 const TARGET_IMAGE_VALUE: &str = "target-image";
-const BACKEND: &str = crate::parse::plugin::BACKEND_FLAG;
 
 pub struct Found<'a> {
     pub enabled: &'a Enabled,
@@ -57,19 +58,16 @@ fn words(path: &[&Command]) -> String {
 }
 
 fn shape(command: &Command) -> String {
-    let mut out: String = command
+    command
         .params
         .iter()
         .map(|param| match (param.flag, param.ty) {
             (false, _) => format!(" [{}]", param.name),
+            (true, OptType::Secret) => String::new(),
             (true, OptType::Bool) => format!(" [--{}]", param.name),
             (true, _) => format!(" [--{} <{}>]", param.name, param.name),
         })
-        .collect();
-    if !command.selections.is_empty() {
-        out.push_str(&format!(" [--{BACKEND} <child>]"));
-    }
-    out
+        .collect()
 }
 
 pub fn listed(plugins: &[Enabled]) -> Vec<(String, String)> {
@@ -104,7 +102,20 @@ pub fn listed(plugins: &[Enabled]) -> Vec<(String, String)> {
     rows
 }
 
-fn usage(found: &Found) -> String {
+pub(super) fn variable_of(found: &Found, name: &str) -> String {
+    found
+        .path
+        .iter()
+        .flat_map(|command| &command.env_names)
+        .chain(&found.owner.env_names)
+        .find(|(option, _)| option == name)
+        .map_or_else(
+            || crate::model::options::env_name(name),
+            |(_, env)| env.clone(),
+        )
+}
+
+fn usage(found: &Found, backends: &[(String, Vec<String>)]) -> String {
     let leaf = found.path[found.path.len() - 1];
     let mut out = format!("usage: buildc {}{}\n", words(&found.path), shape(leaf));
     if !leaf.description.is_empty() {
@@ -121,29 +132,45 @@ fn usage(found: &Found) -> String {
             ));
         }
     }
-    let names: Vec<String> = leaf
-        .params
+    let mut params: Vec<&crate::plugin::Param> = leaf.params.iter().collect();
+    in_group_order(&mut params, |param| param);
+    let names: Vec<String> = params
         .iter()
-        .map(|param| match param.flag {
-            true => format!("--{}", param.name),
-            false => param.name.clone(),
+        .map(|param| match (param.flag, param.ty) {
+            (true, OptType::Secret) => variable_of(found, &param.name),
+            (true, OptType::Bool) => format!("--{}, --no-{}", param.name, param.name),
+            (true, _) => format!("--{}", param.name),
+            (false, _) => param.name.clone(),
         })
         .collect();
     let width = names.iter().map(String::len).max().unwrap_or(0);
     if !names.is_empty() {
         out.push('\n');
     }
-    for (name, param) in names.iter().zip(&leaf.params) {
+    let mut heading = None;
+    for (name, param) in names.iter().zip(&params) {
+        if param.group.is_some() && param.group != heading {
+            heading.clone_from(&param.group);
+            out.push_str(&format!(
+                "\n{}:\n",
+                param.group.as_deref().unwrap_or_default()
+            ));
+        }
         out.push_str(&format!("  {name:width$}  {}\n", param.description));
     }
-    if !leaf.selections.is_empty() {
+    for (option, found) in backends.iter().filter(|(option, _)| {
+        leaf.selections
+            .iter()
+            .any(|selection| selection.option == *option)
+    }) {
         out.push_str(&format!(
-            "  --{BACKEND} <child>  the backend that serves this call in place of the one that buildc.kdl sets\n"
+            "\nbackends that serve `{option}`: {}\n",
+            found.join(", ")
         ));
     }
     let owner = match std::ptr::eq(found.owner, &found.enabled.plugin) {
         true => found.owner.name.clone(),
-        false => format!("{}/{}", found.enabled.plugin.name, found.owner.name),
+        false => format!("{}.{}", found.enabled.plugin.name, found.owner.name),
     };
     out.push_str(&format!("\nplugin `{owner}` provides this command.\n"));
     out
@@ -159,16 +186,10 @@ fn shown(value: &Value) -> String {
     }
 }
 
-struct Given {
-    values: Vec<(String, String)>,
-    backend: Option<String>,
-}
-
-fn parsed(found: &Found, called: &str) -> Result<Given, Error> {
+fn parsed(found: &Found, called: &str) -> Result<Vec<(String, String)>, Error> {
     let leaf = found.path[found.path.len() - 1];
     let mut places = leaf.params.iter().filter(|param| !param.flag);
     let mut given: Vec<(String, String)> = Vec::new();
-    let mut backend = None;
     let mut words = found.rest.iter();
     while let Some(word) = words.next() {
         let Some(flag) = word.strip_prefix("--") else {
@@ -184,35 +205,40 @@ fn parsed(found: &Found, called: &str) -> Result<Given, Error> {
         let (name, inline) = flag
             .split_once('=')
             .map_or((flag, None), |(name, value)| (name, Some(value)));
-        if name == BACKEND && !leaf.selections.is_empty() {
-            let value = match inline {
-                Some(value) => value.to_string(),
-                None => words.next().cloned().ok_or_else(|| {
-                    Error::Invocation(format!("`--{BACKEND}` needs the name of a backend"))
-                })?,
-            };
-            backend = Some(value);
-            continue;
-        }
+        let mut negated = false;
         let param = leaf
             .params
             .iter()
-            .find(|param| param.flag && param.name == name)
+            // A secret never comes from a flag because the process list of the host shows the arguments of buildc.
+            .find(|param| param.flag && param.ty != OptType::Secret && param.name == name)
+            .or_else(|| {
+                name.strip_prefix("no-").and_then(|rest| {
+                    leaf.params
+                        .iter()
+                        .find(|param| param.flag && param.ty == OptType::Bool && param.name == rest)
+                        .inspect(|_| negated = true)
+                })
+            })
             .ok_or_else(|| Error::Invocation(format!("`{called}` does not take `--{name}`")))?;
-        let value = match (inline, param.ty) {
-            (Some(value), _) => value.to_string(),
-            (None, OptType::Bool) => "true".to_string(),
-            (None, OptType::String | OptType::List) => words
-                .next()
-                .cloned()
-                .ok_or_else(|| Error::Invocation(format!("`--{name}` needs a value")))?,
-        };
-        given.push((name.to_string(), value));
+        if negated && inline.is_some() {
+            return Err(Error::Invocation(format!(
+                "`--no-{}` takes no value",
+                param.name
+            )));
+        }
+        let value =
+            match (inline, param.ty, negated) {
+                (Some(value), _, _) => value.to_string(),
+                (None, OptType::Bool, true) => "false".to_string(),
+                (None, OptType::Bool, false) => "true".to_string(),
+                (None, OptType::String | OptType::List | OptType::Secret, _) => words
+                    .next()
+                    .cloned()
+                    .ok_or_else(|| Error::Invocation(format!("`--{name}` needs a value")))?,
+            };
+        given.push((param.name.clone(), value));
     }
-    Ok(Given {
-        values: given,
-        backend,
-    })
+    Ok(given)
 }
 
 fn accepted(param: &Param, list: &List) -> Vec<String> {
@@ -268,6 +294,148 @@ fn answered(param: &Param, list: &List, called: &str, prompt: &Prompt) -> Result
     })
 }
 
+fn chosen(
+    root: &Path,
+    source: &Files,
+    options: &[(String, String)],
+    value: Option<&str>,
+    called: &str,
+    prompt: &Prompt,
+) -> Result<PathBuf, Error> {
+    if let Some(value) = value {
+        for path in [PathBuf::from(value), root.join(value)] {
+            if path.is_file() {
+                return Ok(path);
+            }
+        }
+    }
+    let within = folder_of(source, options)?;
+    let folder = match value {
+        Some(value) => Path::new(&within).join(value),
+        None => PathBuf::from(&within),
+    };
+    let (mut found, shown): (Vec<PathBuf>, Vec<String>) = listing(root, &folder, &source.patterns)?
+        .into_iter()
+        .unzip();
+    match found.len() {
+        0 => Err(Error::Invocation(format!(
+            "`{called}` finds no file under `{}` that matches any of {}",
+            folder.display(),
+            crate::said(
+                &source
+                    .patterns
+                    .iter()
+                    .map(|pattern| format!("`{pattern}`"))
+                    .collect::<Vec<_>>()
+            )
+        ))),
+        1 => Ok(found.remove(0)),
+        _ if prompt.draws() => {
+            let rows: Vec<Choice> = shown.iter().map(|path| Choice::new(path, "")).collect();
+            match common::ui::select(called, &rows)? {
+                Some(at) => Ok(found.remove(at)),
+                None => Err(Error::Cancelled),
+            }
+        }
+        _ => Err(Error::Invocation(format!(
+            "`{called}` finds several files under `{}` and needs one named: {}",
+            folder.display(),
+            crate::said(
+                &shown
+                    .iter()
+                    .map(|path| format!("`{path}`"))
+                    .collect::<Vec<_>>()
+            )
+        ))),
+    }
+}
+
+pub(super) fn in_group_order<T>(items: &mut [T], param: impl Fn(&T) -> &crate::plugin::Param) {
+    let mut groups: Vec<String> = Vec::new();
+    for group in items.iter().filter_map(|item| param(item).group.clone()) {
+        if !groups.contains(&group) {
+            groups.push(group);
+        }
+    }
+    // The stable sort keeps the manifest order inside each group.
+    items.sort_by_key(|item| {
+        let param = param(item);
+        match (param.flag, &param.group) {
+            (false, _) => 0,
+            (true, None) => 1,
+            (true, Some(group)) => 2 + groups.iter().position(|held| held == group).unwrap_or(0),
+        }
+    });
+}
+
+pub(super) fn folder_of(source: &Files, options: &[(String, String)]) -> Result<String, Error> {
+    let within = fill(std::slice::from_ref(&source.within), options)
+        .map_err(Error::Operation)?
+        .remove(0);
+    match crate::parse::plugin::inside(&within) {
+        true => Ok(within),
+        false => Err(Error::Invocation(format!(
+            "`{within}` is not a folder inside the repository"
+        ))),
+    }
+}
+
+pub(super) fn listing(
+    root: &Path,
+    folder: &Path,
+    patterns: &[String],
+) -> Result<Vec<(PathBuf, String)>, Error> {
+    let mut found = Vec::new();
+    matching(&root.join(folder), patterns, &mut found).map_err(Error::Operation)?;
+    found.sort();
+    Ok(found
+        .into_iter()
+        .map(|path| {
+            let shown = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            (path, shown)
+        })
+        .collect())
+}
+
+fn matching(dir: &Path, patterns: &[String], found: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(format!("{}: {err}", dir.display())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|err| format!("{}: {err}", dir.display()))?;
+        let kind = entry
+            .file_type()
+            .map_err(|err| format!("{}: {err}", entry.path().display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if kind.is_dir() {
+            matching(&entry.path(), patterns, found)?;
+        } else if kind.is_file() && patterns.iter().any(|pattern| matches(pattern, &name)) {
+            found.push(entry.path());
+        }
+    }
+    Ok(())
+}
+
+fn matches(pattern: &str, name: &str) -> bool {
+    match pattern.split_once('*') {
+        None => pattern == name,
+        Some((head, rest)) => {
+            let Some(name) = name.strip_prefix(head) else {
+                return false;
+            };
+            (0..=name.len())
+                .filter(|at| name.is_char_boundary(*at))
+                .any(|at| matches(rest, &name[at..]))
+        }
+    }
+}
+
 fn checked(param: &Param, value: &str, list: &List) -> Result<(), Error> {
     let options = accepted(param, list);
     let fits = match param.ty {
@@ -275,7 +443,9 @@ fn checked(param: &Param, value: &str, list: &List) -> Result<(), Error> {
         OptType::List => value
             .split(' ')
             .all(|one| options.is_empty() || options.iter().any(|option| option == one)),
-        OptType::String => options.is_empty() || options.iter().any(|option| option == value),
+        OptType::String | OptType::Secret => {
+            options.is_empty() || options.iter().any(|option| option == value)
+        }
     };
     match fits {
         true => Ok(()),
@@ -307,22 +477,47 @@ fn runner<'a>(
     owner: &'a Plugin,
     command: &Command,
     values: &[(String, String)],
-    backend: Option<&str>,
+    options: &[(String, String)],
     called: &str,
 ) -> Result<Runner<'a>, Error> {
     let parent = &enabled.plugin;
+    let child = (!std::ptr::eq(owner, parent)).then_some(owner.name.as_str());
+    let mut env = enabled.env.clone();
+    for option in &owner.options {
+        let variable = crate::plugin::variable(owner, child, &option.name);
+        env.retain(|(name, _)| *name != variable);
+        if let Some((_, value)) = options.iter().find(|(name, _)| *name == option.name) {
+            env.push((variable, value.clone()));
+        }
+    }
     if command.selections.is_empty() {
         return Ok(Runner {
             plugin: owner,
             values: values.to_vec(),
-            env: enabled.env.clone(),
+            env,
         });
     }
-    let selection = command
+    let (selection, chosen) = command
         .selections
         .iter()
-        .find(|selection| selection.serves(values))
+        .filter(|selection| selection.serves(values))
+        .find_map(|selection| {
+            options
+                .iter()
+                .find(|(name, _)| *name == selection.option)
+                .map(|(_, value)| (selection, value.clone()))
+        })
         .ok_or_else(|| {
+            if let Some(unset) = command
+                .selections
+                .iter()
+                .find(|selection| selection.serves(values))
+            {
+                return Error::Invocation(format!(
+                    "`{called}` needs a backend; option `{}` of plugin `{}` names one",
+                    unset.option, parent.name
+                ));
+            }
             let given: Vec<String> = values
                 .iter()
                 .map(|(name, value)| format!("`{name}` `{value}`"))
@@ -333,55 +528,62 @@ fn runner<'a>(
                 crate::said(&given)
             ))
         })?;
-    let option = parent
-        .options
+    let serving: Vec<String> = parent
+        .children
         .iter()
-        .find(|option| option.name == selection.option)
-        .ok_or_else(|| {
-            Error::Operation(format!(
-                "plugin `{}` declares no option `{}`",
-                parent.name, selection.option
-            ))
-        })?;
-    let chosen = match backend {
-        Some(named) if option.choices.iter().any(|choice| choice == named) => named.to_string(),
-        Some(named) => {
-            let choices: Vec<String> = option
-                .choices
-                .iter()
-                .map(|choice| format!("`{choice}`"))
-                .collect();
-            return Err(Error::Invocation(format!(
-                "`--{BACKEND}` takes {} for `{called}` here, not `{named}`",
-                crate::said(&choices)
-            )));
-        }
-        None => enabled
-            .options
-            .iter()
-            .find(|(name, _)| *name == option.name)
-            .map(|(_, value)| value.clone())
-            .unwrap_or_default(),
+        .filter(|held| crate::plugin::fits(selection, held).is_ok())
+        .map(|held| format!("`{}`", held.name))
+        .collect();
+    let listed = match serving.is_empty() {
+        true => format!(
+            "plugin `{}` has no backend here that serves `{called}`",
+            parent.name
+        ),
+        false => format!(
+            "the backends that serve `{called}` here are {}",
+            crate::said(&serving)
+        ),
     };
-    let child = parent
+    let child_plugin = parent
         .children
         .iter()
         .find(|child| child.name == chosen)
         .ok_or_else(|| {
-            Error::Operation(format!(
-                "plugin `{}` has no backend `{chosen}`",
+            Error::Invocation(format!(
+                "plugin `{}` has no backend `{chosen}`; {listed}",
                 parent.name
             ))
         })?;
+    let unfit = crate::plugin::fits(selection, child_plugin)
+        .err()
+        .or_else(|| {
+            crate::plugin::unpassed(selection, child_plugin)
+                .map(|name| (name.to_string(), String::new()))
+        });
+    if let Some((name, passed)) = unfit {
+        return Err(Error::Invocation(format!(
+            "{}; {listed}",
+            crate::plugin::refused(&parent.name, &chosen, &name, &passed)
+        )));
+    }
     // A backend reads only its own options and the install answers.
     let mut passed: Vec<(String, String)> = values
         .iter()
         .filter(|(name, _)| crate::parse::plugin::PROVIDED.contains(&name.as_str()))
         .cloned()
         .collect();
-    let mut env = enabled.env.clone();
-    for held in &child.options {
+    let unset = |name: &str| {
+        owner
+            .options
+            .iter()
+            .chain(&command.options)
+            .any(|option| option.name == name)
+            && !options.iter().any(|(held, _)| held == name)
+    };
+    for held in &child_plugin.options {
         let value = match selection.settings.iter().find(|set| set.name == held.name) {
+            // A setting that reads an unset option leaves the backend option unset instead of failing the call.
+            Some(set) if reads_any(&set.values, &unset) => continue,
             Some(set) => {
                 let raw: Vec<String> = set.values.iter().map(shown).collect();
                 fill(&raw, values).map_err(Error::Operation)?.join(" ")
@@ -389,26 +591,46 @@ fn runner<'a>(
             None => match enabled
                 .child_options
                 .iter()
-                .find(|(named, option, _)| *named == child.name && *option == held.name)
+                .find(|(named, option, _)| *named == child_plugin.name && *option == held.name)
             {
                 Some((_, _, value)) => value.clone(),
+                None if crate::model::options::is_null(&held.default) => continue,
                 None => held.default.iter().map(shown).collect::<Vec<_>>().join(" "),
             },
         };
         if !held.choices.is_empty() && !held.choices.contains(&value) {
+            let accepting: Vec<String> = parent
+                .children
+                .iter()
+                .filter(|other| crate::plugin::fits(selection, other).is_ok())
+                .filter(|other| {
+                    other.options.iter().any(|option| {
+                        option.name == held.name
+                            && (option.choices.is_empty() || option.choices.contains(&value))
+                    })
+                })
+                .map(|other| format!("`{}`", other.name))
+                .collect();
+            let named = match accepting.is_empty() {
+                true => format!("no backend here accepts `{value}`"),
+                false => format!(
+                    "the backends that accept it here are {}",
+                    crate::said(&accepting)
+                ),
+            };
             return Err(Error::Invocation(format!(
-                "backend `{chosen}` of plugin `{}` does not accept `{}` `{value}`",
+                "backend `{chosen}` of plugin `{}` does not accept `{}` `{value}`; {named}",
                 parent.name, held.name
             )));
         }
-        let variable = crate::plugin::variable(child, Some(&child.name), &held.name);
+        let variable = crate::plugin::variable(child_plugin, Some(&child_plugin.name), &held.name);
         env.retain(|(name, _)| *name != variable);
         env.push((variable, value.clone()));
         passed.retain(|(name, _)| *name != held.name);
         passed.push((held.name.clone(), value));
     }
     Ok(Runner {
-        plugin: child,
+        plugin: child_plugin,
         values: passed,
         env,
     })
@@ -420,7 +642,15 @@ pub fn run(root: &Path, list: &List, found: &Found, prompt: &Prompt) -> Result<E
         .iter()
         .any(|word| word == "--help" || word == "-h")
     {
-        print!("{}", usage(found));
+        let backends = crate::plugin::backends_by_option(
+            &found.enabled.plugin,
+            &found.enabled.foreign_backends,
+            found.enabled.library.as_deref(),
+            &list.resolver,
+            list.schema_version,
+            &list.repo_src,
+        );
+        print!("{}", usage(found, &backends));
         return Ok(ExitCode::SUCCESS);
     }
     if let Err(issue) = found.enabled.agreed() {
@@ -428,6 +658,24 @@ pub fn run(root: &Path, list: &List, found: &Found, prompt: &Prompt) -> Result<E
         issues.push(issue);
         return Err(Error::Operation(issues.plain()));
     }
+    let asked;
+    let answered;
+    let mut typed_secrets = Vec::new();
+    let found = match form::opens(found, prompt) {
+        true => {
+            let form::Asked { words, secrets } = form::ask(root, list, found, prompt)?;
+            asked = words;
+            typed_secrets = secrets;
+            answered = Found {
+                enabled: found.enabled,
+                owner: found.owner,
+                path: found.path.clone(),
+                rest: &asked,
+            };
+            &answered
+        }
+        false => found,
+    };
     let prepared = invocation(root, list, found, prompt)?;
     let held = match target_to_load(prepared.plugin, &prepared.values) {
         Some(image) => Some(saved(image)?),
@@ -452,6 +700,9 @@ pub fn run(root: &Path, list: &List, found: &Found, prompt: &Prompt) -> Result<E
         writable: true,
         stdin: true,
         terminal: std::io::stdin().is_terminal(),
+        files: &prepared.files,
+        unconfined: prepared.unconfined,
+        typed_secrets: &typed_secrets,
     };
     let (status, _) = call(&launch, None)?;
     Ok(exit(status))
@@ -464,6 +715,59 @@ struct Invocation<'a> {
     image: Option<String>,
     exec: Option<String>,
     args: Vec<String>,
+    files: Vec<(PathBuf, String)>,
+    unconfined: bool,
+}
+
+const FILES: &str = "/files";
+
+/// A confined container cannot read a file outside the repository because buildc leaves the SELinux label of that file alone.
+fn outside_confinement(
+    root: &Path,
+    plugin: &Plugin,
+    files: &[(PathBuf, String)],
+    called: &str,
+    (selinux, prompt): (bool, &Prompt),
+) -> Result<bool, Error> {
+    let repo = root
+        .canonicalize()
+        .map_err(|err| Error::Operation(format!("{}: {err}", root.display())))?;
+    let Some((outside, _)) = files.iter().find(|(file, _)| !file.starts_with(&repo)) else {
+        return Ok(false);
+    };
+    if !crate::plugin::container::separated(plugin) {
+        return Ok(false);
+    }
+    // If SELinux does not enforce on the host, then dropping separation changes nothing and needs no agreement.
+    if !selinux {
+        return Ok(true);
+    }
+    let file = outside.display();
+    if !prompt.asks() {
+        return Err(Error::Invocation(format!(
+            "`{file}` sits outside the repository, and `{called}` reads it only without SELinux separation; run it in a terminal to agree, or move the file into the repository"
+        )));
+    }
+    let question = format!(
+        "`{file}` sits outside the repository. Run `{called}` without SELinux separation to read it?"
+    );
+    match prompt.confirm_current(&question, crate::copy::YES, crate::copy::NO, false)? {
+        true => Ok(true),
+        false => Err(Error::Cancelled),
+    }
+}
+
+fn call_options(found: &Found) -> Vec<(String, String)> {
+    let mut options = found.enabled.owner_options(found.owner);
+    for option in found
+        .path
+        .iter()
+        .flat_map(|command| &command.options)
+        .filter(|option| !is_null(&option.default))
+    {
+        options.push((option.name.clone(), env_value(option.ty, &option.default)));
+    }
+    options
 }
 
 fn invocation<'a>(
@@ -487,14 +791,60 @@ fn invocation<'a>(
         )));
     }
     let given = parsed(found, &called)?;
+
+    let mut options = call_options(found);
+    for flag in leaf.params.iter().filter(|param| param.flag) {
+        let Some((_, raw)) = given.iter().find(|(name, _)| *name == flag.name) else {
+            continue;
+        };
+        checked(flag, raw, list)?;
+        let value = match flag.ty {
+            OptType::Bool => env_value(OptType::Bool, &[Value::Bool(raw != "false")]),
+            _ => raw.clone(),
+        };
+        if let Some(slot) = options.iter_mut().find(|(name, _)| *name == flag.name) {
+            slot.1 = value;
+        } else {
+            options.push((flag.name.clone(), value));
+        }
+    }
+
     let mut values: Vec<(String, String)> = Vec::new();
-    for param in &leaf.params {
-        let value = match given.values.iter().find(|(name, _)| *name == param.name) {
-            Some((_, value)) => value.clone(),
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    for param in leaf.params.iter().filter(|param| !param.flag) {
+        let named = given
+            .iter()
+            .find(|(name, _)| *name == param.name)
+            .map(|(_, value)| value.as_str());
+        if let Some(source) = &param.files {
+            let file = chosen(root, source, &options, named, &called, prompt)?;
+            // The real path decides whether the file sits inside the repository. A symlink inside the repository can lead to a file outside it.
+            let file = file
+                .canonicalize()
+                .map_err(|err| Error::Operation(format!("{}: {err}", file.display())))?;
+            if file.to_string_lossy().contains(':') {
+                return Err(Error::Invocation(format!(
+                    "`{}` holds a colon, and a container mount cannot name it; rename the file or a folder above it",
+                    file.display()
+                )));
+            }
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            let inside = format!("{FILES}/{}/{name}", param.name);
+            values.push((param.name.clone(), inside.clone()));
+            files.push((file, inside));
+            continue;
+        }
+        let value = match named {
+            Some(value) => value.to_string(),
             None => answered(param, list, &called, prompt)?,
         };
         checked(param, &value, list)?;
         values.push((param.name.clone(), value));
+    }
+    for flag in leaf.params.iter().filter(|param| param.flag) {
+        if let Some((_, value)) = options.iter().find(|(name, _)| *name == flag.name) {
+            values.push((flag.name.clone(), value.clone()));
+        }
     }
 
     let build = leaf
@@ -512,21 +862,25 @@ fn invocation<'a>(
             TARGET_IMAGE_VALUE.to_string(),
             crate::publish::built_image(&target)?,
         ));
-        values.extend(target.layout());
+        values.extend(target.install());
     }
     let Runner {
         plugin,
         values,
-        env,
-    } = runner(
-        found.enabled,
-        found.owner,
-        leaf,
-        &values,
-        given.backend.as_deref(),
-        &called,
-    )?;
+        mut env,
+    } = runner(found.enabled, found.owner, leaf, &values, &options, &called)?;
+    for command in &found.path {
+        for option in &command.options {
+            let variable = variable_of(found, &option.name);
+            env.retain(|(name, _)| *name != variable);
+            if let Some((_, value)) = options.iter().find(|(name, _)| *name == option.name) {
+                env.push((variable, value.clone()));
+            }
+        }
+    }
     let run = crate::plugin::container::run_of(plugin).map_err(Error::Operation)?;
+    let selinux = crate::plugin::Confinement::of_host().selinux;
+    let unconfined = outside_confinement(root, plugin, &files, &called, (selinux, prompt))?;
 
     let image = match run.image.contains('{') {
         true => Some(fill(std::slice::from_ref(&run.image), &values)?.remove(0)),
@@ -554,6 +908,13 @@ fn invocation<'a>(
                     continue;
                 };
                 match param.flag {
+                    true if param.ty == OptType::Bool => {
+                        let flag = match value.as_str() {
+                            "0" => format!("--no-{}", param.name),
+                            _ => format!("--{}", param.name),
+                        };
+                        args.push(flag);
+                    }
                     true => args.push(format!("--{}={value}", param.name)),
                     false => args.push(value.clone()),
                 }
@@ -568,6 +929,19 @@ fn invocation<'a>(
         image,
         exec,
         args,
+        files,
+        unconfined,
+    })
+}
+
+fn reads_any(values: &[crate::model::options::Value], named: &impl Fn(&str) -> bool) -> bool {
+    values.iter().any(|value| {
+        let mut found = false;
+        crate::resolve::options::interpolate(&shown(value), |name| {
+            found |= named(name);
+            String::new()
+        });
+        found
     })
 }
 
@@ -623,6 +997,154 @@ mod tests {
     use crate::plugin::{probe, Access, Command, Enabled, Param, Selection};
     use common::prompt::Prompt;
 
+    #[test]
+    fn a_file_argument_takes_a_named_file_or_the_one_file_under_its_folder() {
+        let root = std::env::temp_dir().join(format!("buildc-plugin-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for file in [
+            "out/web/disk.qcow2",
+            "out/web/disk.iso",
+            "out/db/disk.raw",
+            "out/db/notes.txt",
+            "images/lab/disk.raw",
+        ] {
+            crate::init::put(&root.join(file), "").unwrap();
+        }
+        let outside = root.with_extension("outside.qcow2");
+        std::fs::write(&outside, "").unwrap();
+        let source = super::Files {
+            within: "{dir}".into(),
+            patterns: vec!["*.qcow2".into(), "*.raw".into(), "*.iso".into()],
+        };
+        let dir = |folder: &str| vec![("dir".to_string(), folder.to_string())];
+        let chosen = |options: &[(String, String)], value: Option<&str>| {
+            super::chosen(&root, &source, options, value, "vm run", &Prompt::silent())
+        };
+        let shown = |result: Result<std::path::PathBuf, crate::error::Error>| match result {
+            Ok(path) => path
+                .strip_prefix(&root)
+                .unwrap_or(&path)
+                .display()
+                .to_string(),
+            Err(err) => err.to_string(),
+        };
+
+        assert_eq!(shown(chosen(&dir("images/"), None)), "images/lab/disk.raw");
+        assert_eq!(shown(chosen(&dir("out/"), Some("db"))), "out/db/disk.raw");
+        assert_eq!(
+            shown(chosen(&dir("out/"), Some("out/db/disk.raw"))),
+            "out/db/disk.raw"
+        );
+        assert_eq!(
+            shown(chosen(&dir("out/"), Some(&outside.display().to_string()))),
+            outside.display().to_string()
+        );
+        let several = shown(chosen(&dir("out/"), None));
+        for file in ["out/db/disk.raw", "out/web/disk.iso", "out/web/disk.qcow2"] {
+            assert!(several.contains(file), "{several}");
+        }
+        let narrowed = shown(chosen(&dir("out/"), Some("web")));
+        assert!(
+            narrowed.contains("out/web/disk.iso") && !narrowed.contains("db"),
+            "{narrowed}"
+        );
+        let none = shown(chosen(&dir("out/"), Some("api")));
+        assert!(
+            none.contains("finds no file") && none.contains("out/api"),
+            "{none}"
+        );
+        let escaped = shown(chosen(&dir("../"), None));
+        assert!(
+            escaped.contains("is not a folder inside the repository"),
+            "{escaped}"
+        );
+
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_file(&outside).unwrap();
+    }
+
+    #[test]
+    fn a_file_outside_the_repository_drops_separation_only_when_the_user_agrees() {
+        let root =
+            std::env::temp_dir().join(format!("buildc-plugin-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        crate::init::put(&root.join("out/disk.raw"), "").unwrap();
+        let outside = root.with_extension("outside.raw");
+        std::fs::write(&outside, "").unwrap();
+        let confined = probe(Access::default(), false);
+        let asked = |file: &std::path::Path, selinux: bool, prompt: &Prompt| {
+            super::outside_confinement(
+                &root,
+                &confined,
+                &[(file.to_path_buf(), "/files/image/disk.raw".into())],
+                "vm run",
+                (selinux, prompt),
+            )
+        };
+
+        let inside = asked(&root.join("out/disk.raw"), true, &Prompt::silent());
+        let refused = asked(&outside, true, &Prompt::silent());
+        let agreed = asked(&outside, true, &Prompt::scripted(vec!["Yes".into()]));
+        let declined = asked(&outside, true, &Prompt::scripted(vec!["No".into()]));
+        let unenforced = asked(&outside, false, &Prompt::silent());
+        let unenforced_inside = asked(&root.join("out/disk.raw"), false, &Prompt::silent());
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_file(&outside).unwrap();
+        assert!(!inside.unwrap());
+        let Err(refused) = refused else {
+            panic!("a file outside the repository needs a terminal to agree");
+        };
+        assert!(
+            refused.to_string().contains("outside the repository"),
+            "{refused}"
+        );
+        assert!(agreed.unwrap());
+        assert!(matches!(declined, Err(crate::error::Error::Cancelled)));
+        assert!(unenforced.unwrap());
+        assert!(!unenforced_inside.unwrap());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_is_named_and_a_missing_folder_holds_no_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let root =
+            std::env::temp_dir().join(format!("buildc-plugin-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("out/locked")).unwrap();
+        std::fs::set_permissions(
+            root.join("out/locked"),
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
+        let patterns = ["*.raw".to_string()];
+        let missing = super::listing(&root, std::path::Path::new("gone/"), &patterns);
+        let locked = super::listing(&root, std::path::Path::new("out/"), &patterns);
+        std::fs::set_permissions(
+            root.join("out/locked"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(missing.unwrap().is_empty());
+        let Err(refused) = locked else {
+            panic!("an unreadable folder read as empty");
+        };
+        assert!(
+            refused.message().contains("locked"),
+            "{}",
+            refused.message()
+        );
+    }
+
+    #[test]
+    fn a_pattern_star_matches_any_run_of_characters() {
+        assert!(super::matches("*.qcow2", "disk.qcow2"));
+        assert!(super::matches("disk.*", "disk.raw"));
+        assert!(super::matches("*", ""));
+        assert!(!super::matches("*.raw", "disk.raw.part"));
+        assert!(!super::matches("disk.iso", "install.iso"));
+    }
+
     fn param(name: &str, flag: bool, ty: OptType, default: &[&str]) -> Param {
         Param {
             name: name.into(),
@@ -635,6 +1157,8 @@ mod tests {
                 .collect(),
             choices: Vec::new(),
             from_builds: false,
+            files: None,
+            group: None,
         }
     }
 
@@ -644,6 +1168,8 @@ mod tests {
             description: String::new(),
             exec: None,
             params,
+            options: Vec::new(),
+            env_names: Vec::new(),
             selections: Vec::new(),
             commands,
         }
@@ -653,6 +1179,7 @@ mod tests {
         Opt {
             name: name.into(),
             ty: OptType::String,
+            description: String::new(),
             default: default
                 .iter()
                 .map(|value| Value::String(value.to_string()))
@@ -660,6 +1187,8 @@ mod tests {
             choices: choices.iter().map(|choice| choice.to_string()).collect(),
             span: crate::diag::Span::default(),
             renovate: None,
+            needs: None,
+            group: None,
         }
     }
 
@@ -668,6 +1197,7 @@ mod tests {
             name: name.into(),
             values: vec![Value::String(value.into())],
             removes: Vec::new(),
+            backend_library: None,
             span: crate::diag::Span::default(),
         }
     }
@@ -693,7 +1223,7 @@ mod tests {
             settings: vec![passes("type", "{type}"), passes("size", "{size}")],
             span: crate::diag::Span::default(),
         }];
-        plugin.options = vec![option("iso", &["iso", "live"], &["iso"])];
+        plugin.options = vec![option("iso", &[], &["iso"])];
         let mut iso = probe(Access::default(), false);
         iso.name = "iso".into();
         iso.options = vec![option("type", &["iso"], &[]), option("size", &[], &[])];
@@ -712,6 +1242,7 @@ mod tests {
             active: Vec::new(),
             child_options: Vec::new(),
             unagreed: Vec::new(),
+            foreign_backends: Vec::new(),
         }
     }
 
@@ -741,18 +1272,11 @@ mod tests {
         let found = find(&plugins, &said).unwrap();
         let given = parsed(&found, "disk build").unwrap();
         assert_eq!(
-            given.values,
+            given,
             [
                 ("type".to_string(), "iso".to_string()),
                 ("size".to_string(), "4G".to_string())
             ]
-        );
-        assert_eq!(given.backend, None);
-        let said = words("disk build iso --backend live");
-        let found = find(&plugins, &said).unwrap();
-        assert_eq!(
-            parsed(&found, "disk build").unwrap().backend.as_deref(),
-            Some("live")
         );
         let said = words("disk build --colour red");
         let found: Found = find(&plugins, &said).unwrap();
@@ -763,6 +1287,41 @@ mod tests {
             refused.message().contains("does not take `--colour`"),
             "{}",
             refused.message()
+        );
+    }
+
+    #[test]
+    fn a_flag_names_only_an_option_and_a_negation_only_a_bool() {
+        let mut enabled = disk();
+        let build = &mut enabled.plugin.commands[0].commands[0];
+        build.params.extend([
+            param("password", true, OptType::Secret, &[]),
+            param("quiet", true, OptType::Bool, &[]),
+            // The option no-cache starts with no- itself. Its flag sets the option no-cache and negates no option named cache.
+            param("no-cache", true, OptType::Bool, &[]),
+        ]);
+        let plugins = [enabled];
+        let read = |text: &str| {
+            let said = words(text);
+            let found = find(&plugins, &said).unwrap();
+            parsed(&found, "disk build").map_err(|err| err.message().to_string())
+        };
+        let refused = |text: &str| read(text).expect_err(text);
+
+        assert!(refused("disk build --type=raw").contains("does not take `--type`"));
+        assert!(refused("disk build --password=hunter2").contains("does not take `--password`"));
+        assert!(refused("disk build --no-size").contains("does not take `--no-size`"));
+        assert!(refused("disk build --no-quiet=1").contains("`--no-quiet` takes no value"));
+        assert_eq!(
+            read("disk build --quiet --no-cache").unwrap(),
+            [
+                ("quiet".to_string(), "true".to_string()),
+                ("no-cache".to_string(), "true".to_string())
+            ]
+        );
+        assert_eq!(
+            read("disk build --no-quiet").unwrap(),
+            [("quiet".to_string(), "false".to_string())]
         );
     }
 
@@ -799,7 +1358,15 @@ mod tests {
                 "localhost/one:latest".to_string(),
             ),
         ];
-        let chosen = runner(&enabled, &enabled.plugin, build, &iso, None, "disk build").unwrap();
+        let chosen = runner(
+            &enabled,
+            &enabled.plugin,
+            build,
+            &iso,
+            &enabled.options,
+            "disk build",
+        )
+        .unwrap();
         assert_eq!(chosen.plugin.name, "iso");
         assert_eq!(
             chosen.values,
@@ -815,34 +1382,31 @@ mod tests {
         assert!(chosen
             .env
             .contains(&("OPT_ISO_SIZE".to_string(), "4G".to_string())));
-        let overridden = runner(
-            &enabled,
-            &enabled.plugin,
-            build,
-            &iso,
-            Some("live"),
-            "disk build",
-        )
-        .unwrap();
+        let live = [("iso".to_string(), "live".to_string())];
+        let overridden =
+            runner(&enabled, &enabled.plugin, build, &iso, &live, "disk build").unwrap();
         assert_eq!(overridden.plugin.name, "live");
-        let Err(refused) = runner(
-            &enabled,
-            &enabled.plugin,
-            build,
-            &iso,
-            Some("bootc"),
-            "disk build",
-        ) else {
-            panic!("`--backend` took a child that the option does not name");
+        let bootc = [("iso".to_string(), "bootc".to_string())];
+        let Err(refused) = runner(&enabled, &enabled.plugin, build, &iso, &bootc, "disk build")
+        else {
+            panic!("the option took a child that the parent does not hold");
         };
         assert!(
-            refused.message().contains("takes `iso` and `live`"),
+            refused
+                .message()
+                .contains("the backends that serve `disk build` here are `iso` and `live`"),
             "{}",
             refused.message()
         );
         let raw = [("type".to_string(), "raw".to_string())];
-        let Err(refused) = runner(&enabled, &enabled.plugin, build, &raw, None, "disk build")
-        else {
+        let Err(refused) = runner(
+            &enabled,
+            &enabled.plugin,
+            build,
+            &raw,
+            &enabled.options,
+            "disk build",
+        ) else {
             panic!("a backend ran for `raw`, which no node serves");
         };
         assert!(
@@ -850,6 +1414,37 @@ mod tests {
             "{}",
             refused.message()
         );
+    }
+
+    #[test]
+    fn a_node_whose_option_is_empty_serves_no_call_and_the_first_node_that_serves_runs() {
+        let mut enabled = disk();
+        let mut builder = option("builder", &[], &[]);
+        builder.default = vec![Value::Null];
+        enabled.plugin.options.push(builder);
+        enabled.plugin.commands[0].commands[0].selections.insert(
+            0,
+            Selection {
+                option: "builder".into(),
+                when: Vec::new(),
+                settings: vec![passes("type", "{type}"), passes("size", "{size}")],
+                span: crate::diag::Span::default(),
+            },
+        );
+        let build = &enabled.plugin.commands[0].commands[0];
+        let iso = [
+            ("type".to_string(), "iso".to_string()),
+            ("size".to_string(), "4G".to_string()),
+        ];
+        let unset = [("iso".to_string(), "iso".to_string())];
+        let chosen = runner(&enabled, &enabled.plugin, build, &iso, &unset, "disk build").unwrap();
+        assert_eq!(chosen.plugin.name, "iso");
+        let set = [
+            ("iso".to_string(), "iso".to_string()),
+            ("builder".to_string(), "live".to_string()),
+        ];
+        let chosen = runner(&enabled, &enabled.plugin, build, &iso, &set, "disk build").unwrap();
+        assert_eq!(chosen.plugin.name, "live");
     }
 
     #[test]
@@ -871,7 +1466,15 @@ mod tests {
             ("type".to_string(), "iso".to_string()),
             ("size".to_string(), "4G".to_string()),
         ];
-        let chosen = runner(&enabled, &enabled.plugin, build, &iso, None, "disk build").unwrap();
+        let chosen = runner(
+            &enabled,
+            &enabled.plugin,
+            build,
+            &iso,
+            &enabled.options,
+            "disk build",
+        )
+        .unwrap();
         assert!(chosen
             .values
             .contains(&("memory".to_string(), "2G".to_string())));
@@ -885,6 +1488,85 @@ mod tests {
         assert!(chosen
             .env
             .contains(&("KEPT".to_string(), "yes".to_string())));
+    }
+
+    #[test]
+    fn a_backend_that_refuses_a_value_names_the_backends_that_accept_it() {
+        let mut enabled = disk();
+        enabled.plugin.children[0].options[0] = option("type", &["qcow2"], &[]);
+        enabled.plugin.commands[0].commands[0].selections[0]
+            .when
+            .clear();
+        let build = &enabled.plugin.commands[0].commands[0];
+        let iso = [
+            ("type".to_string(), "iso".to_string()),
+            ("size".to_string(), "4G".to_string()),
+        ];
+        let Err(refused) = runner(
+            &enabled,
+            &enabled.plugin,
+            build,
+            &iso,
+            &enabled.options,
+            "disk build",
+        ) else {
+            panic!("backend `iso` ran for a type that it does not accept");
+        };
+        assert!(
+            refused.message().contains(
+                "does not accept `type` `iso`; the backends that accept it here are `live`"
+            ),
+            "{}",
+            refused.message()
+        );
+    }
+
+    #[test]
+    fn a_node_that_passes_an_option_at_null_leaves_the_backend_option_unset() {
+        let mut enabled = disk();
+        let mut user = option("user", &[], &[]);
+        user.default = vec![Value::Null];
+        enabled.plugin.options.push(user);
+        for selection in &mut enabled.plugin.commands[0].commands[0].selections {
+            selection.settings.push(passes("user", "{user}"));
+        }
+        for child in &mut enabled.plugin.children {
+            child.options.push(option("user", &[], &[]));
+        }
+        let build = &enabled.plugin.commands[0].commands[0];
+        let iso = [
+            ("type".to_string(), "iso".to_string()),
+            ("size".to_string(), "4G".to_string()),
+        ];
+        let chosen = runner(
+            &enabled,
+            &enabled.plugin,
+            build,
+            &iso,
+            &enabled.options,
+            "disk build",
+        )
+        .unwrap();
+        assert!(chosen.values.iter().all(|(name, _)| name != "user"));
+        assert!(chosen.env.iter().all(|(name, _)| name != "OPT_ISO_USER"));
+        let named = [
+            enabled.options.clone(),
+            vec![("user".to_string(), "ada".to_string())],
+        ]
+        .concat();
+        let iso_with_user = [iso.to_vec(), vec![("user".to_string(), "ada".to_string())]].concat();
+        let chosen = runner(
+            &enabled,
+            &enabled.plugin,
+            build,
+            &iso_with_user,
+            &named,
+            "disk build",
+        )
+        .unwrap();
+        assert!(chosen
+            .env
+            .contains(&("OPT_ISO_USER".to_string(), "ada".to_string())));
     }
 
     fn listing(name: &str) -> (std::path::PathBuf, List) {
@@ -918,25 +1600,131 @@ mod tests {
         assert_eq!(
             listed(&plugins),
             [(
-                "disk build [type] [--size <size>] [--quiet] [--backend <child>]".to_string(),
+                "disk build [type] [--size <size>] [--quiet]".to_string(),
                 "Builds a disk image".to_string()
             )]
         );
         let said = words("disk build --help");
         let found = find(&plugins, &said).unwrap();
         assert_eq!(
-            usage(&found),
-            "usage: buildc disk build [type] [--size <size>] [--quiet] [--backend <child>]\n\nBuilds a disk image\n\n  \
-             type     The disk format\n  --size   \n  --quiet  \n  --backend <child>  the backend that serves this call in place of \
-             the one that buildc.kdl sets\n\nplugin `disk` provides this command.\n"
+            usage(&found, &[]),
+            "usage: buildc disk build [type] [--size <size>] [--quiet]\n\nBuilds a disk image\n\n  \
+             type                 The disk format\n  --size               \n  --quiet, --no-quiet  \n\
+             \nplugin `disk` provides this command.\n"
         );
         let said = words("disk --help");
         let found = find(&plugins, &said).unwrap();
         assert_eq!(
-            usage(&found),
-            "usage: buildc disk\n\ncommands:\n  build [type] [--size <size>] [--quiet] [--backend <child>]  \
+            usage(&found, &[]),
+            "usage: buildc disk\n\ncommands:\n  build [type] [--size <size>] [--quiet]  \
              Builds a disk image\n\nplugin `disk` provides this command.\n"
         );
+    }
+
+    #[test]
+    fn the_usage_gathers_each_group_under_its_heading_and_names_the_backends_of_its_own_options() {
+        let mut enabled = disk();
+        let build = &mut enabled.plugin.commands[0].commands[0];
+        let grouped = |name: &str, ty: OptType, group: &str| {
+            let mut held = param(name, true, ty, &[]);
+            held.group = Some(group.into());
+            held
+        };
+        build.params.extend([
+            grouped("ram", OptType::String, "Machine"),
+            grouped("user", OptType::String, "Login"),
+            grouped("gpu", OptType::Bool, "Machine"),
+            grouped("password", OptType::Secret, "Login"),
+        ]);
+        enabled.plugin.env_names = vec![("password".into(), "VM_PASSWORD".into())];
+        let plugins = [enabled];
+        let said = words("disk build --help");
+        let found = find(&plugins, &said).unwrap();
+        let backends = [
+            (
+                "iso".to_string(),
+                vec!["iso".to_string(), "live".to_string()],
+            ),
+            ("boot".to_string(), vec!["qemu".to_string()]),
+        ];
+        let page = usage(&found, &backends);
+        let at = |text: &str| {
+            page.find(text)
+                .unwrap_or_else(|| panic!("{text} in {page}"))
+        };
+        assert!(at("  type") < at("  --size"));
+        assert!(at("  --size") < at("\nMachine:\n"));
+        assert!(at("\nMachine:\n") < at("  --ram"));
+        assert!(at("  --ram") < at("  --gpu, --no-gpu"));
+        assert!(at("  --gpu, --no-gpu") < at("\nLogin:\n"));
+        assert!(at("\nLogin:\n") < at("  --user"));
+        assert!(at("  --user") < at("  VM_PASSWORD"));
+        assert_eq!(page.matches("Machine:").count(), 1, "{page}");
+        assert!(
+            page.contains("backends that serve `iso`: iso, live"),
+            "{page}"
+        );
+        assert!(!page.contains("`boot`"), "{page}");
+        assert!(!page.contains("--password"), "{page}");
+    }
+
+    #[test]
+    fn a_flag_replaces_its_option_variable_and_a_backend_option_at_null_stays_unset() {
+        let mut enabled = disk();
+        enabled.env = vec![("OPT_ISO".into(), "iso".into())];
+        let mut extra = option("extra", &[], &[]);
+        extra.default = vec![Value::Null];
+        enabled.plugin.children[0].options.push(extra);
+        enabled.plugin.children[0]
+            .options
+            .push(option("level", &[], &["3"]));
+        let plugins = [enabled];
+        let said = words("disk build iso");
+        let found = find(&plugins, &said).unwrap();
+        let command = found.path[1];
+        let values = [
+            ("type".to_string(), "iso".to_string()),
+            ("size".to_string(), "4G".to_string()),
+        ];
+        let options = [("iso".to_string(), "iso".to_string())];
+        let run = runner(
+            found.enabled,
+            found.owner,
+            command,
+            &values,
+            &options,
+            "disk build",
+        )
+        .unwrap_or_else(|err| panic!("{}", err.message()));
+        let overridden = [("iso".to_string(), "live".to_string())];
+        let live = runner(
+            found.enabled,
+            found.owner,
+            command,
+            &values,
+            &overridden,
+            "disk build",
+        )
+        .unwrap_or_else(|err| panic!("{}", err.message()));
+
+        assert_eq!(run.plugin.name, "iso");
+        assert!(
+            !run.values.iter().any(|(name, _)| name == "extra"),
+            "{:?}",
+            run.values
+        );
+        assert!(
+            run.values.contains(&("level".to_string(), "3".to_string())),
+            "{:?}",
+            run.values
+        );
+        let iso: Vec<&(String, String)> = live
+            .env
+            .iter()
+            .filter(|(name, _)| name == "OPT_ISO")
+            .collect();
+        assert_eq!(iso, [&("OPT_ISO".to_string(), "live".to_string())]);
+        assert_eq!(live.plugin.name, "live");
     }
 
     #[test]
@@ -966,6 +1754,43 @@ mod tests {
         assert_eq!(parent.exec.as_deref(), Some("/bin/build"));
         assert_eq!(parent.args, words("disk build qcow2 --size=8G"));
         assert_eq!(parent.image, None);
+    }
+
+    #[test]
+    fn a_command_option_reaches_the_container_and_its_flag_overrides_it() {
+        let (root, list) = listing("command-option");
+        let mut alone = disk();
+        alone.plugin.children.clear();
+        let build = &mut alone.plugin.commands[0].commands[0];
+        build.selections.clear();
+        build.exec = Some("/bin/build".into());
+        let mut unset = option("note", &[], &[]);
+        unset.default = vec![Value::Null];
+        build.options = vec![option("label", &[], &["x"]), unset];
+        build
+            .params
+            .push(param("label", true, OptType::String, &[]));
+        build.params.push(param("note", true, OptType::String, &[]));
+        let plugins = [alone];
+        let env = |said: &str| {
+            let said = words(said);
+            let found = find(&plugins, &said).unwrap();
+            invocation(&root, &list, &found, &Prompt::silent())
+                .unwrap()
+                .env
+        };
+        let held = env("disk build qcow2");
+        let given = env("disk build qcow2 --label=y");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(
+            held.contains(&("OPT_LABEL".to_string(), "x".to_string())),
+            "{held:?}"
+        );
+        assert!(
+            given.contains(&("OPT_LABEL".to_string(), "y".to_string())),
+            "{given:?}"
+        );
+        assert!(!held.iter().any(|(name, _)| name == "OPT_NOTE"), "{held:?}");
     }
 
     #[test]
@@ -1145,6 +1970,75 @@ mod tests {
             answered(&quiet, &list, "disk build", &asks).unwrap(),
             "false"
         );
+    }
+
+    #[test]
+    fn a_chosen_file_whose_path_holds_a_colon_is_refused_before_the_mount() {
+        let root = crate::build::generated_fixture("invocation-colon");
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        std::fs::write(root.join("out/fedora:44.qcow2"), "").unwrap();
+        let (list, _) = List::load(&root);
+        let mut alone = disk();
+        alone.plugin.children.clear();
+        alone.plugin.commands[0].commands[0].selections.clear();
+        let mut image = param("image", false, OptType::String, &[]);
+        image.files = Some(crate::plugin::Files {
+            within: "out/".into(),
+            patterns: vec!["*.qcow2".into()],
+        });
+        alone.plugin.commands[0].commands[0].params.push(image);
+        let plugins = [alone];
+        let said = words("disk build raw out/fedora:44.qcow2");
+        let found = find(&plugins, &said).unwrap();
+        let call = invocation(&root, &list, &found, &Prompt::silent());
+        std::fs::remove_dir_all(&root).unwrap();
+        let Err(refused) = call else {
+            panic!("a path with a colon reached the mount");
+        };
+        assert!(
+            refused.message().contains("holds a colon"),
+            "{}",
+            refused.message()
+        );
+    }
+
+    #[test]
+    fn a_bool_flag_reaches_a_command_without_args_as_its_flag_or_its_negation() {
+        let root = crate::build::generated_fixture("invocation-bool");
+        let (list, _) = List::load(&root);
+        let mut alone = disk();
+        alone.plugin.children.clear();
+        alone.plugin.commands[0].commands[0].selections.clear();
+        alone.plugin.commands[0].commands[0].params.push(param(
+            "quiet",
+            true,
+            OptType::Bool,
+            &["true"],
+        ));
+        let plugins = [alone];
+        let args = |text: &str| {
+            let said = words(text);
+            let found = find(&plugins, &said).unwrap();
+            invocation(&root, &list, &found, &Prompt::silent())
+                .map(|call| call.args)
+                .unwrap_or_else(|err| panic!("{}", err.message()))
+        };
+        let negated = args("disk build raw --no-quiet");
+        let given = args("disk build raw --quiet");
+        let said = words("disk build raw --quiet");
+        let found = find(&plugins, &said).unwrap();
+        let values = invocation(&root, &list, &found, &Prompt::silent())
+            .map(|call| call.values)
+            .unwrap_or_else(|err| panic!("{}", err.message()));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(negated.contains(&"--no-quiet".to_string()), "{negated:?}");
+        assert!(!negated.contains(&"--quiet".to_string()), "{negated:?}");
+        assert!(given.contains(&"--quiet".to_string()), "{given:?}");
+        assert!(
+            values.contains(&("quiet".to_string(), "1".to_string())),
+            "{values:?}"
+        );
+        assert!(negated.contains(&"raw".to_string()), "{negated:?}");
     }
 
     #[test]

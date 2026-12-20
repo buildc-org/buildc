@@ -23,6 +23,7 @@ licence "Apache-2.0"
 | [`requires`](#requires) (optional,&nbsp;repeatable) | *list of strings* | Capabilities of other plugins that this plugin needs. |
 | [`private`](#private) (optional) |  | Marks a child plugin that only its parent reaches. |
 | [`option`](#option) (optional,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#option-fields)&nbsp;} | One value that `buildc.kdl` can set on the plugin. |
+| [`group`](#group) (optional,&nbsp;repeatable) | *string*, then optionally {&nbsp;[fields](#group-fields)&nbsp;} | Options that the command form and `--help` show under one heading. |
 | [`run`](#run) (optional) | {&nbsp;[fields](#run-fields)&nbsp;} | The image that the plugin runs in and the executable inside it. |
 | [`access`](#access) (optional) | optionally {&nbsp;[fields](#access-fields)&nbsp;} | What the container of the plugin gets. |
 | [`hooks`](#hooks) (optional) | optionally any of `check` or `generate` | The hooks that the plugin answers. |
@@ -119,18 +120,21 @@ private
 
 ## `option` (optional, unique)
 
-The value reaches the container as `OPT_<NAME>`. `<NAME>` is the option name in upper case with each dash as an underscore. An option of a child plugin reaches it as `OPT_<CHILD>_<NAME>`.
+The value reaches the container as `OPT_<NAME>`. `<NAME>` is the option name in upper case with each dash as an underscore. An option of a child plugin reaches the container as `OPT_<CHILD>_<NAME>`. Each command that reads the option takes it as a `--<name>` flag for one call. A `bool` option also gives `--no-<name>`.
 
 ```kdl
-option "timeout" type="string"
+option "timeout" type="string" {
+    default "60"
+}
 ```
 
 Accepts: *string*, then optionally {&nbsp;[fields](#option-fields)&nbsp;}
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `type=` (required) | `string` or `bool` or `list` | The type of the value. |
+| `type=` (required) | `string` or `bool` or `list` or `secret` | The type of the value. A `secret` option is masked in the command form. It is never a flag and never fills a `{<name>}` value. It declares `optional=#true`. |
 | `env=` (optional) | *string* | The variable that the container reads the value from, in place of `OPT_<NAME>`. A tool that reads its own variable then needs no wrapper. |
+| `optional=` (optional) | *boolean* | The option holds no value unless a setting or a flag gives one. An optional option declares no `default`. A `bool` option is never optional. |
 
 <a id="option-fields"></a>
 
@@ -139,6 +143,7 @@ Accepts: *string*, then optionally {&nbsp;[fields](#option-fields)&nbsp;}
 | [`description`](#option-description) (optional) | *string* | What the value sets. |
 | [`default`](#option-default) (optional) | *list of strings* | The value that the plugin takes when `buildc.kdl` sets none. |
 | [`choices`](#option-choices) (optional) | *list of strings* | The values that the option or the argument accepts. |
+| [`needs`](#option-needs) (optional) | *string* | The option that must hold a value before the command form takes this one. |
 
 <a id="option-description"></a>
 
@@ -158,7 +163,7 @@ Accepts: *string*
 
 ### `default` (optional)
 
-Every option that `buildc.kdl` can set declares one. A backend's option may omit it because the selection node of its parent passes the value.
+Every option that `buildc.kdl` can set declares a `default` or `optional=#true`. A backend's option may declare neither because the selection node of its parent passes the value.
 
 ```kdl
 option "timeout" type="string" {
@@ -181,6 +186,38 @@ option "timeout" type="string" {
 ```
 
 Accepts: *list of strings*
+
+<a id="option-needs"></a>
+
+### `needs` (optional)
+
+The command form shows the row as `not set` and takes no input until the named option has a value. `requires` names a capability. A dependency between two options uses `needs`.
+
+```kdl
+option "timeout" type="string" {
+    needs "user"
+}
+```
+
+Accepts: *string*
+
+<a id="group"></a>
+
+## `group` (optional, repeatable)
+
+A grouped option is the same option in every other respect and `buildc.kdl` sets it by its name alone. The command form shows the arguments first, then the options outside a group, then each group in the order the manifest declares them.
+
+```kdl
+group "Login"
+```
+
+Accepts: *string*, then optionally {&nbsp;[fields](#group-fields)&nbsp;}
+
+<a id="group-fields"></a>
+
+| Field | Accepts | Description |
+| --- | --- | --- |
+| [`option`](#option) (optional,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#option-fields)&nbsp;} | One value that `buildc.kdl` can set on the plugin. |
 
 <a id="run"></a>
 
@@ -263,7 +300,7 @@ run {
 
 ## `access` (optional)
 
-The container gets each entry here and nothing else. Without an entry it runs rootless with a read-only root, no capabilities and no network. An entry belongs to the plugin that declares it. A repository that enables only rootless child plugins grants no root.
+The container gets each entry here and nothing else. Without an entry it runs rootless with a read-only root, no capabilities and no network. An entry belongs to the plugin that declares it. A repository that enables only rootless child plugins grants no root. `reads`, `writes`, `display` and `image-store` run the container without SELinux label separation.
 
 ```kdl
 access
@@ -276,14 +313,15 @@ Accepts: optionally {&nbsp;[fields](#access-fields)&nbsp;}
 | Field | Accepts | Description |
 | --- | --- | --- |
 | [`network`](#access-network) (optional) | optionally a *list of strings* | The network. |
+| [`port`](#access-port) (optional) | *list of strings* | Ports of the container that the host reaches. |
 | [`reads`](#access-reads) (optional) | *list of strings* | Repository paths that the container reads. |
 | [`writes`](#access-writes) (optional) | *list of strings* | Repository paths that the container writes. |
 | [`image-store`](#access-image-store) (optional) |  | The local container images. |
 | [`kvm`](#access-kvm) (optional) |  | Hardware virtualisation through `/dev/kvm`. |
 | [`display`](#access-display) (optional) |  | A window on the user's display. |
 | [`root`](#access-root) (optional) |  | Rootful podman. |
-| [`privileged`](#access-privileged) (optional) |  | Every device of the host and none of the limits of the container. |
-| [`secret`](#access-secret) (optional) | *list of strings* | The secrets that the container reads, by name. |
+| [`privileged`](#access-privileged) (optional) |  | Every device of the host, its process namespace, a writable root and none of the limits of the container. |
+| [`secret`](#access-secret) (optional,&nbsp;repeatable) | *list of strings* | The secrets that the container reads, by name. |
 
 <a id="access-network"></a>
 
@@ -298,6 +336,20 @@ access {
 ```
 
 Accepts: optionally a *list of strings*
+
+<a id="access-port"></a>
+
+### `port` (optional)
+
+`buildc` publishes each container port `<n>` on a free port of the host's `127.0.0.1` and passes that host port as `PORT_<n>`. Publishing needs a network namespace. The container then also reaches the network.
+
+```kdl
+access {
+    port "2222"
+}
+```
+
+Accepts: *list of strings*
 
 <a id="access-reads"></a>
 
@@ -379,7 +431,7 @@ access {
 
 ### `privileged` (optional)
 
-Every device of the host and none of the limits of the container.
+Every device of the host, its process namespace, a writable root and none of the limits of the container.
 
 ```kdl
 access {
@@ -389,7 +441,7 @@ access {
 
 <a id="access-secret"></a>
 
-### `secret` (optional)
+### `secret` (optional, repeatable)
 
 The secrets that the container reads, by name.
 
@@ -400,6 +452,10 @@ access {
 ```
 
 Accepts: *list of strings*
+
+| Property | Accepts | Description |
+| --- | --- | --- |
+| `optional=` (optional) | *boolean* | Whether the plugin runs when the environment of buildc does not set the secret. |
 
 <a id="hooks"></a>
 
@@ -455,7 +511,8 @@ Accepts: *string*, then optionally {&nbsp;[fields](#commands-command-fields)&nbs
 | --- | --- | --- |
 | [`description`](#commands-command-description) (optional) | *string* | The help line of the command. |
 | [`args`](#commands-command-args) (optional) | {&nbsp;[fields](#commands-command-args-fields)&nbsp;} | The positional arguments of the command, in the order that the user gives them. |
-| [`flags`](#commands-command-flags) (optional) | {&nbsp;[fields](#commands-command-flags-fields)&nbsp;} | The named arguments of the command, each given as `--<name>`. |
+| [`option`](#commands-command-option) (optional,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#commands-command-option-fields)&nbsp;} | One value that a call of the command sets with its flag. |
+| [`group`](#commands-command-group) (optional,&nbsp;repeatable) | *string*, then optionally {&nbsp;[fields](#commands-command-group-fields)&nbsp;} | Options of the command that the command form and `--help` show under one heading. |
 | [`command`](#commands-command-command) (optional,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#commands-command-command-fields)&nbsp;} | A subcommand of the command. |
 | [`<name>`](#commands-command-name) (optional,&nbsp;repeatable) |  | A node whose name is one `{<option>}` segment runs the backend child that the option names. |
 
@@ -479,7 +536,7 @@ Accepts: *string*
 
 #### `args` (optional)
 
-If `run` names no `args`, then the executable takes the words of the command, then each argument in the order of `args`, then each flag in the order of `flags` as `--<name>=<value>`.
+If `run` names no `args`, then the executable takes the words of the command, then each argument in the order of `args`, then each flag as `--<name>=<value>`.
 
 ```kdl
 commands {
@@ -520,7 +577,8 @@ Accepts: optionally {&nbsp;[fields](#commands-command-args-name-fields)&nbsp;}
 | Property | Accepts | Description |
 | --- | --- | --- |
 | `type=` (optional) | `string` or `bool` or `list` | The type of the value. A value with no `type` is a `string`. |
-| `from=` (optional) | `builds` | Where the accepted values come from. `builds` offers the builds that `buildc.kdl` declares. |
+| `from=` (optional) | `builds` or `files` | Where the accepted values come from. `builds` offers the builds that `buildc.kdl` declares. `files` offers the files under `in` whose names fit `match`. The container reads the chosen file read-only at `/files/<name>/<file name>`. The argument's value is that path. |
+| `in=` (optional) | *string* | The repository folder that a `files` value searches. It may read an option's value, as `in="{dir}"` reads option `dir`. |
 
 <a id="commands-command-args-name-fields"></a>
 
@@ -529,6 +587,7 @@ Accepts: optionally {&nbsp;[fields](#commands-command-args-name-fields)&nbsp;}
 | [`description`](#option-description) (optional) | *string* | What the value sets. |
 | [`default`](#commands-command-args-name-default) (optional) | *list of strings* | The value that the command takes when the user gives none. |
 | [`choices`](#option-choices) (optional) | *list of strings* | The values that the option or the argument accepts. |
+| [`match`](#commands-command-args-name-match) (optional) | *list of strings* | The file names that a `files` value accepts. |
 
 <a id="commands-command-args-name-default"></a>
 
@@ -550,29 +609,98 @@ commands {
 
 Accepts: *list of strings*
 
-<a id="commands-command-flags"></a>
+<a id="commands-command-args-name-match"></a>
 
-#### `flags` (optional)
+###### `match` (optional)
 
-The named arguments of the command, each given as `--<name>`.
+`*` stands for any run of characters in a file name.
 
 ```kdl
 commands {
     command "example" {
-        flags {
-            size
+        args {
+            type {
+                match "*.qcow2" "*.raw"
+            }
         }
     }
 }
 ```
 
-Accepts: {&nbsp;[fields](#commands-command-flags-fields)&nbsp;}
+Accepts: *list of strings*
 
-<a id="commands-command-flags-fields"></a>
+<a id="commands-command-option"></a>
+
+#### `option` (optional, unique)
+
+The option is a flag of the command and of the commands nested in it. `buildc.kdl` cannot set it. The value reaches the container as `OPT_<NAME>`, as a plugin option's does.
+
+```kdl
+commands {
+    command "example" {
+        option "builder" type="string" {
+            default "60"
+        }
+    }
+}
+```
+
+Accepts: *string*, then optionally {&nbsp;[fields](#commands-command-option-fields)&nbsp;}
+
+| Property | Accepts | Description |
+| --- | --- | --- |
+| `type=` (required) | `string` or `bool` or `list` or `secret` | The type of the value. A `secret` option is masked in the command form. It is never a flag and never fills a `{<name>}` value. It declares `optional=#true`. |
+| `env=` (optional) | *string* | The variable that the container reads the value from, in place of `OPT_<NAME>`. A tool that reads its own variable then needs no wrapper. |
+| `optional=` (optional) | *boolean* | The option holds no value unless a setting or a flag gives one. An optional option declares no `default`. A `bool` option is never optional. |
+
+<a id="commands-command-option-fields"></a>
 
 | Field | Accepts | Description |
 | --- | --- | --- |
-| [`<name>`](#commands-command-args-name) (optional) | optionally {&nbsp;[fields](#commands-command-args-name-fields)&nbsp;} | One value of the command, named by its node. |
+| [`description`](#option-description) (optional) | *string* | What the value sets. |
+| [`default`](#commands-command-option-default) (optional) | *list of strings* | The value that the command takes when the call gives no flag. |
+| [`choices`](#option-choices) (optional) | *list of strings* | The values that the option or the argument accepts. |
+| [`needs`](#option-needs) (optional) | *string* | The option that must hold a value before the command form takes this one. |
+
+<a id="commands-command-option-default"></a>
+
+##### `default` (optional)
+
+The value that the command takes when the call gives no flag.
+
+```kdl
+commands {
+    command "example" {
+        option "builder" type="string" {
+            default "60"
+        }
+    }
+}
+```
+
+Accepts: *list of strings*
+
+<a id="commands-command-group"></a>
+
+#### `group` (optional, repeatable)
+
+A grouped option is the same option in every other respect.
+
+```kdl
+commands {
+    command "example" {
+        group "Disk"
+    }
+}
+```
+
+Accepts: *string*, then optionally {&nbsp;[fields](#commands-command-group-fields)&nbsp;}
+
+<a id="commands-command-group-fields"></a>
+
+| Field | Accepts | Description |
+| --- | --- | --- |
+| [`option`](#commands-command-option) (optional,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#commands-command-option-fields)&nbsp;} | One value that a call of the command sets with its flag. |
 
 <a id="commands-command-command"></a>
 
@@ -600,7 +728,8 @@ Accepts: *string*, then optionally {&nbsp;[fields](#commands-command-command-fie
 | --- | --- | --- |
 | [`description`](#commands-command-description) (optional) | *string* | The help line of the command. |
 | [`args`](#commands-command-args) (optional) | {&nbsp;[fields](#commands-command-args-fields)&nbsp;} | The positional arguments of the command, in the order that the user gives them. |
-| [`flags`](#commands-command-flags) (optional) | {&nbsp;[fields](#commands-command-flags-fields)&nbsp;} | The named arguments of the command, each given as `--<name>`. |
+| [`option`](#commands-command-option) (optional,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#commands-command-option-fields)&nbsp;} | One value that a call of the command sets with its flag. |
+| [`group`](#commands-command-group) (optional,&nbsp;repeatable) | *string*, then optionally {&nbsp;[fields](#commands-command-group-fields)&nbsp;} | Options of the command that the command form and `--help` show under one heading. |
 | [`command`](#commands-command-command-command) (optional,&nbsp;unique) | *string* | A subcommand of the subcommand. It holds the nodes of a subcommand. |
 | [`<name>`](#commands-command-name) (optional,&nbsp;repeatable) |  | A node whose name is one `{<option>}` segment runs the backend child that the option names. |
 
@@ -626,7 +755,7 @@ Accepts: *string*
 
 #### `<name>` (optional, repeatable)
 
-The parent option names the child for this call. `buildc.kdl` sets the option. `--backend=<child>` sets it for one call. A property names an argument of the command and the value that a call gives it for the node to serve the call. A node with no property serves every call of its command. Each child node in the block sets an option of the backend child. A value may read an argument or flag of the command, `{target-image}`, `{filesystem}` and `{bootloader}`.
+The parent option names the child for this call. `buildc.kdl` sets the option and its flag sets it for one call. A property names an argument of the command and the value that a call gives it for the node to serve the call. A node with no property serves every call of its command. A node whose option holds no value serves no call. The first node in declaration order that serves a call runs. Each child node in the block sets an option of the backend child. A value may read an argument or flag of the command, `{target-image}`, `{filesystem}`, `{bootloader}` and `{composefs}`.
 
 ```kdl
 commands {
@@ -639,4 +768,4 @@ commands {
 > [!NOTE]
 > A backend child declares no `hooks`, and `buildc.kdl` neither names it nor sets its options.
 >
-> `buildc check` refuses two nodes that one call can meet, an option value that names no child folder, and a value that a backend's option does not accept.
+> `buildc check` refuses two nodes that one call can meet unless the earlier node's option is optional. It also refuses an option value that names no child folder and a value that a backend's option does not accept.

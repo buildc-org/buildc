@@ -33,10 +33,10 @@ source: tests/golden/harness.rs
   x `generated/snapshot.json` is not what this repository generates
    ,-[generated/snapshot.json:2:1]
  1 | {
- 2 |   "root": "1aa58edd9688c341dfcd636099db9f7f7ea038e07ce442133d989bd59280c05c",
+ 2 |   "root": "9802602935a934c16cc35a2cefd78a1e62c4ed47daec3ab850f8c50f778f4ae9",
    : ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   :                                       `-- generated:   "root": "33dac35ffd635be217cfba1803c1c66daa474b459617dc20522b48609ee7e896",
- 3 |   "files": 26
+   :                                       `-- generated:   "root": "38911c272e81af0114e91574711a4fc06085b5a04d6e0247f36e68fa42fc4a21",
+ 3 |   "files": 19
    `----
   help: run `buildc generate` and commit what it writes
 
@@ -53,6 +53,6 @@ source: tests/golden/harness.rs
 ==== and generated again
 smoke-test.yml is gone
 ==== never generated
-  x 26 generated files are not there
-  help: run `buildc generate` and commit what it writes; it writes all 26 of
+  x 19 generated files are not there
+  help: run `buildc generate` and commit what it writes; it writes all 19 of
         them

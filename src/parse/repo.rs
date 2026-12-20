@@ -369,10 +369,10 @@ pub const REPO: Node = Node::new("repo",
             .about("`local` holds the libraries that the user edits in place, and `remote` holds \
                 the libraries that buildc reads at a commit. Each child of a block is one library, \
                 named by its node. Declaring a library makes its components available, and a build \
-                uses one only when the repository names it. If no `local` block is declared, then \
-                the repository root is the local library. If a `local` block is declared, then \
-                buildc reads the repository's own components only through a local library whose \
-                source is `.`.")
+                uses one only when the repository names it. Without a `libraries` node, the \
+                repository root is the only library. Once `libraries` declares a library, buildc \
+                reads the repository's own components only through a local library whose source \
+                is `.`.")
             .scaffolds(&["local", "remote"])
             .example("default=\"stable\"")
             .once("a second block would split one set of libraries in two")
@@ -816,10 +816,10 @@ impl List {
         names.sort();
 
         let mut strays = Vec::new();
-        for name in names
-            .iter()
-            .filter(|name| *name != crate::provenance::repo_lock::FILE)
-        {
+        // A plugin folder may also be the repository that builds the plugin's image. Its `plugin.kdl` then sits at the repository root and no build reads it.
+        for name in names.iter().filter(|name| {
+            *name != crate::provenance::repo_lock::FILE && *name != layout::PLUGIN_FILE
+        }) {
             if name != layout::REPO_FILE {
                 strays.push(name);
                 continue;

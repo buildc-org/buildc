@@ -8,18 +8,26 @@ pub struct Why<'a> {
     enabled: &'a Enabled,
     root_library: Option<&'a str>,
     host: super::Confinement,
+    backends: Vec<(String, Vec<String>)>,
 }
 
-pub fn of<'a>(
-    plugins: &'a [Enabled],
-    name: &str,
-    root_library: Option<&'a str>,
-) -> Option<Why<'a>> {
-    let enabled = plugins.iter().find(|enabled| enabled.plugin.name == name)?;
+pub fn of<'a>(list: &'a crate::model::image::List, name: &str) -> Option<Why<'a>> {
+    let enabled = list
+        .plugins
+        .iter()
+        .find(|enabled| enabled.plugin.name == name)?;
     Some(Why {
         enabled,
-        root_library,
+        root_library: list.root_library.as_deref(),
         host: super::Confinement::of_host(),
+        backends: super::backends_by_option(
+            &enabled.plugin,
+            &enabled.foreign_backends,
+            enabled.library.as_deref(),
+            &list.resolver,
+            list.schema_version,
+            &list.repo_src,
+        ),
     })
 }
 
@@ -97,6 +105,12 @@ impl Why<'_> {
         if !plugin.children.is_empty() {
             out.push(Part::Heading("Children".into()));
             out.push(Part::Text(self.roles().join(", ")));
+        }
+        if !self.backends.is_empty() {
+            out.push(Part::Heading("Backends by option".into()));
+            for (option, found) in &self.backends {
+                out.push(Part::Text(format!("`{option}`: {}", found.join(", "))));
+            }
         }
         out
     }
@@ -186,6 +200,7 @@ mod tests {
             active: Vec::new(),
             child_options: Vec::new(),
             unagreed: Vec::new(),
+            foreign_backends: Vec::new(),
         }
     }
 
@@ -204,6 +219,7 @@ mod tests {
                 selinux: true,
                 apparmor: false,
             },
+            backends: Vec::new(),
         };
         let said = why.markdown();
         assert!(
@@ -211,7 +227,7 @@ mod tests {
             "{said}"
         );
         assert!(
-            said.contains("| probe/qemu | display | opens a window on the display of the user |"),
+            said.contains("| probe.qemu | display | opens a window on the display of the user |"),
             "{said}"
         );
         assert!(
@@ -240,6 +256,7 @@ mod tests {
             enabled: &enabled,
             root_library: None,
             host: crate::plugin::Confinement::default(),
+            backends: Vec::new(),
         };
         let said = why.markdown();
         assert!(
@@ -257,6 +274,7 @@ mod tests {
             enabled: &agreed,
             root_library: None,
             host: crate::plugin::Confinement::default(),
+            backends: Vec::new(),
         };
         assert!(!local.markdown().contains("records no agreement"));
     }

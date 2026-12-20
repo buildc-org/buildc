@@ -424,8 +424,7 @@ fn why_report(command: Command, list: &List, given: Option<&str>, issues: &mut I
         return Report::default();
     };
     if let Some(name) = given.strip_prefix(crate::plugin::why::PREFIX) {
-        let Some(why) = crate::plugin::why::of(&list.plugins, name, list.root_library.as_deref())
-        else {
+        let Some(why) = crate::plugin::why::of(list, name) else {
             let enabled: Vec<String> = list
                 .plugins
                 .iter()

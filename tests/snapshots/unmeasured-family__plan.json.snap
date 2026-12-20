@@ -30,9 +30,10 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": false,
       "allows": [],
-      "layout": {
+      "install": {
         "filesystem": "btrfs",
-        "bootloader": "systemd"
+        "bootloader": "systemd",
+        "composefs": true
       },
       "base": {
         "path": "base-image/arch-bootc-latest",
@@ -126,6 +127,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [],
           "verify_exceptions": [],
           "assets": [],

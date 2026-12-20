@@ -30,9 +30,10 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": false,
       "allows": [],
-      "layout": {
+      "install": {
         "filesystem": "btrfs",
-        "bootloader": "systemd"
+        "bootloader": "systemd",
+        "composefs": true
       },
       "base": {
         "path": "base-image/debian-forky-debian",
@@ -258,6 +259,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [],
           "verify_exceptions": [],
           "assets": [],
@@ -308,9 +314,10 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": false,
       "allows": [],
-      "layout": {
-        "filesystem": "",
-        "bootloader": "grub2"
+      "install": {
+        "filesystem": "ext4",
+        "bootloader": "grub2",
+        "composefs": true
       },
       "base": {
         "path": "base-image/debian-forky",
@@ -606,6 +613,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [],
           "verify_exceptions": [],
           "assets": [],
@@ -656,9 +668,10 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": false,
       "allows": [],
-      "layout": {
-        "filesystem": "",
-        "bootloader": "grub2"
+      "install": {
+        "filesystem": "ext4",
+        "bootloader": "grub2",
+        "composefs": true
       },
       "base": {
         "path": "base-image/ubuntu-26-04",
@@ -884,6 +897,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [],
           "verify_exceptions": [],
           "assets": [],

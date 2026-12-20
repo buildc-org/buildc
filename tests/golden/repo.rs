@@ -620,7 +620,7 @@ repo_cases! {
     edited_copy => "edited-copy",
     enforced => "enforced",
     future_schema => "future-schema",
-    media_recipe => "media-recipe",
+    install_recipe => "install-recipe",
     minimal => "minimal",
     multi_image => "multi-image",
     network => "network",
@@ -689,7 +689,7 @@ fn init() {
         !init.join("lib").exists(),
         "lib is generated; it must not land in the editable scaffold"
     );
-    for script in ["buildc.sh", "lint.sh", "vm.sh", "media.sh"] {
+    for script in ["buildc.sh", "lint.sh"] {
         assert!(
             !init.join("scripts").join(script).exists(),
             "{script} is generated; it must not land in the editable scaffold"

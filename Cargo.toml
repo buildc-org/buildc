@@ -16,7 +16,7 @@ libc = "0.2"
 miette = { version = "7.6.0", features = ["fancy"] }
 quick-xml = "0.42.0"
 tempfile = { version = "3.27.0", optional = true }
-common = { git = "https://github.com/buildc-org/common", rev = "7a3ef203e9ad28763fe65efba1e4e4a1446b4a00" }
+common = { git = "https://github.com/buildc-org/common", rev = "65cc62e8ac8c9d82108f18a028c6755ed8634195" }
 
 [lints.clippy]
 allow_attributes = "deny"
@@ -50,5 +50,5 @@ codegen-units = 1
 [dev-dependencies]
 clap-markdown = "0.1.5"
 # The rev matches the `common` dependency, so the tests and the tool share one crate.
-common = { git = "https://github.com/buildc-org/common", rev = "7a3ef203e9ad28763fe65efba1e4e4a1446b4a00", features = ["test-support"] }
+common = { git = "https://github.com/buildc-org/common", rev = "65cc62e8ac8c9d82108f18a028c6755ed8634195", features = ["test-support"] }
 insta = { version = "1.49.0", default-features = false, features = ["filters"] }

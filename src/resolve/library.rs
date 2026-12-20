@@ -36,9 +36,14 @@ impl Follow {
     }
 
     pub(crate) fn plugin(&self, name: &str) -> bool {
+        // The lock names a backend from another library by its path under the plugin.
+        let under = |plugin: &str| {
+            name.strip_prefix(plugin)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
         match self {
-            Self::Everything { held_back } => !held_back.iter().any(|held| held == name),
-            Self::Plugin(followed) => followed == name,
+            Self::Everything { held_back } => !held_back.iter().any(|held| under(held)),
+            Self::Plugin(followed) => under(followed),
             Self::Nothing | Self::Component(_) => false,
         }
     }
@@ -402,9 +407,11 @@ impl Libraries {
             .chain(self.declared.iter().map(|shelf| Some(shelf.name.as_str())))
             .filter(|library| holds(*library))
             .collect();
-        let default = self.default.as_ref().map(Option::as_deref);
-        match holders.as_slice() {
-            [] => Err(Unresolved::Absent {
+        match (
+            holders.as_slice(),
+            self.serving(&holders, |library| *library),
+        ) {
+            ([], _) => Err(Unresolved::Absent {
                 library: None,
                 unread: self
                     .declared
@@ -413,9 +420,8 @@ impl Libraries {
                     .map(|shelf| shelf.name.clone())
                     .collect(),
             }),
-            [only] => Ok(*only),
-            _ if default.is_some_and(|default| holders.contains(&default)) => Ok(default.flatten()),
-            many => Err(Unresolved::Ambiguous(
+            (_, Some(at)) => Ok(holders[at]),
+            (many, None) => Err(Unresolved::Ambiguous(
                 many.iter()
                     .map(|library| library.map(str::to_string))
                     .collect(),
@@ -433,6 +439,21 @@ impl Libraries {
 
     pub fn own_library(&self) -> &str {
         own_library(self.root_library.as_deref())
+    }
+
+    /// One holder serves. Of several holders the default library serves. If no holder is the default library, none serves.
+    pub(crate) fn serving<T>(
+        &self,
+        holders: &[T],
+        library: impl Fn(&T) -> Option<&str>,
+    ) -> Option<usize> {
+        let default = self.default.as_ref().map(Option::as_deref);
+        match holders {
+            [_] => Some(0),
+            _ => holders
+                .iter()
+                .position(|holder| default == Some(library(holder))),
+        }
     }
 
     /// The own library of the repository reads as None.
@@ -573,6 +594,32 @@ impl Libraries {
                 ))
             }))
             .collect()
+    }
+
+    pub fn plugin_children(&self, parent: &str) -> Vec<(Option<String>, String, PathBuf)> {
+        let mut out = Vec::new();
+        for (library, folder) in self.folders(&PLUGIN) {
+            let Ok(entries) = std::fs::read_dir(folder.join(parent)) else {
+                continue;
+            };
+            let mut found: Vec<(String, PathBuf)> = entries
+                .flatten()
+                .filter(|entry| entry.path().join(layout::PLUGIN_FILE).is_file())
+                .map(|entry| {
+                    (
+                        entry.file_name().to_string_lossy().into_owned(),
+                        entry.path(),
+                    )
+                })
+                .collect();
+            found.sort();
+            out.extend(
+                found
+                    .into_iter()
+                    .map(|(name, dir)| (library.clone(), name, dir)),
+            );
+        }
+        out
     }
 
     pub fn plugin_manifests(
@@ -790,29 +837,29 @@ pub fn unread_folders(
     }
     let folders: Vec<String> = [
         layout::components(root),
-        root.join("workflows"),
-        root.join("plugins"),
+        layout::plugins(root),
+        layout::pipelines(root),
     ]
     .iter()
-    .filter(|folder| folder.is_dir())
+    // A `library` node may name the repository root as a folder.
+    .filter(|folder| folder.is_dir() && folder.as_path() != root)
     .map(|folder| format!("`{}/`", layout::under(root, folder).display()))
     .collect();
     if folders.is_empty() {
         return None;
     }
     Some(format!(
-        "{} {} in no library, because `libraries` declares a `local` library and none has the \
-         source `.`; add `{} {{ source \".\" }}` under `local` to read {}",
+        "{} {} in no declared library; declare the library that holds {} under `local` in \
+         `libraries`, as `{} {{ source \".\" }}` does for the repository root",
         crate::said(&folders),
         if folders.len() == 1 { "is" } else { "are" },
-        layout::ROOT_LIBRARY,
         if folders.len() == 1 { "it" } else { "them" },
+        layout::ROOT_LIBRARY,
     ))
 }
 
-/// A repository that declares no local library reads its own root as its local library.
 pub fn reads_own(libraries: &[Collection], root_library: Option<&str>) -> bool {
-    root_library.is_some() || libraries.iter().all(|library| library.pin().is_some())
+    root_library.is_some() || libraries.is_empty()
 }
 
 fn tree(root: &Path, library: &Collection) -> Option<PathBuf> {
@@ -869,20 +916,34 @@ mod tests {
         assert_eq!(unread_folders(&root, &[], None), None);
         assert_eq!(unread_folders(&root, &[], Some("example-library")), None);
         let said = unread_folders(&root, &tools, None).expect("the root folder is unread");
-        assert!(said.starts_with("`components/` is in no library"), "{said}");
         assert!(
-            said.ends_with("add `local-library { source \".\" }` under `local` to read it"),
+            said.starts_with("`components/` is in no declared library"),
+            "{said}"
+        );
+        assert!(
+            said.ends_with("as `local-library { source \".\" }` does for the repository root"),
             "{said}"
         );
         std::fs::create_dir_all(root.join("plugins")).unwrap();
         let said = unread_folders(&root, &tools, None).unwrap();
         assert!(
-            said.starts_with("`components/` and `plugins/` are in no library"),
+            said.starts_with("`components/` and `plugins/` are in no declared library"),
             "{said}"
         );
         std::fs::remove_dir_all(root.join("components")).unwrap();
         std::fs::remove_dir_all(root.join("plugins")).unwrap();
         assert_eq!(unread_folders(&root, &tools, None), None);
+        crate::init::put(
+            &root.join(layout::REPO_FILE),
+            "name \"Example\"\nlibrary {\n    components \"desktop\"\n}\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("desktop")).unwrap();
+        let said = unread_folders(&root, &tools, None).unwrap();
+        assert!(
+            said.starts_with("`desktop/` is in no declared library"),
+            "{said}"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 

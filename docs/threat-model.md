@@ -128,6 +128,7 @@ and `buildc` edits it in place. A `remote` library is a Git repository that
 - A plugin comes from a library, the same as a component, and runs only when `buildc.kdl` enables it.
 - buildc locks a remote plugin in `buildc.lock.kdl` by its library's commit, a hash of its directory and its image digest (`src/provenance/repo_lock.rs`). A plugin image named by a tag runs at the digest the lock records.
 - A remote plugin runs nothing until the lock records the user's agreement to each access entry its manifest asks for (`src/plugin/mod.rs` `Enabled::agreed`). See [Libraries](#libraries) for which commands record that agreement.
+- A backend that another library holds for a plugin has a lock entry of its own. The entry records the library's commit, the directory's hash, the image digest and the access the user agreed to. `buildc update` compares the backend's access with that entry whatever the parent's origin. It shows each change before it moves the backend (`src/plugin/add.rs` `agree_moved`). A backend resolves its library as a component path does. If one library holds it, that library serves it. If several do, the default library serves it. Otherwise the setting or the child node must name the library with `library=`. Without that `library=`, buildc refuses the backend (`src/plugin/mod.rs` `foreign_holder`).
 - buildc refuses a plugin image name that starts with `-`. This stops a manifest from passing a flag to the container tool (`src/parse/plugin.rs` `referenced`).
 
 **The container**
@@ -136,9 +137,10 @@ and `buildc` edits it in place. A `remote` library is a Git repository that
 - An `init` plugin runs systemd as the first process and gets a writable root and the container tool's default capabilities because the system bus needs them.
 - An `image-store` plugin keeps the default capabilities because a container tool inside the container needs them to use the image store.
 - `network` grants the whole network and buildc cannot limit a plugin to named hosts. This is an accepted risk (see *Accepted risks* below).
+- `port` publishes each declared port on `127.0.0.1` alone, so only the host reaches it. Publishing needs a network namespace, so a `port` plugin also reaches the whole network as `network` does (`src/plugin/container.rs` `run_argv`).
 - `kvm` adds `/dev/kvm`. Some hosts grant `/dev/kvm` to the `kvm` group alone and a rootless container drops the user's supplementary groups. Under podman, buildc keeps those groups because such a host still needs them to open `/dev/kvm` for the plugin.
 - `display` mounts the user's Wayland socket alone.
-- `privileged` runs the container with `--privileged` and reaches every device of the host. `add plugin` tells the user so in one line.
+- `privileged` runs the container with `--privileged`, a writable root, the host's process namespace and the host's `/dev`. It reaches every device of the host. `bootc install` needs all three to write a disk. `add plugin` tells the user so in one line. `buildc check` refuses `privileged` beside `run { init }` because systemd cannot start as the first process in the host's process namespace.
 - `root` runs the container under rootful podman and buildc asks for the grant through `pkexec` in a desktop session and `sudo` otherwise (`src/plugin/container.rs` `call`). A `root` plugin that writes repository paths gets `CAP_DAC_OVERRIDE` alone. This capability reaches only its declared `writes` mounts.
 - A secret reaches the container through a private environment file and never through the container tool's argument list because every user of the host can read that list (`src/plugin/container.rs` `secrets`).
 - Under docker, buildc refuses `init`, `root`, `image-store`, `privileged` and `{target-image}` because only podman was measured to grant them (`src/plugin/container.rs` `run_argv`).
@@ -149,12 +151,14 @@ and `buildc` edits it in place. A `remote` library is a Git repository that
 - buildc refuses a declared path that leads outside the repository after links resolve. It also refuses the repository root itself and a path into `.git`.
 - buildc refuses a `writes` path that holds a `.git` entry or overlaps a git submodule because a plugin that writes there could redirect a git directory.
 - The plan file that a plugin command reads passes the same check. A plan file that links out of the repository is refused.
+- A file argument mounts the one file that the user chose, read-only, at `/files/<argument>/<file name>`. buildc resolves its links before the mount (`src/plugin/command.rs` `invocation`).
 - A hook sees its paths read-only. buildc writes the files that the hook returns and refuses a file outside the hook's `writes` paths after links resolve (`src/plugin/hook.rs`).
 
 **SELinux and AppArmor**
 
 - On an SELinux host, a plugin container keeps label separation unless it declares `reads`, `writes`, `display` or `image-store`. SELinux refuses those four mounts to a confined container. buildc turns label separation off for that container alone (`src/plugin/mod.rs` `selinux_refuses`).
-- A container that keeps label separation reads the plan file through a `:z` mount. This relabels that one file for good. The plan file lies inside the repository or in a private folder of buildc.
+- A container that keeps label separation reads the plan file and a chosen repository file through `:z` mounts. Each relabel lasts. The plan file lies inside the repository or in a private folder of buildc.
+- A chosen file outside the repository would be relabelled outside it. buildc asks the user whether to run that container without label separation instead. The question defaults to no, and without a terminal buildc refuses the file (`src/plugin/command.rs` `outside_confinement`). A host without SELinux has no separation to drop and mounts the file without asking.
 - A `root` plugin that declares `image-store` runs AppArmor-unconfined because the AppArmor profile of Debian and Ubuntu stops a container tool inside the container (`src/plugin/mod.rs` `apparmor_refuses`).
 - `add plugin`, `buildc update` and `buildc why plugin:<name>` show the user a `selinux off` or `apparmor off` row for each container that loses that confinement on the current host. The runner and the shown row read the same rule. The two never disagree.
 - The lock does not record those rows. The agreement therefore stays the same on every host.
@@ -229,10 +233,6 @@ fetches while its layer builds.
   its SELinux confinement with no `--privileged`. It mounts the build's own
   copy of the `buildc` binary read-only with `z`, which relabels that one file
   (`src/build.rs` `validate_argv`).
-- The local VM and media scripts run outside the pinned workflow path.
-  `assets/scripts/vm.sh` runs `bootc-image-builder:latest` and an untagged
-  `qemux/qemu` image with `--privileged --pull=newer`, so a moved tag runs as
-  root on the user's machine. `BIB_IMAGE` replaces the builder image.
 
 ### The registry
 
@@ -263,16 +263,13 @@ key is already a reviewed repository file.
 
 ### Installer media and the installer
 
-- The media fetches `bootc-anywhere` by version and holds it to a sha256
-  per architecture (`src/emit/installer.Containerfile`).
 - The media carries the image in its own container storage. The installer
   runs each check of the image with `--net=none` (`installer/src/boot.rs`).
 - If the media's install recipe names a UKI chain, then the installer refuses
   the image unless the image carries the signed-chain marker
   (`installer/src/boot.rs` `require_signed_boot_chain`). The check runs before
   the first write to the disk (`installer/src/run.rs` `run`).
-- The media records the ID of the image it was built to install
-  (`assets/scripts/vm.sh`). Before the first write to the disk, the installer
+- The media records the ID of the image it was built to install. Before the first write to the disk, the installer
   refuses an image that the store holds under another ID
   (`installer/src/run.rs` `require_built_image`). The confirmation screen
   shows the short ID. A hand-written payload may record no ID, and the
@@ -322,7 +319,7 @@ reopen it.
 | The composefs digest runs the image under build with `--privileged`. | The image's own `bootc` computes the digest from the container storage. The image is already trusted as the repository's own code. | An unprivileged digest command upstream. |
 | The install runs the image's own `bootc` privileged on the target machine. | The image is what the user chose to install, so its `bootc` is trusted with the machine. | None. |
 | A plugin that declares `network` reaches the whole network. | A plugin such as an assistant that calls a model API needs it and limiting a plugin to named hosts needs a container network buildc does not run. | An adopter that runs the build host, the runners and a local registry in containers and needs a plugin held to named hosts. |
-| A plugin that declares `reads`, `writes`, `display` or `image-store` runs without SELinux label separation. | SELinux refuses those four mounts to a confined container. Relabelling the user's folders with `:z` would change them for good. A policy module grants whole labels, such as every file of the user's home that carries the home label, and needs root to install. | A buildc SELinux module that confines those four entries. |
+| A plugin that declares `reads`, `writes`, `display` or `image-store` runs without SELinux label separation. A plugin command also runs without it when the user agrees to read a file outside the repository. | SELinux refuses those four mounts to a confined container. Relabelling the user's folders with `:z` would change them for good. A policy module grants whole labels, such as every file of the user's home that carries the home label, and needs root to install. | A buildc SELinux module that confines those four entries. |
 
 `buildc` sends no telemetry and runs no background update.
 

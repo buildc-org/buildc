@@ -1,6 +1,8 @@
 use crate::diag::{Issue, Issues, Source, Span};
 use crate::model::image::{is_name, Revision};
-use crate::model::options::{check_values, env_name, env_value, Opt, OptType, Setting, Value};
+use crate::model::options::{
+    check_values, env_name, env_value, is_null, Opt, OptType, Setting, Value,
+};
 use crate::resolve::library::{Libraries, Unresolved};
 use std::path::PathBuf;
 
@@ -75,18 +77,28 @@ impl Plugin {
         out
     }
 
-    fn choices_of(&self, selection: &Selection) -> &[String] {
-        self.options
+    fn choices_of(&self, selection: &Selection) -> Vec<&str> {
+        self.children
             .iter()
-            .find(|option| option.name == selection.option)
-            .map_or(&[][..], |option| &option.choices[..])
+            .filter(|child| fits(selection, child).is_ok())
+            .map(|child| child.name.as_str())
+            .collect()
+    }
+
+    /// The plugin's own options never hold a command option.
+    /// Only a flag of the call sets a command option.
+    pub(crate) fn per_call(&self, selection: &Selection) -> bool {
+        !self
+            .options
+            .iter()
+            .any(|option| option.name == selection.option)
     }
 
     pub fn backends(&self) -> Vec<&str> {
         let mut out: Vec<&str> = Vec::new();
         for selection in self.selections() {
             for choice in self.choices_of(selection) {
-                if !out.contains(&choice.as_str()) {
+                if !out.contains(&choice) {
                     out.push(choice);
                 }
             }
@@ -114,10 +126,7 @@ impl Plugin {
             for command in commands {
                 let path = format!("{path} {}", command.name).trim_start().to_string();
                 for selection in &command.selections {
-                    if !plugin
-                        .choices_of(selection)
-                        .iter()
-                        .any(|choice| choice == child)
+                    if plugin.per_call(selection) || !plugin.choices_of(selection).contains(&child)
                     {
                         continue;
                     }
@@ -145,11 +154,7 @@ impl Plugin {
     fn passed(&self, child: &str) -> Vec<&str> {
         let mut out: Vec<&str> = Vec::new();
         for selection in self.selections() {
-            if self
-                .choices_of(selection)
-                .iter()
-                .any(|choice| choice == child)
-            {
+            if self.choices_of(selection).contains(&child) {
                 out.extend(selection.settings.iter().map(|set| set.name.as_str()));
             }
         }
@@ -183,6 +188,12 @@ impl Plugin {
         }
         entries.extend(
             access
+                .ports
+                .iter()
+                .map(|port| ("port", format!("port {port}"))),
+        );
+        entries.extend(
+            access
                 .reads
                 .iter()
                 .map(|path| ("reads", format!("reads {path}"))),
@@ -209,7 +220,7 @@ impl Plugin {
             access
                 .secrets
                 .iter()
-                .map(|secret| ("secret", format!("secret {secret}"))),
+                .map(|secret| ("secret", format!("secret {}", secret.name))),
         );
         if self.run.as_ref().is_some_and(|run| run.init) {
             entries.push(("init", "init".into()));
@@ -273,6 +284,11 @@ pub(crate) fn allows(entry: &str, root: bool) -> String {
     if let Some(path) = entry.strip_prefix("writes ") {
         return format!("reads and writes {path} in this repository");
     }
+    if let Some(port) = entry.strip_prefix("port ") {
+        return format!(
+            "takes connections on its port {port} from this host and reaches the network"
+        );
+    }
     if let Some(secret) = entry.strip_prefix("secret ") {
         return format!("reads {secret} from the environment of buildc");
     }
@@ -297,8 +313,62 @@ pub struct Command {
     pub description: String,
     pub exec: Option<String>,
     pub params: Vec<Param>,
+    pub options: Vec<Opt>,
+    pub env_names: Vec<(String, String)>,
     pub selections: Vec<Selection>,
     pub commands: Vec<Command>,
+}
+
+pub(crate) fn fits(selection: &Selection, child: &Plugin) -> Result<(), (String, String)> {
+    fits_call(selection, child, &[])
+}
+
+pub(crate) fn fits_call(
+    selection: &Selection,
+    child: &Plugin,
+    given: &[(String, String)],
+) -> Result<(), (String, String)> {
+    for set in &selection.settings {
+        let Some(held) = child.options.iter().find(|held| held.name == set.name) else {
+            return Err((set.name.clone(), String::new()));
+        };
+        let Some(raw) = set
+            .values
+            .first()
+            .and_then(crate::model::options::Value::as_string)
+        else {
+            continue;
+        };
+        let passed = match raw
+            .strip_prefix('{')
+            .and_then(|rest| rest.strip_suffix('}'))
+        {
+            Some(arg) => selection
+                .when
+                .iter()
+                .chain(given)
+                .find(|(held, _)| held == arg)
+                .map(|(_, value)| value.as_str()),
+            // A value that holds a placeholder inside other text gets its value only when the call runs.
+            None => (!raw.contains('{')).then_some(raw),
+        };
+        if let Some(passed) = passed.filter(|passed| {
+            !held.choices.is_empty() && !held.choices.iter().any(|choice| choice == passed)
+        }) {
+            return Err((set.name.clone(), passed.to_string()));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn unpassed<'a>(selection: &Selection, child: &'a Plugin) -> Option<&'a str> {
+    child
+        .options
+        .iter()
+        .find(|held| {
+            held.default.is_empty() && !selection.settings.iter().any(|set| set.name == held.name)
+        })
+        .map(|held| held.name.as_str())
 }
 
 pub struct Selection {
@@ -336,6 +406,13 @@ pub struct Param {
     pub default: Vec<Value>,
     pub choices: Vec<String>,
     pub from_builds: bool,
+    pub files: Option<Files>,
+    pub group: Option<String>,
+}
+
+pub struct Files {
+    pub within: String,
+    pub patterns: Vec<String>,
 }
 
 pub struct Run {
@@ -379,8 +456,7 @@ pub(crate) fn is_digest(hex: &str) -> bool {
 }
 
 fn resolved(image: &str) -> Result<String, String> {
-    // Podman names a locally built image under `localhost/` and no registry serves it.
-    let transport = match image.starts_with("localhost/") {
+    let transport = match container::is_local(image) {
         false => "docker://",
         true => match container::tool()? {
             container::Tool::Podman => "containers-storage:",
@@ -439,6 +515,7 @@ fn resolve_where(plugin: &mut Plugin, moves: impl Fn(&Run) -> bool) -> Vec<Strin
 #[derive(Default)]
 pub struct Access {
     pub network: bool,
+    pub ports: Vec<u16>,
     pub reads: Vec<String>,
     pub writes: Vec<String>,
     pub image_store: bool,
@@ -446,7 +523,12 @@ pub struct Access {
     pub display: bool,
     pub root: bool,
     pub privileged: bool,
-    pub secrets: Vec<String>,
+    pub secrets: Vec<Secret>,
+}
+
+pub struct Secret {
+    pub name: String,
+    pub optional: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -482,6 +564,14 @@ pub struct Enabled {
     pub active: Vec<String>,
     pub child_options: Vec<(String, String, String)>,
     pub unagreed: Vec<String>,
+    pub foreign_backends: Vec<ForeignBackend>,
+}
+
+/// A library other than the library of the parent holds this backend. The backend holds its own entry and its own agreement in buildc.lock.kdl.
+pub struct ForeignBackend {
+    pub name: String,
+    pub library: Option<String>,
+    pub revision: Option<Revision>,
 }
 
 impl Enabled {
@@ -494,6 +584,28 @@ impl Enabled {
             )
             .help(help)),
         }
+    }
+
+    pub(crate) fn own_access(&self) -> Vec<String> {
+        own_entries(&self.plugin, &self.foreign_backends)
+    }
+
+    pub(crate) fn own_images(&self) -> Vec<(String, Option<String>)> {
+        std::iter::once(&self.plugin)
+            .chain(self.plugin.children.iter().filter(|child| {
+                !self
+                    .foreign_backends
+                    .iter()
+                    .any(|held| held.name == child.name)
+            }))
+            .filter_map(|plugin| plugin.run.as_ref())
+            .filter(|run| run.image != crate::parse::plugin::TARGET_IMAGE)
+            .map(|run| (run.image.clone(), run.digest.clone()))
+            .collect()
+    }
+
+    pub(crate) fn foreign_path(&self, held: &ForeignBackend) -> String {
+        foreign_path(&self.plugin.name, &held.name)
     }
 
     pub(crate) fn refusal(&self) -> Option<(String, String)> {
@@ -527,6 +639,28 @@ impl Enabled {
         self.interfaces()
             .flat_map(|plugin| &plugin.provides)
             .map(String::as_str)
+    }
+
+    pub(crate) fn owner_options(&self, owner: &Plugin) -> Vec<(String, String)> {
+        if std::ptr::eq(owner, &self.plugin) {
+            return self.options.clone();
+        }
+        owner
+            .options
+            .iter()
+            .filter_map(|option| {
+                let value = match self
+                    .child_options
+                    .iter()
+                    .find(|(name, held, _)| name == &owner.name && held == &option.name)
+                {
+                    Some((_, _, value)) => value.clone(),
+                    None if is_null(&option.default) => return None,
+                    None => env_value(option.ty, &option.default),
+                };
+                Some((option.name.clone(), value))
+            })
+            .collect()
     }
 
     pub fn origin(&self) -> String {
@@ -625,7 +759,8 @@ pub fn enable(
             for run in plugin.runs_mut() {
                 run.digest = locked.and_then(|held| held.digest(&run.image));
             }
-            let active = narrow(&mut plugin, want, src, issues);
+            let foreign = attach(&mut plugin, library.as_deref(), want, libraries, schema_version, src, issues);
+            let active = narrow(&mut plugin, want, &foreign, src, issues);
             settings(&plugin, &want.settings, src, issues);
             for child in &want.children {
                 if let Some(held) = plugin.children.iter().find(|held| held.name == child.name) {
@@ -655,17 +790,33 @@ pub fn enable(
             let options = values(&plugin, &want.settings);
             // A plugin read from a remote repository can change its access without an edit by the user.
             // A local plugin changes only when the user edits it.
-            let unagreed = match (&library, &revision) {
+            let mut unagreed: Vec<String> = match (&library, &revision) {
                 (Some(_), Some(_)) => {
                     let agreed = locked.map_or(&[][..], |held| &held.access[..]);
-                    plugin
-                        .access_entries()
+                    own_entries(&plugin, &foreign)
                         .into_iter()
                         .filter(|entry| !agreed.contains(entry))
                         .collect()
                 }
                 _ => Vec::new(),
             };
+            for held in foreign.iter().filter(|held| held.library.is_some() && held.revision.is_some()) {
+                let path = foreign_path(&plugin.name, &held.name);
+                let agreed = libraries
+                    .lock()
+                    .plugin(held.library.as_deref(), &path)
+                    .map_or(&[][..], |entry| &entry.access[..]);
+                let Some(child) = plugin.children.iter().find(|child| child.name == held.name) else {
+                    continue;
+                };
+                unagreed.extend(
+                    child
+                        .access_entries()
+                        .into_iter()
+                        .filter(|entry| !agreed.contains(entry))
+                        .map(|entry| format!("{}: {entry}", held.name)),
+                );
+            }
             Some(Enabled {
                 plugin,
                 library,
@@ -677,12 +828,81 @@ pub fn enable(
                 active,
                 child_options,
                 unagreed,
+                foreign_backends: foreign,
             })
         })
         .collect();
     clashes(&enabled, wanted, src, issues);
     enabled
 }
+
+fn own_entries(plugin: &Plugin, foreign: &[ForeignBackend]) -> Vec<String> {
+    plugin
+        .access_entries()
+        .into_iter()
+        .filter(|entry| {
+            !foreign
+                .iter()
+                .any(|held| entry.starts_with(&format!("{}: ", held.name)))
+        })
+        .collect()
+}
+
+fn foreign_path(parent: &str, backend: &str) -> String {
+    format!("{parent}/{backend}")
+}
+
+pub(crate) fn defined_images(list: &crate::model::image::List, issues: &mut Issues) {
+    let Some(registry) = list.registry.as_deref() else {
+        return;
+    };
+    let ours = format!("{}/", registry.to_lowercase());
+    for (_, dir) in list
+        .resolver
+        .plugins()
+        .into_iter()
+        .filter(|(library, _)| library.is_none())
+    {
+        let mut ignored = Issues::default();
+        let Some(plugin) =
+            crate::parse::plugin::load(&dir, list.schema_version, &list.repo_src, &mut ignored)
+        else {
+            continue;
+        };
+        let named = |one: &Plugin| match one.dir == plugin.dir {
+            true => plugin.name.clone(),
+            false => format!("{}.{}", plugin.name, one.name),
+        };
+        for one in std::iter::once(&plugin).chain(&plugin.children) {
+            let Some(run) = &one.run else {
+                continue;
+            };
+            if !run.image.to_lowercase().starts_with(&ours) || one.dir.join(IMAGE_FILE).is_file() {
+                continue;
+            }
+            let manifest = one
+                .dir
+                .join(crate::layout::PLUGIN_FILE)
+                .display()
+                .to_string();
+            issues.push(
+                Issue::new(
+                    format!(
+                        "plugin `{}` runs `{}` from the registry of this repository and holds no `{IMAGE_FILE}` that builds it",
+                        named(one),
+                        run.image
+                    ),
+                    &Source::new(&manifest, ""),
+                )
+                .help(format!(
+                    "add `{IMAGE_FILE}` beside `plugin.kdl` so the repository builds the image it publishes"
+                )),
+            );
+        }
+    }
+}
+
+const IMAGE_FILE: &str = "image.kdl";
 
 pub(crate) fn requirements(
     enabled: &[Enabled],
@@ -704,7 +924,7 @@ pub(crate) fn requirements(
                 );
                 let owner = match std::ptr::eq(held, &one.plugin) {
                     true => held.name.clone(),
-                    false => format!("{}/{}", one.plugin.name, held.name),
+                    false => format!("{}.{}", one.plugin.name, held.name),
                 };
                 issues.push(crate::resolve::graph::unsatisfied(
                     &owner,
@@ -756,7 +976,350 @@ fn clashes(enabled: &[Enabled], wanted: &[Wanted], src: &Source, issues: &mut Is
     }
 }
 
-fn narrow(plugin: &mut Plugin, want: &Wanted, src: &Source, issues: &mut Issues) -> Vec<String> {
+fn attach(
+    plugin: &mut Plugin,
+    library: Option<&str>,
+    want: &Wanted,
+    libraries: &Libraries,
+    schema_version: Option<u32>,
+    src: &Source,
+    issues: &mut Issues,
+) -> Vec<ForeignBackend> {
+    let mut named: Vec<Named> = Vec::new();
+    for selection in plugin.selections() {
+        if named
+            .iter()
+            .any(|held| held.option.as_deref() == Some(selection.option.as_str()))
+        {
+            continue;
+        }
+        let set = want
+            .settings
+            .iter()
+            .find(|set| set.name == selection.option);
+        let value = set
+            .and_then(|set| set.values.first())
+            .or_else(|| {
+                plugin
+                    .options
+                    .iter()
+                    .find(|option| option.name == selection.option)
+                    .and_then(|option| option.default.first())
+            })
+            .and_then(crate::model::options::Value::as_string);
+        if let Some(value) = value {
+            named.push(Named {
+                option: Some(selection.option.clone()),
+                value: value.to_string(),
+                span: set.map_or(want.span, |set| set.span),
+                library: set.and_then(|set| set.backend_library.clone()),
+            });
+        }
+    }
+    let available: Vec<Named> = want
+        .children
+        .iter()
+        .filter(|child| !plugin.children.iter().any(|held| held.name == child.name))
+        .map(|child| Named {
+            option: None,
+            value: child.name.clone(),
+            span: child.span,
+            library: child.library.clone(),
+        })
+        .collect();
+    let own: Vec<String> = plugin
+        .children
+        .iter()
+        .map(|held| held.name.clone())
+        .collect();
+    let mut foreign = Vec::new();
+    for Named {
+        option,
+        value,
+        span,
+        library: named_library,
+    } in named.iter().chain(&available)
+    {
+        if own.contains(value) {
+            if named_library.is_some() {
+                issues.push(
+                    Issue::new(
+                        format!(
+                            "`{value}` is a child of plugin `{}` in its own library and takes no `library=`",
+                            plugin.name
+                        ),
+                        src,
+                    )
+                    .at(*span, "a child of the plugin's own library")
+                    .help("drop `library=`"),
+                );
+            }
+            continue;
+        }
+        if plugin.children.iter().any(|held| held.name == *value) {
+            continue;
+        }
+        let held = match foreign_holder(
+            libraries,
+            &plugin.name,
+            library,
+            value,
+            named_library.as_deref(),
+        ) {
+            Ok(held) => held,
+            Err((why, label)) => {
+                issues.push(Issue::new(why, src).at(*span, label));
+                continue;
+            }
+        };
+        let Some((from, dir)) = held else {
+            if let Some(option) = option {
+                issues.push(
+                    Issue::new(
+                        format!(
+                            "option `{option}` of plugin `{}` names `{value}`, and no enabled library holds `plugins/{}/{value}`",
+                            plugin.name, plugin.name
+                        ),
+                        src,
+                    )
+                    .at(*span, "no such backend")
+                    .help(candidates(plugin, &foreign, option, library, libraries, schema_version, src)),
+                );
+            }
+            continue;
+        };
+        let path = format!("{}/{value}", plugin.name);
+        let (dir, revision) = match libraries.revise_plugin(from.as_deref(), &path, dir) {
+            Ok(found) => found,
+            Err(why) => {
+                issues.push(Issue::new(why, src).at(*span, "not readable at its locked commit"));
+                continue;
+            }
+        };
+        let Some(mut child) = crate::parse::plugin::load_child(&dir, schema_version, src, issues)
+        else {
+            continue;
+        };
+        let locked = libraries.lock().plugin(from.as_deref(), &path);
+        for run in child.runs_mut() {
+            run.digest = locked.and_then(|held| held.digest(&run.image));
+        }
+        plugin.children.push(child);
+        foreign.push(ForeignBackend {
+            name: value.clone(),
+            library: from,
+            revision,
+        });
+    }
+    for Named {
+        option,
+        value,
+        span,
+        ..
+    } in &named
+    {
+        let Some(option) = option else {
+            continue;
+        };
+        let Some(child) = plugin.children.iter().find(|held| held.name == *value) else {
+            continue;
+        };
+        for selection in plugin
+            .selections()
+            .into_iter()
+            .filter(|selection| selection.option == *option)
+        {
+            let unfit = fits(selection, child).err().or_else(|| {
+                unpassed(selection, child).map(|name| (name.to_string(), String::new()))
+            });
+            if let Some((name, passed)) = unfit {
+                issues.push(
+                    Issue::new(refused(&plugin.name, value, &name, &passed), src)
+                        .at(*span, "a backend that cannot serve this call")
+                        .help(candidates(
+                            plugin,
+                            &foreign,
+                            option,
+                            library,
+                            libraries,
+                            schema_version,
+                            src,
+                        )),
+                );
+            }
+        }
+    }
+    foreign
+}
+
+type Holder = (Option<String>, PathBuf);
+
+struct Named {
+    option: Option<String>,
+    value: String,
+    span: Span,
+    library: Option<String>,
+}
+
+pub(crate) fn foreign_holder(
+    libraries: &Libraries,
+    parent: &str,
+    parent_library: Option<&str>,
+    backend: &str,
+    written: Option<&str>,
+) -> Result<Option<Holder>, (String, &'static str)> {
+    let mut holders = backend_holders(libraries, parent, parent_library, backend);
+    if let Some(written) = written {
+        let named = libraries.written(written);
+        return holders
+            .into_iter()
+            .find(|(from, _)| from.as_deref() == named)
+            .map(Some)
+            .ok_or_else(|| {
+                (
+                    format!("library `{written}` holds no `plugins/{parent}/{backend}`"),
+                    "not in that library",
+                )
+            });
+    }
+    if holders.is_empty() {
+        return Ok(None);
+    }
+    if let Some(at) = libraries.serving(&holders, |(from, _)| from.as_deref()) {
+        return Ok(Some(holders.swap_remove(at)));
+    }
+    Err((format!(
+        "the libraries {} each hold `plugins/{parent}/{backend}`; `library=` on the node that names `{backend}` chooses one. `libraries default=` settles every such backend",
+        crate::said(
+            &holders
+                .iter()
+                .map(|(from, _)| format!("`{}`", from.as_deref().unwrap_or(libraries.own_library())))
+                .collect::<Vec<_>>()
+        )
+    ), "held by several libraries"))
+}
+
+pub(crate) fn backend_holders(
+    libraries: &Libraries,
+    parent: &str,
+    parent_library: Option<&str>,
+    backend: &str,
+) -> Vec<Holder> {
+    libraries
+        .plugin_children(parent)
+        .into_iter()
+        .filter(|(from, name, _)| from.as_deref() != parent_library && name == backend)
+        .map(|(from, _, dir)| (from, dir))
+        .collect()
+}
+
+pub(crate) fn refused(parent: &str, backend: &str, option: &str, passed: &str) -> String {
+    match passed.is_empty() {
+        true => format!("backend `{backend}` of plugin `{parent}` takes no value for `{option}` that this call can pass"),
+        false => format!("backend `{backend}` of plugin `{parent}` does not accept `{option}` `{passed}`"),
+    }
+}
+
+pub(crate) fn serves_every<'a>(
+    selections: impl IntoIterator<Item = &'a Selection>,
+    option: &str,
+    child: &Plugin,
+) -> bool {
+    selections
+        .into_iter()
+        .filter(|selection| selection.option == option)
+        .all(|selection| fits(selection, child).is_ok())
+}
+
+pub(crate) fn backends_by_option(
+    plugin: &Plugin,
+    foreign: &[ForeignBackend],
+    library: Option<&str>,
+    libraries: &Libraries,
+    schema_version: Option<u32>,
+    src: &Source,
+) -> Vec<(String, Vec<String>)> {
+    let mut ignored = Issues::default();
+    let others: Vec<(String, Plugin)> = libraries
+        .plugin_children(&plugin.name)
+        .into_iter()
+        .filter(|(from, name, _)| {
+            from.as_deref() != library && !plugin.children.iter().any(|held| held.name == *name)
+        })
+        .filter_map(|(from, _, dir)| {
+            let child = crate::parse::plugin::load_child(&dir, schema_version, src, &mut ignored)?;
+            Some((
+                from.unwrap_or_else(|| libraries.own_library().to_string()),
+                child,
+            ))
+        })
+        .collect();
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for selection in plugin.selections() {
+        let option = selection.option.as_str();
+        if out.iter().any(|(held, _)| held == option) {
+            continue;
+        }
+        let serves = |child: &Plugin| serves_every(plugin.selections(), option, child);
+        let found = plugin
+            .children
+            .iter()
+            .filter(|child| serves(child))
+            .map(
+                |child| match foreign.iter().find(|held| held.name == child.name) {
+                    Some(held) => format!(
+                        "`{}` ({})",
+                        child.name,
+                        held.library.as_deref().unwrap_or(libraries.own_library())
+                    ),
+                    None => format!("`{}`", child.name),
+                },
+            )
+            .chain(
+                others
+                    .iter()
+                    .filter(|(_, child)| serves(child))
+                    .map(|(from, child)| format!("`{}` ({from})", child.name)),
+            )
+            .collect();
+        out.push((option.to_string(), found));
+    }
+    out
+}
+
+pub(crate) fn candidates(
+    plugin: &Plugin,
+    foreign: &[ForeignBackend],
+    option: &str,
+    library: Option<&str>,
+    libraries: &Libraries,
+    schema_version: Option<u32>,
+    src: &Source,
+) -> String {
+    let found = backends_by_option(plugin, foreign, library, libraries, schema_version, src)
+        .into_iter()
+        .find(|(held, _)| held == option)
+        .map(|(_, found)| found)
+        .unwrap_or_default();
+    match found.is_empty() {
+        true => format!(
+            "no enabled library holds a backend of `{}` that serves option `{option}`",
+            plugin.name
+        ),
+        false => format!(
+            "the backends that serve option `{option}` are {}",
+            crate::said(&found)
+        ),
+    }
+}
+
+fn narrow(
+    plugin: &mut Plugin,
+    want: &Wanted,
+    foreign: &[ForeignBackend],
+    src: &Source,
+    issues: &mut Issues,
+) -> Vec<String> {
     let backends: Vec<String> = plugin.backends().into_iter().map(str::to_string).collect();
     let nameable: Vec<String> = plugin
         .children
@@ -765,7 +1328,12 @@ fn narrow(plugin: &mut Plugin, want: &Wanted, src: &Source, issues: &mut Issues)
         .map(|held| format!("`{}`", held.name))
         .collect();
     let mut active = Vec::new();
-    for child in &want.children {
+    let extensions: Vec<&Wanted> = want
+        .children
+        .iter()
+        .filter(|child| !foreign.iter().any(|held| held.name == child.name))
+        .collect();
+    for child in &extensions {
         match plugin.children.iter().find(|held| held.name == child.name) {
             Some(held) if held.private => issues.push(
                 Issue::new(
@@ -802,7 +1370,7 @@ fn narrow(plugin: &mut Plugin, want: &Wanted, src: &Source, issues: &mut Issues)
             ),
         }
     }
-    if want.children.is_empty() && !want.alone {
+    if extensions.is_empty() && !want.alone {
         active = plugin
             .extensions()
             .into_iter()
@@ -890,12 +1458,12 @@ fn values(plugin: &Plugin, set: &[Setting]) -> Vec<(String, String)> {
     plugin
         .options
         .iter()
-        .map(|option| {
+        .filter_map(|option| {
             let values = set
                 .iter()
                 .find(|set| set.name == option.name)
                 .map_or(&option.default, |set| &set.values);
-            (option.name.clone(), env_value(option.ty, values))
+            (!is_null(values)).then(|| (option.name.clone(), env_value(option.ty, values)))
         })
         .collect()
 }
@@ -915,13 +1483,13 @@ fn variables(plugin: &Plugin, child: Option<&str>, set: &[Setting]) -> Vec<(Stri
     plugin
         .options
         .iter()
-        .map(|option| {
+        .filter_map(|option| {
             let name = variable(plugin, child, &option.name);
             let values = set
                 .iter()
                 .find(|set| set.name == option.name)
                 .map_or(&option.default, |set| &set.values);
-            (name, env_value(option.ty, values))
+            (!is_null(values)).then(|| (name, env_value(option.ty, values)))
         })
         .collect()
 }
@@ -973,6 +1541,103 @@ pub(crate) fn probe(access: Access, init: bool) -> Plugin {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_parent_lock_entry_holds_its_own_images_and_never_a_foreign_backend_image() {
+        let with_image = |name: &str, image: &str| {
+            let mut held = super::probe(super::Access::default(), false);
+            held.name = name.into();
+            held.run.as_mut().unwrap().image = image.into();
+            held
+        };
+        let mut parent = with_image("disk", "ghcr.io/example/disk:1");
+        parent.children = vec![
+            with_image("near", "ghcr.io/example/near:1"),
+            with_image("far", "ghcr.io/contrib/far:1"),
+            with_image("builds", crate::parse::plugin::TARGET_IMAGE),
+        ];
+        let enabled = super::Enabled {
+            plugin: parent,
+            library: None,
+            pin: None,
+            revision: None,
+            env: Vec::new(),
+            options: Vec::new(),
+            parent_on: true,
+            active: Vec::new(),
+            child_options: Vec::new(),
+            unagreed: Vec::new(),
+            foreign_backends: vec![super::ForeignBackend {
+                name: "far".into(),
+                library: Some("contrib".into()),
+                revision: None,
+            }],
+        };
+        let images: Vec<String> = enabled
+            .own_images()
+            .into_iter()
+            .map(|(image, _)| image)
+            .collect();
+        assert_eq!(images, ["ghcr.io/example/disk:1", "ghcr.io/example/near:1"]);
+    }
+
+    #[test]
+    fn a_child_plugin_reads_its_own_settings_then_its_defaults_and_leaves_null_unset() {
+        use crate::model::options::{Opt, OptType, Value};
+        let opt = |name: &str, default: Value| Opt {
+            name: name.into(),
+            ty: OptType::String,
+            description: String::new(),
+            default: vec![default],
+            choices: Vec::new(),
+            span: crate::diag::Span::default(),
+            renovate: None,
+            needs: None,
+            group: None,
+        };
+        let mut parent = super::probe(super::Access::default(), false);
+        parent.name = "disk".into();
+        let mut extra = super::probe(super::Access::default(), false);
+        extra.name = "extra".into();
+        extra.options = vec![
+            opt("level", Value::String("1".into())),
+            opt("mode", Value::String("fast".into())),
+            opt("gone", Value::Null),
+        ];
+        let mut other = super::probe(super::Access::default(), false);
+        other.name = "other".into();
+        other.options = vec![opt("level", Value::String("9".into()))];
+        parent.children = vec![extra, other];
+        let enabled = super::Enabled {
+            plugin: parent,
+            library: None,
+            pin: None,
+            revision: None,
+            env: Vec::new(),
+            options: vec![("top".into(), "x".into())],
+            parent_on: true,
+            active: Vec::new(),
+            child_options: vec![
+                ("extra".into(), "level".into(), "3".into()),
+                // The setting of mode belongs to the backend other. It must not reach extra.
+                ("other".into(), "mode".into(), "slow".into()),
+            ],
+            unagreed: Vec::new(),
+            foreign_backends: Vec::new(),
+        };
+        let extra = &enabled.plugin.children[0];
+        assert_eq!(
+            enabled.owner_options(extra),
+            [
+                ("level".to_string(), "3".to_string()),
+                ("mode".to_string(), "fast".to_string())
+            ]
+        );
+        assert_eq!(
+            enabled.owner_options(&enabled.plugin),
+            [("top".to_string(), "x".to_string())]
+        );
+    }
+
     #[test]
     fn a_local_plugin_is_named_with_its_version_library_licence_and_pin() {
         let root =
@@ -1065,7 +1730,99 @@ mod tests {
     }
 
     #[test]
-    fn access_refuses_git_an_empty_path_and_a_secret_that_is_no_variable() {
+    fn a_files_value_names_its_folder_and_its_patterns() {
+        let load = |args: &str| {
+            let root = std::env::temp_dir().join(format!(
+                "buildc-plugin-files-arg-{}-{}",
+                std::process::id(),
+                args.len()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            crate::init::put(
+                &root.join("buildc.kdl"),
+                "schema-version 1\nplugins {\n    vm\n}\n",
+            )
+            .unwrap();
+            crate::init::put(
+                &root.join("plugins/vm/plugin.kdl"),
+                &format!(
+                    "schema-version 1\ndescription \"Boots\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
+                     option \"dir\" type=\"string\" {{\n    default \"out/\"\n}}\n\
+                     commands {{\n    command \"run\" {{\n        description \"boot\"\n        \
+                     args {{\n            {args}\n        }}\n    }}\n}}\n"
+                ),
+            )
+            .unwrap();
+            let (list, issues) = crate::model::image::List::load(&root);
+            std::fs::remove_dir_all(&root).unwrap();
+            (list, issues.plain())
+        };
+        let (list, said) =
+            load("image from=\"files\" in=\"{dir}\" { match \"*.qcow2\" \"*.raw\" }");
+        assert_eq!(said, "");
+        let files = list.plugins[0].plugin.commands[0].params[0]
+            .files
+            .as_ref()
+            .expect("the value takes files");
+        assert_eq!(files.within, "{dir}");
+        assert_eq!(files.patterns, ["*.qcow2", "*.raw"]);
+
+        for (args, said) in [
+            ("image from=\"files\" in=\"out/\"", "lacks `in` or `match`"),
+            ("image in=\"out/\" { match \"*.raw\" }", "takes no files"),
+            (
+                "image from=\"files\" in=\"../\" { match \"*.raw\" }",
+                "outside the repository",
+            ),
+            (
+                "image from=\"files\" in=\"out/\" { match \"*.raw\"; choices \"a\" }",
+                "lists `choices`",
+            ),
+        ] {
+            let (_, issues) = load(args);
+            assert!(issues.contains(said), "{args}: {issues}");
+        }
+    }
+
+    #[test]
+    fn each_secret_node_says_whether_its_names_are_optional() {
+        let root =
+            std::env::temp_dir().join(format!("buildc-plugin-optional-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        crate::init::put(
+            &root.join("buildc.kdl"),
+            "schema-version 1\nplugins {\n    vm\n}\n",
+        )
+        .unwrap();
+        crate::init::put(
+            &root.join("plugins/vm/plugin.kdl"),
+            "schema-version 1\ndescription \"Boots\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
+             access {\n    secret \"REGISTRY_TOKEN\"\n    \
+             secret \"VM_PASSWORD_HASH\" \"REGISTRY_TOKEN\" optional=#true\n}\n",
+        )
+        .unwrap();
+        let (list, issues) = crate::model::image::List::load(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        let said = issues.plain();
+        assert!(
+            said.contains("secret `REGISTRY_TOKEN` is declared twice"),
+            "{said}"
+        );
+        let declared: Vec<(&str, bool)> = list.plugins[0]
+            .plugin
+            .access
+            .secrets
+            .iter()
+            .map(|secret| (secret.name.as_str(), secret.optional))
+            .collect();
+        assert_eq!(
+            declared,
+            [("REGISTRY_TOKEN", false), ("VM_PASSWORD_HASH", true)]
+        );
+    }
+
+    #[test]
+    fn access_refuses_git_an_empty_path_a_secret_that_is_no_variable_and_no_port() {
         let root =
             std::env::temp_dir().join(format!("buildc-plugin-access-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -1077,7 +1834,8 @@ mod tests {
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"Disks\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
-             access {\n    writes \".git/hooks\"\n    reads \"\"\n    secret \"A=B\"\n}\n",
+             access {\n    writes \".git/hooks\"\n    reads \"\"\n    secret \"A=B\"\n    \
+             port \"2222\" \"0\" \"ssh\" \"65536\"\n}\n",
         )
         .unwrap();
         let (list, issues) = crate::model::image::List::load(&root);
@@ -1092,8 +1850,15 @@ mod tests {
             "{said}"
         );
         assert!(said.contains("`A=B` is not a variable name"), "{said}");
+        for port in ["0", "ssh", "65536"] {
+            assert!(
+                said.contains(&format!("`{port}` is not a port number")),
+                "{said}"
+            );
+        }
         let access = &list.plugins[0].plugin.access;
         assert!(access.writes.is_empty() && access.reads.is_empty() && access.secrets.is_empty());
+        assert_eq!(access.ports, [2222]);
     }
 
     #[test]
@@ -1302,8 +2067,9 @@ mod tests {
             "schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
              hooks \"check\" \"generate\"\n\
              option \"timeout\" type=\"string\" env=\"_TIMEOUT\" {\n    description \"T\"\n    default \"60\"\n}\n\
+             option \"size\" type=\"string\" {\n    description \"S\"\n    default \"4G\"\n}\n\
+             option \"quiet\" type=\"bool\" {\n    default #false\n}\n\
              commands {\n    command \"build\" {\n        description \"B\"\n\
-                     flags {\n            size {\n                description \"S\"\n                default \"4G\"\n            }\n            quiet type=\"bool\"\n        }\n\
                      args {\n            target from=\"builds\"\n        }\n    }\n}\n",
         )
         .unwrap();
@@ -1314,7 +2080,11 @@ mod tests {
         assert_eq!(disk.hooks, [super::Hook::Check, super::Hook::Generate]);
         assert_eq!(
             list.plugins[0].env,
-            [("_TIMEOUT".to_string(), "60".to_string())]
+            [
+                ("_TIMEOUT".to_string(), "60".to_string()),
+                ("OPT_SIZE".to_string(), "4G".to_string()),
+                ("OPT_QUIET".to_string(), "0".to_string())
+            ]
         );
         let params = &disk.commands[0].params;
         let shape: Vec<(&str, bool, bool)> = params
@@ -1325,6 +2095,7 @@ mod tests {
             shape,
             [
                 ("target", false, true),
+                ("timeout", true, false),
                 ("size", true, false),
                 ("quiet", true, false)
             ]
@@ -1333,7 +2104,12 @@ mod tests {
         let types: Vec<OptType> = params.iter().map(|param| param.ty).collect();
         assert!(matches!(
             types[..],
-            [OptType::String, OptType::String, OptType::Bool]
+            [
+                OptType::String,
+                OptType::String,
+                OptType::String,
+                OptType::Bool
+            ]
         ));
     }
 
@@ -1389,7 +2165,7 @@ mod tests {
     }
 
     #[test]
-    fn a_command_value_is_a_named_node_in_args_or_flags() {
+    fn a_command_value_is_a_named_node_in_args() {
         let root =
             std::env::temp_dir().join(format!("buildc-plugin-values-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -1401,8 +2177,8 @@ mod tests {
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
-             commands {\n    command \"build\" {\n        arg \"kind\"\n        flags \"quiet\"\n\
-                     args {\n            type \"qcow2\"\n            Target\n            size\n            size\n        }\n        flags {\n        }\n    }\n}\n",
+             commands {\n    command \"build\" {\n        arg \"kind\"\n\
+                     args {\n            type \"qcow2\"\n            Target\n            size\n            size\n        }\n        flags {\n            force\n        }\n    }\n}\n",
         )
         .unwrap();
         let (_, issues) = crate::model::image::List::load(&root);
@@ -1410,12 +2186,10 @@ mod tests {
         let said = issues.plain();
         for refusal in [
             "unknown node `arg` in command",
+            "unknown node `flags` in command",
             "the node names the value and takes nothing on its line",
             "`Target` is not a name",
             "`size` is declared twice",
-            "`flags` has no values in it",
-            "`flags` holds its values in a block",
-            "`flags` is declared twice",
         ] {
             assert!(said.contains(refusal), "{refusal} in {said}");
         }

@@ -86,12 +86,17 @@ fn image(root: &Path, list: &List, image: &Image, resolved: &Resolved) -> Json {
         ("uki", Json::Bool(image.seals_uki())),
         ("allows", refusals(&image.allows)),
         (
-            "layout",
-            match &image.layout {
+            "install",
+            match crate::emit::recipe::settle(
+                image.base_install(),
+                image.layout.as_ref(),
+                image.seals_uki(),
+            ) {
                 None => Json::Null,
-                Some(layout) => Json::object([
-                    ("filesystem", Json::string(&layout.filesystem)),
-                    ("bootloader", Json::string(&layout.bootloader)),
+                Some((settled, bootloader)) => Json::object([
+                    ("filesystem", Json::string(&settled.filesystem)),
+                    ("bootloader", Json::string(&bootloader)),
+                    ("composefs", Json::Bool(settled.composefs)),
                 ]),
             },
         ),
@@ -211,6 +216,7 @@ fn target(root: &Path, list: &List, image: &Image, resolved: &Resolved, target: 
                 m.secrets.iter().map(|d| d.name.clone()).collect()
             }),
         ),
+        ("login", login(&components)),
         ("contract_files", Json::strings(contract_files(&components))),
         (
             "verify_exceptions",
@@ -391,6 +397,76 @@ fn build_facts(
         ("validate", Json::strings(validate)),
     ];
     Json::object(facts)
+}
+
+/// Each login entry declares where the access comes from. No entry holds key material or a password hash.
+fn login(components: &[&Component]) -> Json {
+    Json::object([
+        (
+            "ssh_keys",
+            unique(components, |component| {
+                component
+                    .keys
+                    .iter()
+                    .filter(|key| key.kind == "ssh")
+                    .map(|key| {
+                        // An empty root keeps the key path relative to the repository. The same commit then records the same path on every host.
+                        crate::layout::public_key(Path::new(""), &key.public)
+                            .display()
+                            .to_string()
+                    })
+                    .collect()
+            }),
+        ),
+        (
+            "ssh_private",
+            unique(components, |component| {
+                component
+                    .keys
+                    .iter()
+                    .filter(|key| key.kind == "ssh")
+                    .map(|key| key.private.clone())
+                    .collect()
+            }),
+        ),
+        (
+            "password",
+            Json::Bool(
+                components
+                    .iter()
+                    .any(|component| imports_passwords(&component.home)),
+            ),
+        ),
+    ])
+}
+
+/// The image takes a password at boot when one of its units imports the `passwd.hashed-password.*` systemd credential.
+fn imports_passwords(home: &Path) -> bool {
+    let mut dirs = vec![home.join(crate::layout::OVERLAY)];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            // A symlink in the overlay names a path inside the image. On the host the same path names a host file. Reading that file would make the plan depend on the host.
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                dirs.push(path);
+            } else if std::fs::read_to_string(path).is_ok_and(|text| {
+                text.lines()
+                    .any(|line| line.trim() == "ImportCredential=passwd.hashed-password.*")
+            }) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn verify_exceptions(components: &[&Component]) -> Vec<(String, String)> {

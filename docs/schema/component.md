@@ -39,7 +39,7 @@ description "Traditional CLI utilities"
 | [`collects`](#collects) (optional,&nbsp;repeatable) | *string* | A filename that this component gathers from every component that ships one. A collector claims one filename across the image. |
 | [`contributes`](#contributes) (optional,&nbsp;repeatable) | *string* | A file that this component ships for another component to collect. |
 | [`fragment`](#fragment) (optional) |  | Where the component's `Containerfile.inc` goes in relation to the generated layer. |
-| [`option`](#option) (optional,&nbsp;unique) | *string*, then {&nbsp;[fields](#option-fields)&nbsp;} | One value that an image can set on this component. |
+| [`option`](#option) (optional,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#option-fields)&nbsp;} | One value that an image can set on this component. |
 | [`variant`](#variant) (optional,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#variant-fields)&nbsp;} | A named set of option values that an image selects with `variant=`. |
 | [`default-variant`](#default-variant) (optional) | *string* | The variant that an entry takes when it selects none. |
 | [`asset`](#asset) (optional,&nbsp;unique) | *string*, then {&nbsp;[fields](#asset-fields)&nbsp;} | A pinned upstream payload that the component fetches during its own layer. |
@@ -661,27 +661,30 @@ option "version" type="string" {
 }
 ```
 
-Accepts: *string*, then {&nbsp;[fields](#option-fields)&nbsp;}
+Accepts: *string*, then optionally {&nbsp;[fields](#option-fields)&nbsp;}
 
 | Property | Accepts | Description |
 | --- | --- | --- |
 | `type=` (required) | `string` or `bool` or `list` | The type of the value. A `string` arrives verbatim, a `bool` arrives as `1` or `0`, and a `list` arrives as a bash array of its strings. |
+| `optional=` (optional) | *boolean* | The option holds no value unless a setting or a flag gives one. An optional option declares no `default`. A `bool` option is never optional. |
 
 <a id="option-fields"></a>
 
 | Field | Accepts | Description |
 | --- | --- | --- |
 | [`description`](#option-description) (optional) | *string* | What the option does. |
-| [`default`](#option-default) (required) | *list of strings* | The value that the component builds with if no image sets one. A string default may read `{image-id}` alone. `buildc generate` writes the id in place of the `{image-id}` reference. |
+| [`default`](#option-default) (optional) | *list of strings* | The value that the component builds with if no image sets one. A string default may read `{image-id}` alone. `buildc generate` writes the id in place of the `{image-id}` reference. |
 | [`choices`](#option-choices) (optional) | *list of strings* | The values that the option accepts. |
 | [`renovate`](#option-renovate) (optional) |  | What keeps the value of a `version` option current. |
 
 > [!NOTE]
-> Every declared option reaches the layer of its component as `OPT_<NAME>`. `<NAME>` is the option name in upper case, and each dash becomes an underscore. A `finalize.sh` hook reads only its own component's options.
+> Every declared option with a value reaches the layer of its component as `OPT_<NAME>`. `<NAME>` is the option name in upper case, and each dash becomes an underscore. A `finalize.sh` hook reads only its own component's options.
 >
-> A default reaches the layer too, so `component.sh` reads a variable and does not test whether one is set.
+> A default reaches the layer too. `component.sh` reads an option with a default without testing whether it is set.
 >
-> A `string` option's value fills each `{<name>}` that names it in a `packages` or `package-groups` argument, as `packages "firefox={version}"` does. A `{<name>}` that names a `bool` or a `list` option, or no option, fails `buildc check`.
+> An option without a value reaches the layer as no variable. The layer runs under `set -u` and a bare read of a missing variable stops the build. `component.sh` tests the variable with `[[ -v OPT_<NAME> ]]` or reads it as `${OPT_<NAME>-}`.
+>
+> A `string` option's value fills each `{<name>}` that names it in a `packages` or `package-groups` argument, as `packages "firefox={version}"` does. A `{<name>}` that names a `bool` or a `list` option, or no option, fails `buildc check`. So does a `{<name>}` that reads an option without a value.
 
 <a id="option-description"></a>
 
@@ -699,7 +702,7 @@ Accepts: *string*
 
 <a id="option-default"></a>
 
-### `default` (required)
+### `default` (optional)
 
 The value that the component builds with if no image sets one. A string default may read `{image-id}` alone. `buildc generate` writes the id in place of the `{image-id}` reference.
 

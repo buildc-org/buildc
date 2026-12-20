@@ -886,7 +886,7 @@ mod tests {
         );
         assert_style_at(
             &rendered,
-            0,
+            1,
             2,
             "modifier: DIM",
             "the unavailable build-disk workflow",

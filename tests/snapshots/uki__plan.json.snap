@@ -30,7 +30,11 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": true,
       "allows": [],
-      "layout": null,
+      "install": {
+        "filesystem": "btrfs",
+        "bootloader": "systemd",
+        "composefs": true
+      },
       "base": {
         "path": "base-image/fedora-bootc-44",
         "defined": null,
@@ -169,6 +173,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [],
           "verify_exceptions": [],
           "assets": [],
@@ -207,9 +216,10 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": true,
       "allows": [],
-      "layout": {
+      "install": {
         "filesystem": "btrfs",
-        "bootloader": "systemd"
+        "bootloader": "systemd",
+        "composefs": true
       },
       "base": {
         "path": "base-image/fedora-bootc-44",
@@ -349,6 +359,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [],
           "verify_exceptions": [],
           "assets": [],
@@ -387,7 +402,7 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": false,
       "allows": [],
-      "layout": null,
+      "install": null,
       "base": {
         "path": "base-image/fedora-bootc-44",
         "defined": null,
@@ -492,6 +507,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [],
           "verify_exceptions": [],
           "assets": [],

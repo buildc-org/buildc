@@ -51,32 +51,12 @@ pub(crate) const LIBRARIES: &[(&str, &str)] = &[
         include_str!("../../assets/lib/kernel.helper.sh"),
     ),
     (
-        "media/90buildc-live/module-setup.sh",
-        include_str!("../../assets/lib/media/90buildc-live/module-setup.sh"),
-    ),
-    (
-        "media/90buildc-live/parse-live.sh",
-        include_str!("../../assets/lib/media/90buildc-live/parse-live.sh"),
-    ),
-    (
-        "media/90buildc-live/live-generator.sh",
-        include_str!("../../assets/lib/media/90buildc-live/live-generator.sh"),
-    ),
-    (
-        "media/90buildc-live/live-root.sh",
-        include_str!("../../assets/lib/media/90buildc-live/live-root.sh"),
-    ),
-    (
         "selinux.helper.sh",
         include_str!("../../assets/lib/selinux.helper.sh"),
     ),
     (
         "sign.helper.sh",
         include_str!("../../assets/lib/sign.helper.sh"),
-    ),
-    (
-        "vm.helper.sh",
-        include_str!("../../assets/lib/vm.helper.sh"),
     ),
     (
         "wrap.helper.sh",
@@ -105,16 +85,6 @@ pub(crate) const SCRIPTS: &[Script] = &[
         name: "smoke.sh",
         about: "boots a built image under qemu and waits for ssh",
         body: include_str!("../../assets/scripts/smoke.sh"),
-    },
-    Script {
-        name: "vm.sh",
-        about: "builds a disk image and boots it",
-        body: include_str!("../../assets/scripts/vm.sh"),
-    },
-    Script {
-        name: "media.sh",
-        about: "assembles the installer media and boots it",
-        body: include_str!("../../assets/scripts/media.sh"),
     },
 ];
 

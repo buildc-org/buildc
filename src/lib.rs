@@ -19,7 +19,6 @@ pub mod fuzzing;
 pub mod init;
 pub mod key;
 pub mod layout;
-pub mod media;
 pub mod model;
 pub mod parse;
 pub mod pipeline;
@@ -39,7 +38,6 @@ pub mod setup;
 pub mod sys;
 pub mod update;
 pub mod upgrade;
-pub mod vm;
 
 #[cfg(test)]
 mod screen_tests;
@@ -247,6 +245,7 @@ pub(crate) fn load_following(root: &Path, follow: resolve::library::Follow) -> L
         list.root_library.as_deref(),
     );
     plugin::requirements(&list.plugins, &index, &mut issues);
+    plugin::defined_images(&list, &mut issues);
     provenance::origins::check(root, &list.libraries, &mut issues);
     provenance::repo_lock::check(root, &mut issues);
 

@@ -1,5 +1,5 @@
 schema-version 1
-name "Media recipe"
+name "Install recipe"
 builds default="deb" {
     deb {
         install {

@@ -963,6 +963,7 @@ fn check_references(top: &[KdlNode], options: &[Opt], src: &Source, issues: &mut
                 None if resolve_options::BUILD_VALUES.contains(&name.as_str()) => continue,
                 Some(OptType::Bool) => format!("`{{{name}}}` reads a bool option"),
                 Some(OptType::List) => format!("`{{{name}}}` reads a list option"),
+                Some(OptType::Secret) => format!("`{{{name}}}` reads a secret option"),
                 None => format!("`{{{name}}}` names no option of this component"),
             };
             issues.push(
@@ -1837,6 +1838,13 @@ impl Component {
                 }
                 "option" => {
                     if let Some(opt) = options::parse_option(node, src, issues) {
+                        if child(node, "default").is_none() && !flag(node, "optional") {
+                            issues.push(
+                                Issue::new(format!("option `{}` declares no `default`", opt.name), src)
+                                    .at(opt.span, "needs a `default` or `optional=#true`")
+                                    .help("give it a `default`, or declare `optional=#true` if the component builds without a value"),
+                            );
+                        }
                         if !component.options.iter().any(|o| o.name == opt.name) {
                             component.options.push(opt);
                         }

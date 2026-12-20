@@ -1,40 +1,38 @@
 # Writing a plugin
 
-A plugin adds work to buildc that only some repositories need. This page covers what buildc hands your plugin and what your plugin must answer. Use it to write a plugin and test it.
+A plugin adds work that only some repositories need. It can report findings during `buildc check`, write files during `buildc generate`, and add new commands to buildc.
 
-## What a plugin is
+## Deciding what a plugin is for
 
-A plugin can report findings in `buildc check`, write files in `buildc generate` and add commands of its own to buildc.
+Every plugin has a manifest, a file named `plugin.kdl` in the plugin's directory. The manifest declares what the plugin needs and what it offers. The rest of this page builds up that manifest piece by piece. Every manifest node is listed on [the plugin schema](schema/plugin.md).
 
-Your plugin's manifest is a file named `plugin.kdl`. It declares what your plugin needs and what it offers. Every node the manifest accepts is listed on [the plugin schema](schema/plugin.md).
+## Placing the plugin
 
-## Where a plugin lives
+A plugin is a directory in a library's `plugins/` folder. A library is a collection of components and plugins. A repository is a library too. Develop your plugin in the repository's own `plugins/` folder and test it there first.
 
-A plugin lives in a directory inside a library's `plugins/` folder. A library is a collection of components and plugins that a repository can use. A repository is a library in its own right. You can develop a plugin inside the repository's own `plugins/` folder and test it there before it goes anywhere else.
-
-The plugin's directory holds its manifest, `plugin.kdl`.
-
-A repository turns a plugin on by adding a node named for the plugin inside the `plugins` block of its `buildc.kdl` file. Running `buildc add plugin` writes that node once the user agrees to the access your plugin asks for. The node's `version=` property must equal the `version` your manifest declares.
+A repository turns a plugin on with a node of the plugin's name in the `plugins` block of `buildc.kdl`. Run `buildc add plugin` to write that node after you agree to the plugin's access. The node's `version=` must equal the version the manifest declares.
 
 ## Child plugins
 
-A subdirectory of a plugin that holds its own `plugin.kdl` is a child plugin. Most children extend their parent: each adds its own commands, options and hooks alongside the parent's. A backend is the exception. One of the parent's commands picks a backend through an option instead of running it on its own. See [Backends](#backends) for how that works.
+A subdirectory of a plugin that has its own `plugin.kdl` is a child plugin. Most children extend their parent with their own commands, options and hooks. A backend is the exception. A parent command picks a backend through an option, as the Backends section below describes.
 
-A child plugin can declare itself `private`. `buildc.kdl` can never name a private child directly. A private child is reached only through the selection node that a backend uses. [Backends](#backends) describes that node. Every other child, including a backend that is not private, can be named directly in `buildc.kdl`.
+A child can declare `private`. `buildc.kdl` can never name a private child. Only a selection node reaches it. Any other child can be named in `buildc.kdl`, including a non-private backend.
 
-`buildc.kdl` names a plugin and its children the way a build names components in its tree. Writing `vm` enables the plugin and every child that extends it. Writing `vm { gpu }` enables the plugin and the `gpu` child. Writing `vm.gpu` enables `gpu` alone. The parent's own commands, hooks and `provides` stay off in that case.
+Naming follows a build's component tree. `vm` enables the plugin and every child that extends it. `vm { gpu }` enables the plugin and `gpu`. `vm.gpu` enables `gpu` alone. The parent's commands, hooks and `provides` stay off.
 
-A plugin offers a capability only by declaring it. Write `provides "plugin:<name>"` in your manifest to offer that capability, for example `provides "plugin:vm"`. A plugin's own name provides nothing by default. `provides` accepts only names that start with `plugin:`. An enabled plugin provides its declared names to every image of the repository.
+Offer a capability with `provides "plugin:<name>"`, for example `provides "plugin:vm"`. A plugin's name provides nothing by itself. `provides` takes only `plugin:` names. An enabled plugin provides that capability to every image of the repository.
 
-If your plugin needs another plugin's capability, declare `requires "plugin:<name>"` in your manifest, naming the capability you depend on. A child plugin that needs its own parent enabled declares the requirement the same way. For example, `gpu` can declare `requires "plugin:vm"` to require its parent `vm`. `buildc check` refuses to enable a plugin when no enabled plugin provides its requirement. Enabling a child without its parent, as `vm.gpu` does, leaves the parent's commands, hooks and `provides` off. A `requires "plugin:vm"` on `gpu` is then unmet. `vm.gpu` alone therefore fails `check`.
+Depend on a capability with `requires "plugin:<name>"`. A child that needs its parent declares it the same way, for example `gpu` with `requires "plugin:vm"`. `buildc check` refuses a plugin whose requirement no enabled plugin provides. So `vm.gpu` alone fails when `gpu` requires `plugin:vm`.
 
-## The plugin's image
+## Giving the plugin its image
 
-Your plugin runs as a container. Build its image and publish it to a registry. Then name it in the manifest's `run` block by tag or by digest.
+The plugin runs in a container. It needs an image to run that container. Keep the image's build in the plugin's directory: a `buildc.kdl` that builds `image.kdl`, and a `components/` folder for components only this image needs. Run `buildc generate` and `buildc build` in that directory, publish the image, and name it in the manifest's `run` block by tag or digest. A reviewer then reads what the plugin runs next to what it asks for.
 
-Running `buildc add plugin` resolves the tag to a digest and records that digest in `buildc.lock.kdl`. Every run after that uses the recorded digest until the user runs `buildc update plugin <name>` to resolve the tag again.
+If the image sits under the registry that the plugin's repository declares and no `image.kdl` sits beside the manifest, `buildc check` refuses the plugin. To name another project's official image, such as a tool's own image, name it by digest. It needs no build of its own.
 
-While you develop a plugin in the repository's own `plugins/` folder, you can skip the registry entirely. Build the image locally with podman and leave it unpushed. It keeps its `localhost/` name. buildc reads its digest straight from your image store.
+`buildc add plugin` resolves a tag to a digest and records it in `buildc.lock.kdl`. Runs use that digest until `buildc update plugin <name>` resolves the tag again.
+
+While you develop in the repository's own `plugins/` folder, build the image locally and leave it unpushed. It keeps its `localhost/` name. buildc reads its digest from the local image store.
 
 Here is a manifest for a plugin that writes a greeting:
 
@@ -58,43 +56,53 @@ hooks "generate"
 
 ## What the container gets
 
-Without any `access` entries, your plugin's container starts locked down. It gets a read-only root filesystem, no capabilities at all, and no network. Each `access` entry in the manifest grants one thing more. [The access reference](schema/plugin.md#access) lists what every entry grants. Two are worth calling out here. `init` gives a writable root and gives back the container tool's default capabilities. `image-store` gives back the container tool's default capabilities and adds the host's image store.
+With no `access` entries, the container has a read-only root, no capabilities and no network. Each entry in `access` grants one thing more. What each entry grants is on [the access reference](schema/plugin.md#access).
 
-Ask for only the access your plugin needs. A plugin that declares `reads`, `writes`, `display` or `image-store` runs without SELinux label separation because SELinux refuses those kinds of access to a confined container. On a host that runs SELinux, `buildc add plugin` shows the user a `selinux off` row for a plugin that needs this access. A plugin that asks for only what it needs keeps its SELinux confinement.
+`run { init }` runs systemd as the container's first process. It gives a writable root and the container tool's default capabilities because a system bus needs them. A command of an `init` plugin starts once the container's system bus answers.
+
+`image-store` gives back the default capabilities and adds the host's image store. `BUILDC_IMAGE_STORE` then holds the store's path.
+
+`privileged` gives a writable root, the host's process namespace and the host's `/dev`. `bootc install` needs these to write a disk. `buildc check` refuses `privileged` together with `run { init }` because systemd cannot be the first process in the host's process namespace.
+
+`port "2222"` lets the host connect to the container. buildc publishes it on a free port of `127.0.0.1` and passes that port as `PORT_2222`. The plugin can then tell you where to connect. Publishing needs a network namespace. The container therefore also reaches the network. A port keeps SELinux separation.
+
+Ask for only the access your plugin needs. `reads`, `writes`, `display` and `image-store` turn off SELinux label separation for the container because SELinux refuses those to a confined container. On an SELinux host, `buildc add plugin` shows a `selinux off` row for such a plugin.
 
 ### Paths
 
-Each `reads` and `writes` entry names a path in the repository. buildc mounts it at `/repo/<path>` inside the container. The container's working directory is `/repo`. A `reads` path that does not exist is left unmounted. A `writes` path that does not exist is created before the container starts. buildc refuses a path that leads outside the repository, to the repository's own root, or into `.git`.
+Each `reads` and `writes` entry names a repository path, mounted at `/repo/<path>`. The working directory is `/repo`. A missing `reads` path stays unmounted. A missing `writes` path is created before the container starts. buildc refuses a path that leads outside the repository, the repository root itself, or a path into `.git`.
 
 ### The plan
 
-buildc mounts the plan it has resolved at `/plan/plan.json` inside the container. The plan holds every build with its components and options. It also lists the pipelines the repository names.
+buildc mounts the resolved plan at `/plan/plan.json`. It holds every build with its components and options, each build's login access, and the pipelines the repository names. A build's login access names its public SSH key paths and the file names of its private keys, and it says whether the image imports a password. It holds no key and no password.
 
 ### Options
 
-Each option your manifest declares arrives in the container as an environment variable. Its name is `OPT_` followed by the option's name in capitals, with every `-` written as `_`. A child plugin's option becomes `OPT_<CHILD>_<NAME>`. If an option declares `env=`, that name is used instead. A tool that already reads its own variable name gets the value unchanged.
+Each option arrives in the container as an environment variable `OPT_<NAME>`, the name in capitals with `-` as `_`. A child's option is `OPT_<CHILD>_<NAME>`. An option with `env=` arrives under that name instead. A tool that reads its own variable then gets the value unchanged.
 
-Every option arrives with a value because an option the user never set takes its default. A `bool` option arrives as `1` or `0`. A `list` option arrives as its values joined by spaces.
-
-If your manifest declares `image-store` access, `BUILDC_IMAGE_STORE` holds the path to the user's image store.
+An optional option without a value arrives as no variable. Your script can then tell an unset option from an empty string. An option you never set arrives with its default. A `bool` option arrives as `1` or `0`. A `list` option arrives as its values joined by spaces.
 
 ### Secrets
 
-A `secret` entry takes its value from an environment variable of that name on the machine that runs buildc. If that variable is unset, buildc refuses to run your plugin at all. A secret's value can never hold a line break.
+A `secret` access entry takes its value from the environment variable of that name where buildc runs. If that variable is unset, buildc refuses to run the plugin.
+
+Mark a secret the plugin can run without with `optional=#true` on its entry. Each unset optional secret stays unset in the container. A plugin with one required and one optional secret declares two `secret` entries.
+
+A secret's value cannot hold a line break. It must be UTF-8 text.
 
 ### Output
 
-Write diagnostics to standard error. The user sees them there. A hook needs standard output free for its answer. The next section describes that answer.
+Write diagnostics to standard error. A hook needs standard output free for its answer.
 
-## Hooks
+## Answering hooks
 
-Your manifest's `hooks` node names which hooks your plugin answers: `check`, `generate`, or both. buildc runs your plugin once for each hook you declare, during every `buildc check`, `buildc generate` and `buildc verify`.
+Name the hooks your plugin answers in `hooks`: `check`, `generate`, or both. buildc runs the plugin once per declared hook during every `buildc check`, `buildc generate` and `buildc verify`. No hook runs while the repository has a problem. `buildc check` lists the problems instead.
 
-No hook runs while the repository has a problem. `buildc check` lists each problem it finds instead. An enabled child plugin that names a hook runs for that hook too. A private backend declares no hooks at all.
+An enabled child that names a hook runs for it too. A private backend declares no hooks.
 
-A hook starts your plugin with no arguments. The repository's `reads` and `writes` paths are mounted read-only during a hook because buildc is the one that writes the files a hook returns.
+A hook starts with no arguments. The `reads` and `writes` paths are read-only during a hook because buildc writes the files the hook returns.
 
-buildc writes one JSON document to your plugin's standard input:
+buildc writes one JSON document to standard input. `hook` is `check` or `generate`. `plugin` is the plugin's name, or `<parent>/<child>` for a child. `enabled` lists the plugin's enabled children. `plan` is the plan's path in the container. One executable can answer both hooks by reading `hook`. Here is what buildc writes to a hook's standard input:
 
 ```json
 {
@@ -106,13 +114,9 @@ buildc writes one JSON document to your plugin's standard input:
 }
 ```
 
-`hook` is `check` or `generate`. `plugin` is your plugin's own name, written `<parent>/<child>` for a child plugin. `enabled` lists the children of your plugin that the repository has enabled. `plan` is the plan's path inside the container. One executable can answer both hooks by reading the `hook` field.
+Print one JSON document to standard output and exit 0. Any other exit status, or output that is not JSON, is reported at the plugin's `plugin.kdl`. buildc tells you that the plugin's own output says why.
 
-Print one JSON document to standard output and exit 0. The document's shape depends on which hook you are answering. The next two sections cover each shape. If your plugin exits with any other status or prints text that is not JSON, buildc reports the failure at your plugin's `plugin.kdl`. It tells the user that your plugin's own output says why.
-
-### Answering the check hook
-
-Answer the `check` hook with a `findings` list. Each finding needs a `message`.
+Answer `check` with a `findings` list. Each finding needs a `message`. Here is an answer to the check hook:
 
 ```json
 {
@@ -129,11 +133,9 @@ Answer the `check` hook with a `findings` list. Each finding needs a `message`.
 }
 ```
 
-`file` and `line` point at a line of a repository file, counting from 1. `label` marks that line. `help` says what the user can do about the finding. `buildc check` shows each finding as `plugin <name>: <message>`. If a finding's `file` lies outside the repository, buildc shows the finding without a file. buildc strips control characters from every text your plugin gives it.
+`file` and `line` point at a repository line, counting from 1. `label` marks it. `help` says what you can do. `buildc check` shows `plugin <name>: <message>`. A finding whose `file` lies outside the repository shows without a file. buildc strips control characters from every text the plugin returns.
 
-### Answering the generate hook
-
-Answer the `generate` hook with a `files` list. Each file has a `path` relative to the repository and its `content` as text.
+Answer `generate` with a `files` list, each a `path` relative to the repository and its `content` as text. Here is an answer to the generate hook:
 
 ```json
 {
@@ -144,17 +146,29 @@ Answer the `generate` hook with a `files` list. Each file has a `path` relative 
 }
 ```
 
-Every path must lie under one of your plugin's `writes` paths. buildc refuses a path outside those paths and a path that buildc itself or another plugin already writes.
+Each path must lie under one of the plugin's `writes` paths. buildc refuses a path outside them. It also refuses a path that buildc or another plugin already writes.
 
-`buildc generate` writes each file you return. `buildc verify` runs your hook again and reports any file that no longer matches what you returned. buildc records your plugin's written paths itself, under `plugins` in `generated/snapshot.json`. If you stop returning a path, the file stays on disk until the next `buildc generate` deletes it. `buildc verify` reports that file as stale until then. Your plugin never writes this record.
+`buildc generate` writes each returned file. `buildc verify` runs the hook again and reports a file that no longer matches.
+
+buildc records the plugin's written paths under `plugins` in `generated/snapshot.json`. A path the plugin stops returning stays on disk until the next `buildc generate` deletes it. `buildc verify` reports it as stale until then. The plugin never writes that record.
 
 ## Adding commands
 
-Your manifest's `commands` node adds commands to buildc. `buildc --help` lists them straight from the manifest without starting your container. Commands can nest to any depth.
+Add commands in a `commands` node. They nest to any depth. `buildc --help` lists them from the manifest without starting the container.
 
-Give a command's positional arguments in an `args` block and its named arguments in a `flags` block. Each node in either block is named for the value it holds. A value with no `type=` is a string.
+Give positional arguments in an `args` block. Each node is named for its value. A value with no `type=` is a string.
+
+Every option a command reads is a flag of that command. Declare an option at the top of the manifest when `buildc.kdl` may set it. Declare it inside the command's block when only a call sets it. Here are top-level options and a command:
 
 ```kdl
+option "size" type="string" {
+    description "The size of the disk"
+    default "20G"
+}
+option "quiet" type="bool" {
+    description "Whether the command prints nothing"
+    default #false
+}
 commands {
     command "build" {
         description "Builds a disk image of a build"
@@ -166,36 +180,94 @@ commands {
             }
             target from="builds"
         }
-        flags {
-            size {
-                description "The size of the disk"
-                default "20G"
-            }
-            quiet type="bool"
-        }
     }
 }
 ```
 
-buildc checks every value the user gives against its type and its `choices`. A value the user does not give takes its default. A value with no default is asked for in the terminal UI. With `--no-tui`, the command fails instead and names the missing argument or flag. A `bool` flag is never asked for. It is true when the user gives it and false otherwise.
+A command reads an option through a selection node that names it, a `{<option>}` placeholder in a selection node's block, an `args` source such as `in="{dir}"`, or the `run` block's `args`. A command whose `run` names no `args` reads every option because every option reaches the container as an `OPT_` variable.
 
-A command runs with the user's own terminal. Its mounts are writable exactly as your manifest's `access` declares. The command's exit status becomes buildc's own exit status. If `generated/plan.json` exists, the command gets it too, mounted at `/plan/plan.json`.
+A flag takes its option's type, choices and description. A `bool` option gives `--<name>` and `--no-<name>`. A secret option is never a flag.
 
-If your command's `run` names no `args` of its own, your executable receives the command's own words. Then it receives each positional argument in the order your `args` block declares. Then it receives each flag in the order your `flags` block declares, each written `--<name>=<value>`.
+An `option` inside a command's block takes the same nodes as a plugin option. It is a flag of that command and the commands nested in it. `buildc.kdl` cannot set it. Its name cannot be a plugin option's name, an argument's name, or `help`.
 
-If `run` does name `args`, you choose the arguments yourself. buildc fills placeholders in them before the container starts. `{<name>}` is the argument or flag of that name. `{target-image}` is the image `buildc build` made for the build that a `from="builds"` argument names. `{filesystem}` and `{bootloader}` are that build's install answers. buildc refuses a placeholder it does not know. Write `{{` and `}}` for a literal brace, the same way a component's option value does.
+Every option declares a `default` or `optional=#true`. An optional option holds no value until a call gives the flag.
 
-A command can name its own executable with `exec=`. Its subcommands inherit that executable. A command's name cannot clash with a buildc command or with another enabled plugin's command. `buildc check` refuses either clash.
+Write a value's description as what the value is, such as "The size of the disk", never how you give it. It serves the form and `--help` alike.
+
+buildc checks every value you give against its type and `choices`. A value not given takes its default. A value with no default is asked for in the terminal UI. With `--no-tui` the command fails instead and names the missing argument. A `bool` option is never asked for.
+
+### The command form
+
+A bare call has no argument and no flag. It opens a form in a terminal before the command runs. A call with any argument or flag runs at once. A script never stops at the form. `--no-tui` never opens the form. The form adds no manifest node.
+
+The form lists the arguments first, then the options outside a group, then each group in the order the manifest declares it.
+
+Each row starts at the value the call would take, with the value's description on the same line. A value with no setting reads `not set`.
+
+A value with `choices`, a `bool`, a build, a file and a backend option are pickers. Any other value is text.
+
+A backend option lists only the backends that serve the arguments in the form. If the option holds a value and one backend serves the command, the form names that backend above the rows and offers no choice.
+
+An option that an argument's `in=` reads, such as `dir`, has no row. A call changes it with its flag.
+
+`type="secret"` holds a value you type that nobody else should see, such as a password. It is masked in the form. It is never a flag or a placeholder. It stays out of shell history and process arguments.
+
+Give a secret option `env=`. Declare the same name as a `secret` access entry on every plugin with a `run` block that can serve the option: the plugin itself and each backend that runs. `buildc check` refuses a secret option that a running container does not read. The value then reaches the container through the secrets env file. You agree to it with the rest of the access. Here is a secret option that needs another option:
+
+```kdl
+option "password" type="secret" env="VM_PASSWORD" optional=#true {
+    description "The password of the account that user names"
+    needs "user"
+}
+```
+
+If buildc's environment already sets that variable, the form shows it masked and takes no input.
+
+Gather options under a heading with `group "<heading>"`. It applies in the form and `--help`. A grouped option is otherwise the same option. `buildc.kdl` sets it by its name alone.
+
+Use `needs "<option>"` to keep a row at `not set` until another option holds a value.
+
+### File arguments
+
+Declare `from="files"` for a value that takes one file. `in=` names the repository folder to search and may read an option, such as `in="{dir}"`. A `match` node lists accepted file names. `*` stands for any run of characters. Here is a file argument:
+
+```kdl
+args {
+    image from="files" in="{dir}" {
+        match "*.qcow2" "*.raw" "*.iso"
+        description "The disk image file, or the build whose disk image boots"
+    }
+}
+```
+
+`buildc check` refuses `in=` or `match` on a value without `from="files"`. It also refuses an `in=` folder outside the repository.
+
+buildc chooses the file on your machine before the container starts. A value that names a file is that file, even outside the repository. Any other value narrows the search to the folder of that name under `in`. For example, `buildc vm run web` searches `out/web/`. One match is used. Several open a picker in a terminal and are refused without one. A folder that cannot be read is reported with its path.
+
+buildc mounts the chosen file read-only at `/files/<argument>/<file name>`. The value becomes that path. The container sees no other part of the repository through the argument. A path that holds a colon is refused because a container mount cannot name it.
+
+A file inside the repository is relabelled for SELinux. The container keeps separation. A file outside the repository would be relabelled for good. On an SELinux host, buildc asks whether to run without separation. The question defaults to no. Without a terminal, buildc refuses the file. A host without SELinux has no separation to drop. buildc then mounts the file without asking.
+
+### How a command runs
+
+A command runs with your own terminal. Its mounts are writable exactly as `access` declares. Its exit status becomes buildc's. If `generated/plan.json` exists, it is mounted at `/plan/plan.json`.
+
+If `run` names no `args`, the executable receives the command's words, then each positional argument in `args` order, then each flag as `--<name>=<value>`. A `bool` flag is `--<name>` when true and `--no-<name>` when false.
+
+If `run` names `args`, buildc fills placeholders before the container starts. `{<name>}` is that argument or flag. `{target-image}` is the image `buildc build` made for the build a `from="builds"` argument names. `{filesystem}`, `{bootloader}` and `{composefs}` are that build's install answers: the build's `install` node in `buildc.kdl` gives each, and the base component's `base` node answers the rest. `{composefs}` is `true` or `false`. An unknown placeholder is refused. `{{` and `}}` write a literal brace.
+
+Name a command's own executable with `exec=`. Its subcommands inherit it.
+
+A command name cannot clash with a buildc command or another enabled plugin's command. `buildc check` refuses either.
 
 ## Backends
 
-A command can hand its work to a backend: a child plugin that one of your plugin's options names. The user picks the backend by setting that option in `buildc.kdl`. For a single call, the user can instead pass `--backend=<child>`.
+A command can hand its work to a backend, a child plugin that one of the plugin's options names. You pick it by setting that option in `buildc.kdl`. The option is an ordinary flag. `--qcow2=image-builder` picks a backend for one call. buildc adds no backend flag of its own. The plugin chooses the option's name.
 
-Inside the command, a selection node chooses which backend runs. Its name is one `{<option>}` segment, naming the option that picks the backend. Its `type=` property names the argument value the node serves. Its block passes values into the backend's own options.
+Inside the command, a selection node chooses which backend runs. Its name is one `{<option>}` segment. Its `type=` property names the argument value it serves. Its block passes values into the backend's options. Here is an option that picks a backend and its selection node:
 
 ```kdl
 option "qcow2" type="string" {
-    choices "bootc" "image-builder"
     default "bootc"
 }
 commands {
@@ -215,9 +287,33 @@ commands {
 }
 ```
 
-A selection node with no property serves every call of its command. A value inside the node's block reads an argument or flag of the command, or one of `{target-image}`, `{filesystem}` and `{bootloader}`.
+An option that a selection node reads lists no `choices`. Its value names a child. buildc looks for that child in the plugin's own folder, then in the other libraries the repository enables under the same path. So another library can offer a backend, as `plugins/disk/bootc-anywhere` in a community library does for `disk`.
 
-The backend itself declares the options it reads in its own `run`:
+A backend resolves its library as a component path does. If one library holds it, that library serves it. If several do, the default library serves it. Otherwise `library="<name>"` on the setting names the library, as `iso "bootc-anywhere" library="contrib"`.
+
+A selection node with no property serves every call of its command. A node whose option holds no value serves no call. The first node in declaration order that serves a call runs. An optional command option can therefore pick a backend for one call and override the nodes below it. For example, `build qcow2 --builder=image-builder` runs `image-builder`, and `build qcow2` runs what `qcow2` names:
+
+```kdl
+commands {
+    command "build" {
+        option "builder" type="string" optional=#true {
+            description "The backend that builds the disk image in place of the one its type names"
+        }
+        "{builder}" {
+            type "{type}"
+            target-image "{target-image}"
+        }
+        "{qcow2}" type="qcow2" {
+            type "{type}"
+            target-image "{target-image}"
+        }
+    }
+}
+```
+
+A value in a node's block reads an argument or option of the command, or one of `{target-image}`, `{filesystem}`, `{bootloader}` and `{composefs}`.
+
+The backend declares the options it reads, and those decide which calls it serves. It serves a node when it declares each option the node passes and accepts each value passed. Here is a backend's own manifest. The `bootc` backend below serves `qcow2` and `raw`. It never serves `iso`.
 
 ```kdl
 // bootc/plugin.kdl
@@ -231,22 +327,25 @@ run {
 }
 ```
 
-A backend's option can leave out `default` because the selection node supplies the value instead. `buildc.kdl` cannot set an option that a selection node already passes.
+buildc lists the backends that serve each option in `buildc why plugin:<name>`, in the command's `--help` and in its errors. The manifest itself repeats no list.
 
-`buildc check` refuses each of these mistakes:
+A backend's option may leave out `default` because the selection node supplies the value. `buildc.kdl` cannot set an option that a node already passes. A backend option the node does not pass takes the `buildc.kdl` setting for that child, then its default. An optional option without a value stays unset.
 
-- a selection node that names an option your manifest never declared
-- an option value that names no child folder
-- two selection nodes that the same call could satisfy
-- a value the backend's option does not accept
-- a private backend that declares hooks
-- a backend that reads a placeholder that is none of its own options
+Add a backend from another library with `buildc add plugin <plugin>.<backend>`. If several libraries hold it, the command asks which one. Without a terminal, `--library <name>` names the library. The command then asks whether the backend becomes the default of an option that it serves. A yes writes that option's setting. A no writes a child node, as `bootc-anywhere library="contrib"` inside the plugin's node. The backend is then available and runs only when a call names it, as `--iso=bootc-anywhere`. The lock records the backend with its own commit and its own agreed access.
+
+`buildc add plugin` refuses a backend that the parent's own library already holds.
+
+`buildc update` compares a backend from another library with its own lock entry. It shows new access and asks before it moves the backend. Without a terminal and without `--agree`, the parent and its backends stay at their locked commits.
+
+Copy a backend into the repository with `buildc copy plugin <plugin>.<backend>`. It lands in the repository's own `plugins/<plugin>/`.
+
+`buildc check` refuses several shapes here. A selection node cannot name an undeclared option. An option a selection node reads cannot have `choices`. No option can be named `help`. An option value cannot name a child that no enabled library holds. Two selection nodes cannot both satisfy the same call unless the earlier node's option is optional. A backend cannot be named where it does not accept a value its node passes. A private backend cannot declare hooks. A backend cannot read a placeholder that is not one of its own options.
 
 ## Writing an executor plugin
 
-An executor is a plugin that turns the repository's pipelines into the files a CI service runs. A pipeline is an ordered list of buildc commands that a library defines in `pipeline.kdl`. See [the pipeline schema](schema/pipeline.md) for every node it can hold. The repository names the pipelines it runs. `buildc generate` writes each one into `plan.json` under `pipelines`.
+An executor is a plugin that turns the repository's pipelines into the files a CI service runs. A pipeline is an ordered list of buildc commands that a library defines in `pipeline.kdl`. Every pipeline node is on [the pipeline schema](schema/pipeline.md).
 
-An executor answers the `generate` hook. It reads the plan from `/plan/plan.json` and returns one workflow file for each pipeline it finds there.
+The repository names the pipelines it runs. `buildc generate` writes each one into `plan.json` under `pipelines`. Answer the `generate` hook: read the plan from `/plan/plan.json` and return one workflow file per pipeline. Here is the shape an executor reads from the plan:
 
 ```json
 {
@@ -270,8 +369,12 @@ An executor answers the `generate` hook. It reads the plan from `/plan/plan.json
 }
 ```
 
-`triggers` lists when the pipeline runs. `on` is `push`, `pr`, `schedule`, `tag` or `manual`. A `schedule` trigger adds `frequency` and `time`. A `tag` trigger adds `pattern`. `builds` lists the builds the pipeline runs for.
+`triggers` lists when the pipeline runs. `on` is `push`, `pr`, `schedule`, `tag` or `manual`. `schedule` adds `frequency` and `time`. `tag` adds `pattern`. `builds` lists the builds the pipeline runs for.
 
-`steps` arrive in the order they run. Each step's `after` names the steps that must finish first. Your executor needs no ordering logic of its own. A step with `per_build` set runs once for every build. Your executor replaces `{build}` in that step's `run` with the build's name. A step's `when` is `publish`, `pr` or null. A `publish` step runs only in a run that publishes. A `pr` step runs only in a pull request.
+`steps` arrive in run order. `after` names the steps that finish first. The executor itself needs no ordering logic.
 
-`run` is the buildc command to execute, without the leading `buildc` itself. `permissions` and `secrets` name what the step needs from the CI service. Your executor translates those into that service's own syntax.
+Run a step with `per_build` once per build, and replace `{build}` in its `run` with the build's name.
+
+A step's `when` is `publish`, `pr` or null. A `publish` step runs only in a run that publishes. A `pr` step runs only in a pull request.
+
+`run` is the buildc command without the leading `buildc`. `permissions` and `secrets` name what the step needs from the CI service. Translate `permissions` and `secrets` into the CI service's own syntax.

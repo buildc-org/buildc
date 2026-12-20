@@ -44,7 +44,7 @@ source: tests/golden/harness.rs
           "because": "and so it lifts nothing"
         }
       ],
-      "layout": null,
+      "install": null,
       "base": {
         "path": "base-image/fedora-bootc-44",
         "defined": null,
@@ -257,6 +257,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [],
           "verify_exceptions": [],
           "assets": [],

@@ -66,12 +66,6 @@ The generated `image-build.yml` runs the declared backend.
   the root podman store. The later steps do not change. A publishing run also
   writes the layer cache.
 
-## In a local VM
-
-`buildc vm run --rebuild` always uses `buildah`, whatever `buildc.kdl` declares.
-The VM boots the image from the podman store. A local VM build of a `buildx`
-repository is therefore a `buildah` build.
-
 ## What the build produces
 
 `buildah` leaves the image in the local podman store. `buildx` loads it into

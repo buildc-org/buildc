@@ -40,6 +40,7 @@ pub enum OptType {
     String,
     Bool,
     List,
+    Secret,
 }
 
 impl OptType {
@@ -48,6 +49,7 @@ impl OptType {
             "string" => Some(Self::String),
             "bool" => Some(Self::Bool),
             "list" => Some(Self::List),
+            "secret" => Some(Self::Secret),
             _ => None,
         }
     }
@@ -56,10 +58,14 @@ impl OptType {
 pub struct Opt {
     pub name: String,
     pub ty: OptType,
+    pub description: String,
     pub default: Vec<Value>,
     pub choices: Vec<String>,
     pub span: Span,
     pub renovate: Option<VersionTracker>,
+    pub needs: Option<String>,
+    /// The option sits under this heading of the plugin manifest's `group` block.
+    pub group: Option<String>,
 }
 
 pub struct VersionTracker {
@@ -79,6 +85,7 @@ pub struct Setting {
     pub name: String,
     pub values: Vec<Value>,
     pub removes: Vec<Value>,
+    pub backend_library: Option<String>,
     pub span: Span,
 }
 
@@ -115,6 +122,10 @@ impl Verb {
     }
 }
 
+pub(crate) fn is_null(values: &[Value]) -> bool {
+    matches!(values, [Value::Null])
+}
+
 pub fn env_name(option: &str) -> String {
     format!("OPT_{}", option.to_uppercase().replace('-', "_"))
 }
@@ -135,6 +146,8 @@ pub(crate) fn env_value(ty: OptType, values: &[Value]) -> String {
             .filter_map(|v| v.as_string())
             .collect::<Vec<_>>()
             .join(" "),
+        // A manifest gives a secret no value to write.
+        OptType::Secret => String::new(),
     }
 }
 
@@ -156,7 +169,25 @@ pub(crate) fn check_values(
         );
     };
 
+    if is_null(values) {
+        if ty == OptType::Bool {
+            bad(
+                format!("option `{name}` is a bool, so it takes #true or #false and never #null"),
+                "declare `default #false` for an option that starts off",
+            );
+            return false;
+        }
+        return true;
+    }
+
     match ty {
+        OptType::Secret => {
+            bad(
+                format!("option `{name}` is a secret, so no manifest gives it a value"),
+                "declare `optional=#true`. The user gives the secret in the command form or in buildc's environment under its `env=` name",
+            );
+            ok = false;
+        }
         OptType::Bool => {
             if values.len() != 1 || values[0].as_bool().is_none() {
                 bad(

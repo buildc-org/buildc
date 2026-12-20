@@ -257,9 +257,10 @@ fn unresolved(by: &str, path: &str, why: Unresolved, src: &Source, span: Span) -
             )
             .at(span, "not in a library")
             .help(
-                "a name is a component path below the components folder of a library that \
-                 buildc.kdl declares or of this repository. A dotted name is never an inline \
-                 component. An inline component takes an undotted name.",
+                "a name is a component path below the components folder of a library. \
+                 `libraries` in buildc.kdl declares the libraries, and without it the repository \
+                 root is the only one. A dotted name is never an inline component. An inline \
+                 component takes an undotted name.",
             ),
             (None, names) => {
                 let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
@@ -812,7 +813,7 @@ fn clash(
             "neither lists the other, so the order of their values is unsettled; set the values \
              in one of them",
         ),
-        OptType::String | OptType::Bool => {
+        OptType::String | OptType::Bool | OptType::Secret => {
             let nearest_setters = nearest(&setters, near);
             (
                 nearest_setters

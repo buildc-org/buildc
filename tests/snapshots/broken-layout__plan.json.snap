@@ -30,10 +30,7 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": false,
       "allows": [],
-      "layout": {
-        "filesystem": "xfs",
-        "bootloader": ""
-      },
+      "install": null,
       "base": {
         "path": "base-image/debian-forky",
         "defined": null,
@@ -129,6 +126,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [],
           "verify_exceptions": [],
           "assets": [],
@@ -167,10 +169,7 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": false,
       "allows": [],
-      "layout": {
-        "filesystem": "zfs",
-        "bootloader": ""
-      },
+      "install": null,
       "base": {
         "path": "base-image/arch-bootc-latest",
         "defined": null,
@@ -263,6 +262,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [],
           "verify_exceptions": [],
           "assets": [],

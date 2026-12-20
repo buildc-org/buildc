@@ -6,10 +6,10 @@ pub const LUKS_INITRAMFS: &str = "luks-initramfs";
 pub const UKI_FILESYSTEM: &str = "btrfs";
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-struct Settled {
-    composefs: bool,
+pub(crate) struct Settled {
+    pub(crate) composefs: bool,
     generic: bool,
-    filesystem: String,
+    pub(crate) filesystem: String,
     admin: String,
 }
 
@@ -33,7 +33,11 @@ fn flag(
     [build, base].into_iter().flatten().find_map(pick)
 }
 
-fn settle(base: Option<&Layout>, build: Option<&Layout>, uki: bool) -> Option<(Settled, String)> {
+pub(crate) fn settle(
+    base: Option<&Layout>,
+    build: Option<&Layout>,
+    uki: bool,
+) -> Option<(Settled, String)> {
     let told = |pick: fn(&Layout) -> &str| told(base, build, pick).map(str::to_string);
     let flag = |pick: fn(&Layout) -> Option<bool>| flag(base, build, pick);
     let bootloader = if uki {
@@ -103,13 +107,7 @@ pub fn seals(base: Option<&Layout>, build: Option<&Layout>, uki: bool) -> bool {
     uki || flag(base, build, |declared| declared.composefs).unwrap_or(false)
 }
 
-pub fn build(
-    list: &List,
-    name: &str,
-    image: &str,
-    imgref: &str,
-    stores: &[String],
-) -> Option<Json> {
+pub fn build(list: &List, name: &str, image: &str, imgref: &str) -> Option<Json> {
     let published = list
         .targets()
         .into_iter()
@@ -136,56 +134,7 @@ pub fn build(
     if provides(declared, &entries, LUKS_INITRAMFS) {
         fields.push(("luksInitramfs", Json::Bool(true)));
     }
-    if !stores.is_empty() {
-        fields.push((
-            "additionalImageStores",
-            Json::strings(stores.iter().cloned()),
-        ));
-    }
     Some(Json::object(fields))
-}
-
-pub const STORE: &str = "/var/lib/buildc/store";
-
-const SIZE: &str = "20G";
-
-pub const LIVE_ENV: &str = include_str!("installer.Containerfile");
-
-pub fn live(published: &str) -> String {
-    format!("localhost/{published}-installer:latest")
-}
-
-pub fn media(list: &List, name: &str, image: &str, imgref: &str) -> Option<Json> {
-    let target = list.targets().into_iter().find(|t| t.to_string() == name)?;
-    let declared = list.images.iter().find(|i| i.id == target.image)?;
-    declared.base.as_ref()?;
-    settle(
-        declared.base_install(),
-        declared.layout.as_ref(),
-        declared.seals_uki(),
-    )?;
-    let published = target.published();
-
-    Some(Json::object([
-        ("media_name", Json::string(format!("{published}-install"))),
-        ("size", Json::string(SIZE)),
-        (
-            "bootable_environments",
-            Json::array([Json::object([
-                ("id", Json::string("installer")),
-                ("image", Json::string(live(&published))),
-                ("title", Json::string(format!("{} installer", declared.id))),
-                ("modes", Json::strings(["live"])),
-            ])]),
-        ),
-        (
-            "offline_payloads",
-            Json::array([Json::object([
-                ("source", Json::string(image)),
-                ("ref", Json::string(imgref)),
-            ])]),
-        ),
-    ]))
 }
 
 #[cfg(test)]
@@ -210,29 +159,25 @@ mod tests {
             "forky",
             "localhost/forky:latest",
             "ghcr.io/someone/forky:latest",
-            &[STORE.to_string()],
         )
         .expect("a debian target has an answer");
         assert_eq!(
             recipe.render(),
-            format!(
-                "{{\n  \"image\": \"localhost/forky:latest\",\n  \"targetImgref\": \
-                 \"ghcr.io/someone/forky:latest\",\n  \"composeFsBackend\": true,\n  \
-                 \"genericImage\": true,\n  \"bootloader\": \"grub2\",\n  \
-                 \"filesystem\": \"ext4\",\n  \"hostname\": \"forky\",\n  \"user\": \
-                 {{\n    \"groups\": [\n      \"sudo\"\n    ]\n  }},\n  \
-                 \"additionalImageStores\": [\n    \"{STORE}\"\n  ]\n}}\n"
-            )
+            "{\n  \"image\": \"localhost/forky:latest\",\n  \"targetImgref\": \
+             \"ghcr.io/someone/forky:latest\",\n  \"composeFsBackend\": true,\n  \
+             \"genericImage\": true,\n  \"bootloader\": \"grub2\",\n  \
+             \"filesystem\": \"ext4\",\n  \"hostname\": \"forky\",\n  \"user\": \
+             {\n    \"groups\": [\n      \"sudo\"\n    ]\n  }\n}\n"
         );
 
-        let field =
-            |list: &List, name: &str, key: &str| match build(list, name, "image", "imgref", &[]) {
-                Some(Json::Object(fields)) => fields
-                    .iter()
-                    .find(|(had, _)| had == key)
-                    .map(|(_, value)| value.render().trim().to_string()),
-                _ => None,
-            };
+        let field = |list: &List, name: &str, key: &str| match build(list, name, "image", "imgref")
+        {
+            Some(Json::Object(fields)) => fields
+                .iter()
+                .find(|(had, _)| had == key)
+                .map(|(_, value)| value.render().trim().to_string()),
+            _ => None,
+        };
         assert_eq!(
             field(&deb, "ubuntu", "bootloader").as_deref(),
             Some("\"grub2\"")
@@ -258,14 +203,12 @@ mod tests {
             field(&fedora, &target, "user").as_deref(),
             Some("{\n  \"groups\": [\n    \"wheel\"\n  ]\n}")
         );
-
-        assert!(field(&deb, "forky", "additionalImageStores").is_none());
     }
 
     #[test]
     fn a_declared_layout_replaces_the_base_filesystem() {
         let deb = fixture("deb-families");
-        let recipe = build(&deb, "debian", "image", "imgref", &[]).expect("a debian target");
+        let recipe = build(&deb, "debian", "image", "imgref").expect("a debian target");
         let field = |key: &str| match &recipe {
             Json::Object(fields) => fields
                 .iter()
@@ -277,7 +220,7 @@ mod tests {
         assert_eq!(field("bootloader").as_deref(), Some("\"systemd\""));
         assert_eq!(field("composeFsBackend").as_deref(), Some("true"));
 
-        let plain = build(&deb, "forky", "image", "imgref", &[]).expect("a debian target");
+        let plain = build(&deb, "forky", "image", "imgref").expect("a debian target");
         let Json::Object(fields) = plain else {
             panic!("a recipe is an object")
         };
@@ -326,11 +269,11 @@ mod tests {
         assert_eq!(unanswered(Some(&base), None, false), ["bootloader"]);
         assert_eq!(settle(Some(&base), None, false), None);
         let deb = fixture("deb-families");
-        assert!(build(&deb, "ubuntu", "image", "imgref", &[]).is_some());
+        assert!(build(&deb, "ubuntu", "image", "imgref").is_some());
 
         let silent = fixture("multi-image");
         let name = silent.default_target().expect("a target").to_string();
-        assert!(build(&silent, &name, "image", "imgref", &[]).is_none());
+        assert!(build(&silent, &name, "image", "imgref").is_none());
         assert!(refusal(&silent, &name).contains("answers no bootloader"));
     }
 
@@ -375,8 +318,8 @@ mod tests {
     #[test]
     fn an_image_on_a_silent_base_installs_off_its_own_declaration() {
         let arch = fixture("unmeasured-family");
-        let recipe = build(&arch, "arch", "localhost/arch:latest", "imgref", &[])
-            .expect("all five are declared");
+        let recipe =
+            build(&arch, "arch", "localhost/arch:latest", "imgref").expect("all five are declared");
         assert_eq!(
             recipe.render(),
             "{\n  \"image\": \"localhost/arch:latest\",\n  \"targetImgref\": \"imgref\",\n  \
@@ -384,105 +327,6 @@ mod tests {
              \"systemd\",\n  \"filesystem\": \"btrfs\",\n  \"hostname\": \"arch\",\n  \
              \"user\": {\n    \"groups\": [\n      \"wheel\"\n    ]\n  }\n}\n"
         );
-        assert!(media(&arch, "arch", "localhost/arch:latest", "imgref").is_some());
-    }
-
-    #[test]
-    fn the_media_embeds_the_local_build_under_the_published_name() {
-        let deb = fixture("deb-families");
-        let assembled = media(
-            &deb,
-            "forky",
-            "localhost/forky:latest",
-            "ghcr.io/someone/forky:latest",
-        )
-        .expect("a debian target has an answer");
-        assert_eq!(
-            assembled.render(),
-            "{\n  \"media_name\": \"forky-install\",\n  \"size\": \"20G\",\n  \
-             \"bootable_environments\": [\n    {\n      \"id\": \"installer\",\n      \
-             \"image\": \"localhost/forky-installer:latest\",\n      \"title\": \
-             \"forky installer\",\n      \"modes\": [\n        \"live\"\n      ]\n    }\n  ],\n  \"offline_payloads\": [\n    {\n      \"source\": \
-             \"localhost/forky:latest\",\n      \"ref\": \
-             \"ghcr.io/someone/forky:latest\"\n    }\n  ]\n}\n"
-        );
-
-        assert!(media(&deb, "not-a-target", "image", "imgref").is_none());
-    }
-
-    #[test]
-    fn the_live_graphroot_is_a_required_native_tmpfs() {
-        assert!(LIVE_ENV
-            .contains("COPY <<'MOUNT' /usr/lib/systemd/system/var-lib-containers-storage.mount"));
-        assert!(LIVE_ENV.contains("What=tmpfs\nWhere=/var/lib/containers/storage"));
-        assert_eq!(
-            LIVE_ENV
-                .lines()
-                .filter(|line| *line == "Requires=var-lib-containers-storage.mount")
-                .count(),
-            2
-        );
-        assert!(!LIVE_ENV.contains("mount_program"));
-    }
-
-    #[test]
-    fn both_installer_units_hand_over_to_the_binary_the_live_environment_stages() {
-        const STAGES: &str = "tar -xf /tmp/installer.tar.gz -C /usr/bin bootc-anywhere";
-        const RUNS: &str = "/usr/bin/bootc-anywhere";
-        assert!(
-            LIVE_ENV.contains(STAGES),
-            "the live environment does not stage the installer"
-        );
-        for unit in ["bootc-anywhere.service", "bootc-anywhere-vt.service"] {
-            let heredoc = format!("/usr/lib/systemd/system/{unit}\n");
-            let body = LIVE_ENV.split_once(&heredoc).map_or_else(
-                || panic!("{unit} is never written"),
-                |(_, rest)| rest.split_once("\nUNIT\n").map_or(rest, |(body, _)| body),
-            );
-            let exec: Vec<&str> = body
-                .lines()
-                .filter_map(|line| line.strip_prefix("ExecStart="))
-                .collect();
-            assert_eq!(exec.len(), 1, "{unit} runs {} things", exec.len());
-            assert_eq!(
-                exec[0].split_whitespace().last(),
-                Some(RUNS),
-                "{unit} hands over to something else: {}",
-                exec[0]
-            );
-        }
-    }
-
-    #[test]
-    fn the_units_that_autostart_the_installer_own_the_console_they_draw_on() {
-        for unit in ["bootc-anywhere.service", "bootc-anywhere-vt.service"] {
-            assert!(
-                LIVE_ENV.contains(&format!("systemctl enable {unit}")),
-                "{unit} is never enabled"
-            );
-            assert!(
-                LIVE_ENV.contains(&format!("/usr/lib/systemd/system/{unit}")),
-                "{unit} is enabled but never written"
-            );
-        }
-        let directives = |want: &str| LIVE_ENV.lines().filter(|line| line.trim() == want).count();
-        assert_eq!(directives("Conflicts=getty@tty1.service"), 2);
-        let masks = LIVE_ENV
-            .lines()
-            .find(|line| line.contains("systemctl mask getty@"))
-            .expect("the getty on the installer's console is masked");
-        for masked in ["getty@tty1.service", "autovt@tty1.service"] {
-            assert!(masks.contains(masked), "{masked} is not in {masks}");
-        }
-        assert_eq!(directives("TTYPath=/dev/tty1"), 1);
-        let kmscon: Vec<&str> = LIVE_ENV
-            .lines()
-            .filter(|line| line.starts_with("ExecStart=") && line.contains("kmscon"))
-            .collect();
-        assert_eq!(kmscon.len(), 1, "{kmscon:?}");
-        for want in ["--vt=1", "--oneshot", "--no-switchvt"] {
-            assert!(kmscon[0].contains(want), "{want} is not in {}", kmscon[0]);
-        }
     }
 
     #[test]
@@ -492,7 +336,7 @@ mod tests {
         half.filesystem = "btrfs".into();
         assert!(settle(None, Some(&half), false).is_none());
         let deb = fixture("deb-families");
-        assert!(build(&deb, "not-a-target", "image", "imgref", &[]).is_none());
+        assert!(build(&deb, "not-a-target", "image", "imgref").is_none());
     }
 
     #[test]
@@ -506,7 +350,7 @@ mod tests {
         assert_eq!(unanswered(Some(&base), None, true), Vec::<&str>::new());
 
         let list = crate::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/repos/uki")).list;
-        let recipe = build(&list, "shim", "image", "imgref", &[])
+        let recipe = build(&list, "shim", "image", "imgref")
             .expect("an installable UKI image")
             .render();
         assert!(recipe.contains("\"bootloader\": \"systemd\""), "{recipe}");

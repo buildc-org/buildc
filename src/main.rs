@@ -98,7 +98,6 @@ fn flags(matches: &ArgMatches) -> Result<dispatch::Flags, Error> {
         base_scan: path("base_scan"),
         tags: many("tag"),
         kernel: one("kernel"),
-        ram: one("ram"),
         backend: one("backend"),
         oci_output: one("oci_output"),
         secrets: many("secret"),
@@ -108,7 +107,6 @@ fn flags(matches: &ArgMatches) -> Result<dispatch::Flags, Error> {
         stage: switch("stage"),
         agree: switch("agree"),
         all: switch("all"),
-        rebuild: switch("rebuild"),
         dependencies: !many("dependencies").is_empty(),
         providers: many("dependencies")
             .into_iter()

@@ -72,11 +72,6 @@ Every command takes these options, before or after its own words. [`buildc`](#bu
 | [`buildc build [target]`](#buildc-build) | build one target with the container backend |  |
 | [`buildc push [target]`](#buildc-push) | publish one built target to its registry |  |
 | [`buildc promote [target]`](#buildc-promote) | move a staged digest to the public tags |  |
-| [`buildc vm build [type]`](#buildc-vm-build) | make the disk for the target |  |
-| [`buildc vm run [type]`](#buildc-vm-run) | boot that disk under qemu and build it if missing |  |
-| [`buildc vm spawn [type]`](#buildc-vm-spawn) | boot the disk with systemd-vmspawn |  |
-| [`buildc media build`](#buildc-media-build) | assemble the installer media for the target |  |
-| [`buildc media run`](#buildc-media-run) | boot that media under qemu and build it if missing |  |
 | [`buildc validate <image>`](#buildc-validate) | check one built image with the tool that built it |  |
 | [`buildc attribute <image>`](#buildc-attribute) | map each layer of a built image to its component |  |
 
@@ -553,8 +548,8 @@ them. Git tracks each copy and the user can review and change it.
 `buildc update buildc` does not replace it. The scripts are:
 
 - `Containerfile.skeleton`, the Containerfile around the generated component layers
-- `lint.sh`, `buildc.sh`, `smoke.sh`, `vm.sh` and `media.sh`, which `buildc generate`
-  otherwise writes into `generated/scripts/`
+- `lint.sh`, `buildc.sh` and `smoke.sh`, which `buildc generate` otherwise writes
+  into `generated/scripts/`
 
 It asks which scripts to keep. The list holds only the scripts that `scripts/`
 does not hold yet.
@@ -1203,8 +1198,7 @@ verifies the signature when the base names a verifier.
 | `--no-cache-from` | build without importing the registry layer cache |
 
 > [!NOTE]
-> It writes no build file. Run `buildc generate` first, or `buildc vm run
-> --rebuild` to run both.
+> It writes no build file. Run `buildc generate` first.
 >
 > It reaches a remote for three answers. It resolves the base digest. It
 > fetches the base's SPDX attestation. It asks each cloned asset's remote
@@ -1286,145 +1280,6 @@ staged digest.
 > [!NOTE]
 > It reads the digest from `out/staged/<target>.digest` and copies that digest to
 > each tag that `buildc push` would publish.
-
-## `buildc vm`
-
-Turns the built image into a disk and boots it, to try the image before it is
-published. `<type>` is `qcow2` or `raw`. A terminal prompts for it.
-`build` makes the disk. `run` boots it under qemu, and makes it first if it is
-missing. `spawn` boots it with systemd-vmspawn. An installer ISO is media, and
-`buildc media` owns it.
-
-**Usage:** `buildc vm [COMMAND]`
-
-> [!NOTE]
-> `--rebuild` runs `buildc generate` and `buildc build` in that order first.
-> Without it, nothing is fetched, written or built, and the existing disk
-> boots.
->
-> It runs `vm.sh`, from `scripts/` if the repository keeps a copy, else from
-> `generated/scripts/`. The script asks for sudo, because it reads the image out
-> of rootful podman.
->
-> Fedora and RHEL disks use bootc-image-builder, at the size that
-> `disk_config/disk.toml` sets. Debian and Ubuntu disks use
-> `bootc install to-disk`, at `DISK_SIZE`, which is 20G by default, and need
-> `skopeo`.
->
-> If a component imports `passwd.hashed-password.*`, then `run` and `spawn` add a
-> `buildc` account for the console and ask for its password. `VM_USER` changes the
-> account, and `VM_PASSWORD_HASH` gives a crypt(5) hash for a run with no
-> terminal. The account is set on the first boot only.
-
-## `buildc vm build`
-
-make the disk for the target
-
-**Usage:** `buildc vm build [OPTIONS] [type]`
-
-| Argument | Description |
-| --- | --- |
-| `<type>` | the disk type: `qcow2`, `raw` or `iso` |
-
-| Option | Description |
-| --- | --- |
-| `--target <target>` |  |
-| `--image <ref>` |  |
-| `--tag <tag>` |  |
-| `--ram <size>` |  |
-| `--rebuild` |  |
-
-## `buildc vm run`
-
-boot that disk under qemu and build it if missing
-
-**Usage:** `buildc vm run [OPTIONS] [type]`
-
-| Argument | Description |
-| --- | --- |
-| `<type>` | the disk type: `qcow2`, `raw` or `iso` |
-
-| Option | Description |
-| --- | --- |
-| `--target <target>` |  |
-| `--image <ref>` |  |
-| `--tag <tag>` |  |
-| `--ram <size>` |  |
-| `--rebuild` |  |
-
-## `buildc vm spawn`
-
-boot the disk with systemd-vmspawn
-
-**Usage:** `buildc vm spawn [OPTIONS] [type]`
-
-| Argument | Description |
-| --- | --- |
-| `<type>` | the disk type: `qcow2` or `raw` |
-
-| Option | Description |
-| --- | --- |
-| `--target <target>` |  |
-| `--image <ref>` |  |
-| `--tag <tag>` |  |
-| `--ram <size>` |  |
-| `--rebuild` |  |
-
-## `buildc media`
-
-Assembles the live installer media for the target and boots it, to try the
-install before the image is published. `build` writes `out/bootiso/install.iso`.
-`run` boots it under qemu, and makes it first if it is missing. The media
-installs from the recipe that `buildc recipe` prints.
-
-**Usage:** `buildc media [COMMAND]`
-
-> [!NOTE]
-> `--rebuild` runs `buildc generate` and `buildc build` in that order first.
-> Without it, nothing is fetched, written or built, and the existing media
-> boots.
->
-> It runs `media.sh`, from `scripts/` if the repository keeps a copy, else from
-> `generated/scripts/`. The script asks for sudo, because it reads the image out
-> of rootful podman.
->
-> The media needs a published reference, because the installed machine updates
-> from `$IMAGE_REGISTRY`. It carries the image, so an install needs no network.
-> `run` keeps the installed disk under `out/bootiso/storage/`, so a reboot
-> tests what was installed.
->
-> If a component imports `passwd.hashed-password.*`, then `run` adds a `buildc`
-> account for the console and asks for its password. `VM_USER` changes the
-> account, and `VM_PASSWORD_HASH` gives a crypt(5) hash for a run with no
-> terminal. The account is set on the first boot only.
-
-## `buildc media build`
-
-assemble the installer media for the target
-
-**Usage:** `buildc media build [OPTIONS]`
-
-| Option | Description |
-| --- | --- |
-| `--target <target>` |  |
-| `--image <ref>` |  |
-| `--tag <tag>` |  |
-| `--ram <size>` |  |
-| `--rebuild` |  |
-
-## `buildc media run`
-
-boot that media under qemu and build it if missing
-
-**Usage:** `buildc media run [OPTIONS]`
-
-| Option | Description |
-| --- | --- |
-| `--target <target>` |  |
-| `--image <ref>` |  |
-| `--tag <tag>` |  |
-| `--ram <size>` |  |
-| `--rebuild` |  |
 
 ## `buildc section`
 

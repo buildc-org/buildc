@@ -53,7 +53,7 @@ const BUILD: Node = Node::new("build", "The remote components of one build.")
 
 #[rustfmt::skip]
 const PLUGIN: Node = Node::new("plugin",
-    "One plugin from a remote library, or one local plugin that names an image by its tag.")
+    "One plugin from a remote library, or one local plugin that names an image by its tag. The lock names a backend from another library by its path under the plugin, as `disk/bootc-anywhere`.")
     .example("\"plugin-name\" library=\"buildc\" source=\"https://github.com/buildc-org/library\" commit=\"0123456789abcdef0123456789abcdef01234567\" content=\"sha256:…\"").minimal()
     .arg(Arg::Str, Say::new("`plugin` needs the name of the plugin", "no name given",
         "`plugin \"plugin-name\"`, the name in its library"))
@@ -391,18 +391,31 @@ pub fn of(list: &crate::model::image::List, before: &Lock, agreed: &[&str]) -> L
     let plugins = list
         .plugins
         .iter()
-        .filter_map(|enabled| {
+        .flat_map(|enabled| {
             let name = enabled.plugin.name.as_str();
             // Only a plugin that this run follows takes the access that its manifest asks for.
             // Every other plugin keeps the access of its lock entry.
-            let access = match agreed.contains(&name) {
-                true => enabled.plugin.access_entries(),
-                false => before
-                    .plugin(enabled.library.as_deref(), name)
+            let follows = agreed.contains(&name);
+            let kept = |library: Option<&str>, name: &str| {
+                before
+                    .plugin(library, name)
                     .map(|held| held.access.clone())
-                    .unwrap_or_default(),
+                    .unwrap_or_default()
+            };
+            let access = match follows {
+                true => enabled.own_access(),
+                false => kept(enabled.library.as_deref(), name),
             };
             locked_plugin(enabled, access)
+                .into_iter()
+                .chain(locked_foreign(
+                    enabled,
+                    |library, path, asked| match follows {
+                        true => asked,
+                        false => kept(library, path),
+                    },
+                ))
+                .collect::<Vec<_>>()
         })
         .collect();
     Lock { builds, plugins }
@@ -426,30 +439,93 @@ fn locked_plugin(enabled: &crate::plugin::Enabled, access: Vec<String>) -> Optio
         name: plugin.name.clone(),
         library: enabled.library.clone(),
         remote,
-        images: plugin.locked_images(),
+        images: enabled.own_images(),
         access,
     })
+}
+
+fn locked_foreign(
+    enabled: &crate::plugin::Enabled,
+    access: impl Fn(Option<&str>, &str, Vec<String>) -> Vec<String>,
+) -> Vec<LockedPlugin> {
+    enabled
+        .foreign_backends
+        .iter()
+        .filter_map(|held| {
+            let child = enabled
+                .plugin
+                .children
+                .iter()
+                .find(|child| child.name == held.name)?;
+            let path = enabled.foreign_path(held);
+            let remote = match (&held.library, &held.revision) {
+                (Some(_), Some(revision)) => Some(LockedRemote {
+                    source: revision.source.clone(),
+                    commit: revision.commit.clone(),
+                    content: content(&child.dir)?,
+                }),
+                _ if child.tagged() => None,
+                _ => return None,
+            };
+            let asked = match remote {
+                Some(_) => access(held.library.as_deref(), &path, child.access_entries()),
+                None => Vec::new(),
+            };
+            Some(LockedPlugin {
+                name: path,
+                library: held.library.clone(),
+                remote,
+                images: child.locked_images(),
+                access: asked,
+            })
+        })
+        .collect()
 }
 
 pub fn record_plugin(
     root: &Path,
     enabled: &crate::plugin::Enabled,
 ) -> Result<Option<crate::create::Change>, String> {
-    let Some(held) = locked_plugin(enabled, enabled.plugin.access_entries()) else {
+    let held: Vec<LockedPlugin> = locked_plugin(enabled, enabled.own_access())
+        .into_iter()
+        .chain(locked_foreign(enabled, |_, _, asked| asked))
+        .collect();
+    recorded(root, held, &enabled.plugin.name)
+}
+
+pub fn record_foreign(
+    root: &Path,
+    enabled: &crate::plugin::Enabled,
+    backend: &str,
+) -> Result<Option<crate::create::Change>, String> {
+    let held: Vec<LockedPlugin> = locked_foreign(enabled, |_, _, asked| asked)
+        .into_iter()
+        .filter(|held| held.name == format!("{}/{backend}", enabled.plugin.name))
+        .collect();
+    recorded(root, held, &format!("{}.{backend}", enabled.plugin.name))
+}
+
+fn recorded(
+    root: &Path,
+    held: Vec<LockedPlugin>,
+    name: &str,
+) -> Result<Option<crate::create::Change>, String> {
+    if held.is_empty() {
         return Ok(None);
-    };
+    }
     let existed = root.join(FILE).exists();
     let mut lock = Lock::read(root);
-    lock.plugins
-        .retain(|other| (&other.library, &other.name) != (&held.library, &held.name));
-    lock.plugins.push(held);
+    lock.plugins.retain(|other| {
+        !held
+            .iter()
+            .any(|new| (&other.library, &other.name) == (&new.library, &new.name))
+    });
+    lock.plugins.extend(held);
     if !lock.write(root)? {
         return Ok(None);
     }
     Ok(Some(match existed {
-        true => {
-            crate::create::Change::Updated(format!("plugin `{}` recorded", enabled.plugin.name))
-        }
+        true => crate::create::Change::Updated(format!("plugin `{name}` recorded")),
         false => crate::create::Change::Created,
     }))
 }

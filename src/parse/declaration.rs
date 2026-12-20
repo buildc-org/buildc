@@ -275,7 +275,7 @@ pub(crate) fn append_inside(
     let mut doc = document(&text).map_err(|err| format!("{} {err}", file.display()))?;
     let (here, at, depth) = spanned(&mut doc, node, 0)
         .ok_or_else(|| format!("{} holds no node where buildc read one", file.display()))?;
-    let children = here.nodes_mut()[at].ensure_children();
+    let children = opened_block(&mut here.nodes_mut()[at]);
     push(children, depth + 1, declaration, "")?;
     let out = written(&doc).map_err(|err| format!("{} {err}", file.display()))?;
     std::fs::write(file, out).map_err(|err| format!("{}: {err}", file.display()))

@@ -4,6 +4,9 @@ name "Unpinned Source"
 seed "example" collection="buildc-org"
 
 libraries {
+    local {
+        local-library { source "." }
+    }
     remote {
         buildc-org {
             source "https://github.com/buildc-org/modules"

@@ -30,9 +30,10 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": false,
       "allows": [],
-      "layout": {
-        "filesystem": "",
-        "bootloader": "grub2"
+      "install": {
+        "filesystem": "ext4",
+        "bootloader": "grub2",
+        "composefs": true
       },
       "base": {
         "path": "base-image/debian-forky",
@@ -161,6 +162,11 @@ source: tests/golden/harness.rs
           ],
           "skipped": [],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [],
           "verify_exceptions": [],
           "assets": [],

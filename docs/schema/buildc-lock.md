@@ -16,7 +16,7 @@ plugin "plugin-name" library="buildc" source="https://github.com/buildc-org/libr
 | Field | Accepts | Description |
 | --- | --- | --- |
 | [`build`](#build) (required,&nbsp;unique) | *string*, then {&nbsp;[fields](#build-fields)&nbsp;} | The remote components of one build. |
-| [`plugin`](#plugin) (required,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#plugin-fields)&nbsp;} | One plugin from a remote library, or one local plugin that names an image by its tag. |
+| [`plugin`](#plugin) (required,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#plugin-fields)&nbsp;} | One plugin from a remote library, or one local plugin that names an image by its tag. The lock names a backend from another library by its path under the plugin, as `disk/bootc-anywhere`. |
 
 > [!NOTE]
 > The user does not edit the file. `buildc update` and `buildc generate` rewrite it from the builds.
@@ -87,7 +87,7 @@ Accepts: *string*
 
 ## `plugin` (required, unique)
 
-One plugin from a remote library, or one local plugin that names an image by its tag.
+One plugin from a remote library, or one local plugin that names an image by its tag. The lock names a backend from another library by its path under the plugin, as `disk/bootc-anywhere`.
 
 ```kdl
 plugin "plugin-name" library="buildc" source="https://github.com/buildc-org/library" commit="0123456789abcdef0123456789abcdef01234567" content="sha256:…"

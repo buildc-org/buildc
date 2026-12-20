@@ -2,7 +2,7 @@ use crate::diag::{Issue, Issues, Source};
 use crate::model::component::Component;
 use crate::model::image::{Entry, Image};
 use crate::model::options::{
-    check_values, env_name, env_value, Change, Opt, OptType, Value, Variant, Verb,
+    check_values, env_name, env_value, is_null, Change, Opt, OptType, Value, Variant, Verb,
 };
 
 pub struct Resolved {
@@ -99,13 +99,13 @@ pub fn resolve(
 
     let env = options
         .iter()
-        .map(|opt| {
+        .filter_map(|opt| {
             let values = resolved
                 .iter()
                 .find(|(n, _)| n == &opt.name)
                 .map(|(_, v)| v.clone())
                 .unwrap_or_default();
-            (env_name(&opt.name), env_value(opt.ty, &values))
+            (!is_null(&values)).then(|| (env_name(&opt.name), env_value(opt.ty, &values)))
         })
         .collect();
     Resolved {
@@ -293,15 +293,23 @@ fn layered(
                             );
                         }
                     }
+                    // `#null` is no list value. Appending to a list at `#null` replaces the `#null` and appending `#null` unsets the list.
+                    if is_null(slot) || is_null(&values) {
+                        slot.clear();
+                    }
                     slot.extend(values.iter().cloned());
                     if !removes.is_empty() {
                         changes.push(change(Verb::Removes, &removes));
                     }
                     if !values.is_empty() {
-                        changes.push(change(Verb::Appends, &values));
+                        let verb = match is_null(&values) {
+                            true => Verb::Sets,
+                            false => Verb::Appends,
+                        };
+                        changes.push(change(verb, &values));
                     }
                 }
-                OptType::String | OptType::Bool => {
+                OptType::String | OptType::Bool | OptType::Secret => {
                     let verb = match replaced.contains(&name) {
                         true => Verb::Replaces,
                         false => Verb::Sets,
@@ -396,6 +404,13 @@ fn is_reference(name: &str) -> bool {
 
 pub fn apply(component: &mut Component, entry: &Entry, image: &Image, issues: &mut Issues) {
     let resolved = &component.resolved;
+    // An option at `#null` has no entry in `component.resolved`.
+    let unset: Vec<&str> = component
+        .options
+        .iter()
+        .filter(|opt| !resolved.iter().any(|(env, _)| *env == env_name(&opt.name)))
+        .map(|opt| opt.name.as_str())
+        .collect();
     let value = |name: &str| {
         let env = env_name(name);
         resolved
@@ -415,7 +430,29 @@ pub fn apply(component: &mut Component, entry: &Entry, image: &Image, issues: &m
     {
         let mut kept = Vec::new();
         for name in &batch.packages {
-            let written = interpolate(name, value);
+            let mut null = None;
+            let written = interpolate(name, |reference| {
+                if unset.contains(&reference) {
+                    null.get_or_insert_with(|| reference.to_string());
+                }
+                value(reference)
+            });
+            if let Some(reference) = null {
+                issues.push(
+                    Issue::new(
+                        format!(
+                            "`{}` installs `{name}`, and `{reference}` holds no value",
+                            entry.path
+                        ),
+                        &image.src,
+                    )
+                    .at(entry.span, "an option with no value")
+                    .help(format!(
+                        "set `{reference}` on this entry, or give the option a default value"
+                    )),
+                );
+                continue;
+            }
             if written == *name {
                 kept.push(written);
                 continue;

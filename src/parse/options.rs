@@ -1,8 +1,17 @@
 use crate::diag::{Issue, Issues, Source};
-use crate::model::options::{check_values, Opt, OptType, Setting, Value, Variant, VersionTracker};
+use crate::model::options::{
+    check_values, is_null, Opt, OptType, Setting, Value, Variant, VersionTracker,
+};
 use crate::parse::schema::{Arg, Kind, Node, Prop, Say};
-use crate::parse::{child, kids, prop, string_arg};
+use crate::parse::{child, flag, kids, prop, prop_span, string_arg};
 use kdl::{KdlNode, KdlValue};
+
+#[rustfmt::skip]
+pub(crate) const OPTIONAL: Prop = Prop { name: "optional", kind: Kind::Bool,
+    desc: "The option holds no value unless a setting or a flag gives one. An optional option \
+        declares no `default`. A `bool` option is never optional.",
+    say: Say::new("`{}` must be #true or #false", "not a boolean", "`optional=#true`"),
+    missing: Say::NONE };
 
 #[rustfmt::skip]
 pub const OPTION: Node = Node::new("option",
@@ -22,16 +31,16 @@ pub const OPTION: Node = Node::new("option",
             say: Say::new("unknown option type `{}`", "not a type", "string, bool or list"),
             missing: Say::new("this `{}` declares no `type`", "type= is required",
                 "string, bool or list; an untyped option cannot be checked") },
+        OPTIONAL,
     ], Say::new("unknown option property `{}`", "not part of the schema",
-        "an option carries `type`, and everything else as child nodes"))
+        "an option carries `type` and `optional` and holds every other field as a child node"))
     .children(&[
         Node::new("description", "What the option does.").example("\"The Firefox release to install\"")
             .arg(Arg::Str, Say::NONE).once(""),
         Node::new("default", "The value that the component builds with if no image sets one. A string default may read `{image-id}` alone. `buildc generate` writes the id in place of the `{image-id}` reference.").example("\"128.0\"")
             .arg(Arg::Strs, Say::NONE)
             .once("")
-            .missing(Say::new("this option declares no `{}`", "every option needs one",
-                "an option with no default is a required argument in disguise; express that as a `requires` instead")),
+            .pick(),
         Node::new("choices", "The values that the option accepts.")
             .about("`buildc check` refuses a default, a variant's value or an image's value outside \
                 the list. A `list` option checks each of its values. A `bool` option takes no \
@@ -68,14 +77,18 @@ pub const OPTION: Node = Node::new("option",
     ], Say::new("unknown node `{}` in an option", "not part of the schema",
         "an option holds `description`, `default`, `choices` and `renovate`"))
     .notes(&[
-        "Every declared option reaches the layer of its component as `OPT_<NAME>`. `<NAME>` is \
-         the option name in upper case, and each dash becomes an underscore. A `finalize.sh` hook \
+        "Every declared option with a value reaches the layer of its component as `OPT_<NAME>`. \
+         `<NAME>` is the option name in upper case, and each dash becomes an underscore. A `finalize.sh` hook \
          reads only its own component's options.",
-        "A default reaches the layer too, so `component.sh` reads a variable and does not test \
-         whether one is set.",
+        "A default reaches the layer too. `component.sh` reads an option with a default \
+         without testing whether it is set.",
+        "An option without a value reaches the layer as no variable. The layer runs under `set -u` \
+         and a bare read of a missing variable stops the build. `component.sh` tests the variable \
+         with `[[ -v OPT_<NAME> ]]` or reads it as `${OPT_<NAME>-}`.",
         "A `string` option's value fills each `{<name>}` that names it in a `packages` or \
          `package-groups` argument, as `packages \"firefox={version}\"` does. \
-         A `{<name>}` that names a `bool` or a `list` option, or no option, fails `buildc check`.",
+         A `{<name>}` that names a `bool` or a `list` option, or no option, fails `buildc check`. \
+         So does a `{<name>}` that reads an option without a value.",
     ]);
 
 #[rustfmt::skip]
@@ -165,6 +178,7 @@ pub(crate) fn setting(kid: &KdlNode, src: &Source, issues: &mut Issues) -> Setti
         name,
         values: args(kid),
         removes: removed,
+        backend_library: None,
         span: kid.name().span().into(),
     }
 }
@@ -211,11 +225,49 @@ pub fn parse_option(node: &KdlNode, src: &Source, issues: &mut Issues) -> Option
         );
     }
 
+    let description = child(node, "description")
+        .and_then(string_arg)
+        .map(str::to_string)
+        .unwrap_or_default();
+
     let ty = prop(node, "type").and_then(OptType::parse)?;
 
-    // A backend option may leave its default to the selection node of its parent.
-    // The schema of a component option refuses an absent default.
-    let default = child(node, "default").map(args).unwrap_or_default();
+    // `[Value::Null]` marks an optional option.
+    // A backend option may declare no `default` because its parent's selection node passes the value.
+    let default = match flag(node, "optional") {
+        true => vec![Value::Null],
+        false => child(node, "default").map(args).unwrap_or_default(),
+    };
+    if let Some(at) = prop_span(node, "optional").filter(|_| flag(node, "optional")) {
+        if ty == OptType::Bool {
+            issues.push(
+                Issue::new(
+                    format!("option `{name}` is never optional because it is a bool"),
+                    src,
+                )
+                .at(at, "not usable on a bool")
+                .help("give it `default #false` because a bool always holds #true or #false"),
+            );
+        }
+        if let Some(held) = child(node, "default") {
+            issues.push(
+                Issue::new(
+                    format!("optional option `{name}` declares a `default`"),
+                    src,
+                )
+                .at(held.name().span(), "an optional option holds no default")
+                .help("keep the `default` or `optional=#true`, never both"),
+            );
+        }
+    }
+    let null_default = child(node, "default").filter(|held| is_null(&args(held)));
+    if let Some(held) = null_default {
+        issues.push(
+            Issue::new(format!("the `default` of option `{name}` is #null"), src)
+                .at(held.name().span(), "a default holds a value")
+                .help("an option without a value declares `optional=#true` and no `default`"),
+        );
+    }
 
     let choices: Vec<String> = child(node, "choices")
         .map(|choices| {
@@ -238,7 +290,7 @@ pub fn parse_option(node: &KdlNode, src: &Source, issues: &mut Issues) -> Option
         );
     }
 
-    if child(node, "default").is_some() {
+    if child(node, "default").is_some() && !flag(node, "optional") && null_default.is_none() {
         check_values(
             &name,
             ty,
@@ -274,10 +326,15 @@ pub fn parse_option(node: &KdlNode, src: &Source, issues: &mut Issues) -> Option
     Some(Opt {
         name,
         ty,
+        description,
         default,
         choices,
         span: node.name().span().into(),
         renovate,
+        needs: child(node, "needs")
+            .and_then(string_arg)
+            .map(str::to_string),
+        group: None,
     })
 }
 
@@ -351,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn an_option_without_type_or_default_is_refused() {
+    fn an_option_without_type_is_refused() {
         let issues = check_text(
             "option \"fonts\" {\n    description \"d\"\n}\n",
             &OPTION,
@@ -361,10 +418,6 @@ mod tests {
         .plain();
         assert!(
             issues.contains("this `option` declares no `type`"),
-            "{issues}"
-        );
-        assert!(
-            issues.contains("this option declares no `default`"),
             "{issues}"
         );
     }

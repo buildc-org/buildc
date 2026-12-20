@@ -35,6 +35,11 @@ impl Tool {
     }
 }
 
+/// The container tool keeps an image under localhost/ in its local store. No registry serves such an image.
+pub(crate) fn is_local(image: &str) -> bool {
+    image.starts_with("localhost/")
+}
+
 pub fn tool() -> Result<Tool, String> {
     if let Some(named) = std::env::var_os("BUILDC_CONTAINER") {
         let named = named.to_string_lossy();
@@ -82,6 +87,10 @@ pub struct Launch<'a> {
     pub writable: bool,
     pub stdin: bool,
     pub terminal: bool,
+    pub files: &'a [(PathBuf, String)],
+    /// The user agreed to run this call without SELinux separation.
+    pub unconfined: bool,
+    pub typed_secrets: &'a [(String, String)],
 }
 
 pub struct Host {
@@ -89,6 +98,7 @@ pub struct Host {
     pub wayland: Option<(PathBuf, String)>,
     pub desktop: bool,
     pub secrets: Option<PathBuf>,
+    pub ports: Vec<(u16, u16)>,
 }
 
 impl Host {
@@ -102,13 +112,27 @@ impl Host {
         let wayland = std::env::var_os("XDG_RUNTIME_DIR")
             .zip(std::env::var_os("WAYLAND_DISPLAY"))
             .map(|(dir, display)| (PathBuf::from(dir), display.to_string_lossy().into_owned()));
+        let ports = access
+            .ports
+            .iter()
+            .map(|port| free_port().map(|free| (*port, free)))
+            .collect::<Result<_, _>>()?;
         Ok(Self {
             image_store,
             desktop: wayland.is_some() || std::env::var_os("DISPLAY").is_some(),
             wayland,
             secrets,
+            ports,
         })
     }
+}
+
+/// The listener closes before the container tool binds the port. Another program can take the port in that interval.
+fn free_port() -> Result<u16, String> {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .map(|address| address.port())
+        .map_err(|err| format!("cannot find a free port on 127.0.0.1: {err}"))
 }
 
 fn graph_root(tool: Tool) -> Result<PathBuf, String> {
@@ -174,7 +198,8 @@ pub fn run_argv(tool: Tool, launch: &Launch, host: &Host) -> Result<Vec<String>,
         add(&["-t"]);
     }
     // systemd as the first process keeps a system bus only with a writable root and the default capabilities.
-    if !run.init {
+    // `bootc install` cannot label its own process as `install_t` under a read-only root.
+    if !run.init && !access.privileged {
         add(&["--read-only"]);
         // The container's own podman needs the default capabilities of its user namespace.
         if !access.image_store {
@@ -189,20 +214,26 @@ pub fn run_argv(tool: Tool, launch: &Launch, host: &Host) -> Result<Vec<String>,
     let entries: Vec<&str> = asks.iter().map(|(_, entry, _)| entry.as_str()).collect();
     // A security option has no effect on a host without its module.
     // One argument list then serves every host.
-    let separated = crate::plugin::selinux_refuses(&entries).is_empty();
+    let separated = !launch.unconfined && separated(plugin);
     if !separated {
         add(&["--security-opt", "label=disable"]);
     }
     if crate::plugin::apparmor_refuses(&entries) {
         add(&["--security-opt", "apparmor=unconfined"]);
         // On Ubuntu the container's podman cannot re-execute itself when it is the first process.
-        if !run.init {
+        // Podman refuses `--init` beside `--pid=host`.
+        if !run.init && !access.privileged {
             add(&["--init"]);
         }
     }
 
-    if !access.network {
+    // The container tool publishes no port of a container on --network=none.
+    if !access.network && host.ports.is_empty() {
         add(&["--network=none"]);
+    }
+    for (inside, outside) in &host.ports {
+        add(&["-p", &format!("127.0.0.1:{outside}:{inside}")]);
+        add(&["-e", &format!("PORT_{inside}={outside}")]);
     }
     let volumes = volumes(launch)?;
     for volume in &volumes {
@@ -222,6 +253,24 @@ pub fn run_argv(tool: Tool, launch: &Launch, host: &Host) -> Result<Vec<String>,
             false => "ro",
         };
         add(&["-v", &format!("{}:{PLAN}:{mode}", plan.display())]);
+    }
+    let repo = launch
+        .repo
+        .canonicalize()
+        .map_err(|err| format!("{}: {err}", launch.repo.display()))?;
+    for (file, inside) in launch.files {
+        // The z mount option changes the SELinux label of the file on the host.
+        let mode = match (separated, file.starts_with(&repo)) {
+            (true, true) => "ro,z",
+            (true, false) => {
+                return Err(format!(
+                    "`{}` sits outside the repository and the container keeps SELinux separation",
+                    file.display()
+                ))
+            }
+            (false, _) => "ro",
+        };
+        add(&["-v", &format!("{}:{inside}:{mode}", file.display())]);
     }
     if access.image_store {
         let store = match &host.image_store {
@@ -261,7 +310,8 @@ pub fn run_argv(tool: Tool, launch: &Launch, host: &Host) -> Result<Vec<String>,
         ]);
     }
     if access.privileged {
-        add(&["--privileged"]);
+        // `bootc install to-disk` refuses to run without `--pid=host`.
+        add(&["--privileged", "--pid=host", "-v", "/dev:/dev"]);
     }
     if let Some(file) = &host.secrets {
         add(&["--env-file", &file.display().to_string()]);
@@ -469,7 +519,6 @@ pub fn script(tool: Tool, launch: &Launch, host: &Host) -> Result<String, String
                 "trap {} EXIT",
                 quote(&format!("{} > /dev/null", line(&stop)))
             ));
-            // The unused units of a container leave systemd degraded and `is-system-running` then fails.
             let wait = [
                 program.clone(),
                 "exec".into(),
@@ -478,7 +527,12 @@ pub fn script(tool: Tool, launch: &Launch, host: &Host) -> Result<String, String
                 "is-system-running".into(),
                 "--wait".into(),
             ];
-            lines.push(format!("{} > /dev/null || true", line(&wait)));
+            // systemctl is-system-running --wait prints nothing while the system bus of the container does not answer.
+            // It exits with a failure on a degraded system. The loop therefore tests its output and not its status.
+            lines.push(format!(
+                "tries=0; until [ -n \"$({} 2> /dev/null)\" ] || [ \"$tries\" -ge 100 ]; do tries=$((tries + 1)); sleep 0.2; done",
+                line(&wait)
+            ));
             let mut exec = vec![program, "exec".into()];
             if launch.stdin {
                 exec.push("-i".into());
@@ -524,18 +578,30 @@ fn quote(word: &str) -> String {
 }
 
 /// An env file keeps each secret value out of the argument list that other users of the host can read.
-fn secrets(plugin: &Plugin) -> Result<Option<Scratch>, String> {
+fn secrets(plugin: &Plugin, typed_secrets: &[(String, String)]) -> Result<Option<Scratch>, String> {
     if plugin.access.secrets.is_empty() {
         return Ok(None);
     }
     let mut lines = String::new();
-    for name in &plugin.access.secrets {
-        let value = std::env::var(name).map_err(|_| {
-            format!(
-                "plugin `{}` reads the secret `{name}` but the environment of buildc does not set it",
-                plugin.name
-            )
-        })?;
+    for secret in &plugin.access.secrets {
+        let name = &secret.name;
+        let typed = typed_secrets
+            .iter()
+            .find(|(held, _)| held == name)
+            .map(|(_, value)| value.clone());
+        let value = match typed.ok_or(()).or_else(|()| std::env::var(name)) {
+            Ok(value) => value,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(format!("secret `{name}` is not valid UTF-8, and an env file holds text"))
+            }
+            Err(std::env::VarError::NotPresent) if secret.optional => continue,
+            Err(std::env::VarError::NotPresent) => {
+                return Err(format!(
+                    "plugin `{}` reads the secret `{name}`; set it in the environment of buildc or type it in the command form",
+                    plugin.name
+                ))
+            }
+        };
         if value.contains('\n') {
             return Err(format!(
                 "secret `{name}` holds a line break and an env file holds one line for each variable"
@@ -575,7 +641,7 @@ pub fn call(
     input: Option<&[u8]>,
 ) -> Result<(std::process::ExitStatus, Vec<u8>), String> {
     let tool = tool()?;
-    let secrets_file = secrets(launch.plugin)?;
+    let secrets_file = secrets(launch.plugin, launch.typed_secrets)?;
     let host = Host::of(
         tool,
         &launch.plugin.access,
@@ -620,6 +686,12 @@ pub fn call(
     Ok((out.status, out.stdout))
 }
 
+pub(crate) fn separated(plugin: &Plugin) -> bool {
+    let asks = plugin.asks();
+    let entries: Vec<&str> = asks.iter().map(|(_, entry, _)| entry.as_str()).collect();
+    crate::plugin::selinux_refuses(&entries).is_empty()
+}
+
 pub fn fill(args: &[String], values: &[(String, String)]) -> Result<Vec<String>, String> {
     args.iter()
         .map(|arg| {
@@ -646,7 +718,7 @@ pub fn fill(args: &[String], values: &[(String, String)]) -> Result<Vec<String>,
 #[cfg(test)]
 mod tests {
     use super::{fill, run_argv, script, secrets, submodules, tool, Host, Launch, Tool, REPO};
-    use crate::plugin::{probe as plugin, stand_in, Access, Plugin};
+    use crate::plugin::{probe as plugin, stand_in, Access, Plugin, Secret};
     use std::path::{Path, PathBuf};
 
     fn host() -> Host {
@@ -655,6 +727,7 @@ mod tests {
             wayland: None,
             desktop: false,
             secrets: None,
+            ports: Vec::new(),
         }
     }
 
@@ -671,6 +744,9 @@ mod tests {
             writable: true,
             stdin: true,
             terminal: false,
+            files: &[],
+            unconfined: false,
+            typed_secrets: &[],
         }
     }
 
@@ -715,6 +791,97 @@ mod tests {
         assert!(argv.windows(2).any(|pair| pair == ["-w", REPO]), "{argv:?}");
         assert!(
             !argv.iter().any(|word| word == "--cap-add=DAC_OVERRIDE"),
+            "{argv:?}"
+        );
+    }
+
+    #[test]
+    fn a_port_is_published_on_localhost_and_keeps_label_separation() {
+        let access = Access {
+            ports: vec![2222],
+            ..Access::default()
+        };
+        let chosen = Host::of(Tool::Podman, &access, None).unwrap().ports;
+        assert!(
+            matches!(chosen[..], [(2222, free)] if free != 0),
+            "{chosen:?}"
+        );
+        let plugin = plugin(access, false);
+        let host = Host {
+            ports: vec![(2222, 40213)],
+            ..host()
+        };
+        let argv = run_argv(Tool::Podman, &launch(&plugin, Path::new("/"), &[]), &host).unwrap();
+        assert!(
+            argv.windows(2)
+                .any(|pair| pair == ["-p", "127.0.0.1:40213:2222"]),
+            "{argv:?}"
+        );
+        assert!(
+            argv.windows(2)
+                .any(|pair| pair == ["-e", "PORT_2222=40213"]),
+            "{argv:?}"
+        );
+        assert!(
+            !argv
+                .iter()
+                .any(|word| word == "--network=none" || word == "label=disable"),
+            "{argv:?}"
+        );
+    }
+
+    #[test]
+    fn a_privileged_plugin_gets_a_writable_root_the_host_pids_and_dev() {
+        let plugin = plugin(
+            Access {
+                privileged: true,
+                root: true,
+                image_store: true,
+                ..Access::default()
+            },
+            false,
+        );
+        let argv = run_argv(Tool::Podman, &launch(&plugin, Path::new("/"), &[]), &host()).unwrap();
+        for flag in ["--privileged", "--pid=host"] {
+            assert!(argv.iter().any(|word| word == flag), "{flag} in {argv:?}");
+        }
+        assert!(
+            argv.windows(2).any(|pair| pair == ["-v", "/dev:/dev"]),
+            "{argv:?}"
+        );
+        for flag in ["--read-only", "--cap-drop=all", "--init"] {
+            assert!(!argv.iter().any(|word| word == flag), "{flag} in {argv:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_argument_mounts_read_only_and_relabels_only_under_separation() {
+        let root = repo("file-argument");
+        crate::init::put(&root.join("out/web/disk.qcow2"), "").unwrap();
+        let real = root.join("out/web/disk.qcow2").canonicalize().unwrap();
+        let files = [(real.clone(), "/files/image/disk.qcow2".to_string())];
+        let plugin = plugin(Access::default(), false);
+        let mut call = launch(&plugin, &root, &[]);
+        call.files = &files;
+        let argv = run_argv(Tool::Podman, &call, &host()).unwrap();
+        let mounted = format!("{}:/files/image/disk.qcow2:ro,z", real.display());
+        assert!(argv.contains(&mounted), "{argv:?}");
+        call.unconfined = true;
+        let argv = run_argv(Tool::Podman, &call, &host()).unwrap();
+        let outside = [(
+            std::env::temp_dir().canonicalize().unwrap(),
+            "/files/image/tmp".to_string(),
+        )];
+        let mut confined = launch(&plugin, &root, &[]);
+        confined.files = &outside;
+        let refused = run_argv(Tool::Podman, &confined, &host()).unwrap_err();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(refused.contains("outside the repository"), "{refused}");
+        let mounted = format!("{}:/files/image/disk.qcow2:ro", real.display());
+        assert!(argv.contains(&mounted), "{argv:?}");
+        assert!(
+            argv.windows(2)
+                .any(|pair| pair == ["--security-opt", "label=disable"]),
             "{argv:?}"
         );
     }
@@ -901,7 +1068,10 @@ mod tests {
                 Access {
                     network: true,
                     kvm: true,
-                    secrets: vec!["TOKEN".into()],
+                    secrets: vec![Secret {
+                        name: "TOKEN".into(),
+                        optional: false,
+                    }],
                     ..Access::default()
                 },
                 false,
@@ -1162,6 +1332,24 @@ mod tests {
 
     #[test]
     #[ignore = "runs a rootless podman container; run it with `cargo nextest run --run-ignored all container`"]
+    fn an_init_command_starts_after_the_system_bus_answers() {
+        let root = repo("live-init");
+        let mut plugin = plugin(Access::default(), true);
+        // The probe image holds no systemd to start.
+        plugin.run.as_mut().unwrap().image = "quay.io/fedora/fedora-bootc:44".into();
+        assert_eq!(crate::plugin::resolve(&mut plugin), Vec::<String>::new());
+        let (_, out) = super::call(
+            &launch(&plugin, &root, &["-c", "systemctl is-system-running"]),
+            Some(b""),
+        )
+        .unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert!(["running\n", "degraded\n"].contains(&out.as_ref()), "{out}");
+    }
+
+    #[test]
+    #[ignore = "runs a rootless podman container; run it with `cargo nextest run --run-ignored all container`"]
     fn a_running_plugin_reads_no_path_outside_its_access() {
         let root = repo("live");
         let access = Access {
@@ -1180,6 +1368,36 @@ mod tests {
         assert!(status.success(), "{}", String::from_utf8_lossy(&out));
         assert_eq!(String::from_utf8_lossy(&out), "out\nsrc\ntrue\n");
         assert!(written);
+    }
+
+    #[test]
+    #[ignore = "runs a rootless podman container; run it with `cargo nextest run --run-ignored all container`"]
+    fn a_chosen_file_is_the_only_repository_path_the_container_sees() {
+        let root = repo("live-file");
+        crate::init::put(&root.join("out/web/disk.qcow2"), "disk\n").unwrap();
+        let mut plugin = plugin(Access::default(), false);
+        assert_eq!(crate::plugin::resolve(&mut plugin), Vec::<String>::new());
+        let files = [(
+            root.join("out/web/disk.qcow2").canonicalize().unwrap(),
+            "/files/image/disk.qcow2".to_string(),
+        )];
+        let mut call = launch(
+            &plugin,
+            &root,
+            &[
+                "-c",
+                "test ! -e /repo && cat /files/image/disk.qcow2 /proc/self/attr/current",
+            ],
+        );
+        call.files = &files;
+        let (status, out) = super::call(&call, Some(b"")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert!(status.success(), "{out}");
+        assert!(out.starts_with("disk\n"), "{out}");
+        if crate::plugin::Confinement::of_host().selinux {
+            assert!(out.contains(":container_t:"), "{out}");
+        }
     }
 
     #[test]
@@ -1361,17 +1579,63 @@ mod tests {
         std::env::set_var("BUILDC_TEST_TOKEN", "abc");
         let reader = plugin(
             Access {
-                secrets: vec!["BUILDC_TEST_TOKEN".into()],
+                secrets: vec![Secret {
+                    name: "BUILDC_TEST_TOKEN".into(),
+                    optional: false,
+                }],
                 ..Access::default()
             },
             false,
         );
-        let held = secrets(&reader).unwrap().expect("a secret is declared");
+        let held = secrets(&reader, &[])
+            .unwrap()
+            .expect("a secret is declared");
         let text = std::fs::read_to_string(held.0.join("env")).unwrap();
         assert_eq!(text, "BUILDC_TEST_TOKEN=abc\n");
-        assert!(secrets(&plugin(Access::default(), false))
+        assert!(secrets(&plugin(Access::default(), false), &[])
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn a_secret_typed_in_the_form_wins_over_the_environment() {
+        std::env::set_var("BUILDC_TEST_TYPED", "from-the-environment");
+        let reader = plugin(
+            Access {
+                secrets: vec![Secret {
+                    name: "BUILDC_TEST_TYPED".into(),
+                    optional: true,
+                }],
+                ..Access::default()
+            },
+            false,
+        );
+        let given = [("BUILDC_TEST_TYPED".to_string(), "typed".to_string())];
+        let held = secrets(&reader, &given)
+            .unwrap()
+            .expect("a secret is declared");
+        let text = std::fs::read_to_string(held.0.join("env")).unwrap();
+        assert_eq!(text, "BUILDC_TEST_TYPED=typed\n");
+    }
+
+    #[test]
+    fn an_unset_secret_refuses_the_run_unless_it_is_optional() {
+        std::env::remove_var("BUILDC_TEST_UNSET");
+        let access = |optional| Access {
+            secrets: vec![Secret {
+                name: "BUILDC_TEST_UNSET".into(),
+                optional,
+            }],
+            ..Access::default()
+        };
+        let Err(refused) = secrets(&plugin(access(false), false), &[]) else {
+            panic!("an unset required secret refuses the run");
+        };
+        assert!(refused.contains("type it in the command form"), "{refused}");
+        let held = secrets(&plugin(access(true), false), &[])
+            .unwrap()
+            .expect("an optional secret still writes the env file");
+        assert_eq!(std::fs::read_to_string(held.0.join("env")).unwrap(), "");
     }
 
     #[test]

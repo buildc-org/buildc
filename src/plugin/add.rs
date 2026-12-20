@@ -151,6 +151,21 @@ pub fn add(
     say: crate::report::Say<'_>,
 ) -> Result<Done, Error> {
     let list = fetched_list(root)?;
+    if let Some((parent, backend)) = request
+        .name
+        .as_deref()
+        .and_then(|name| name.split_once('.'))
+    {
+        let named = request.library.as_deref();
+        return add_backend(
+            &list,
+            root,
+            (parent, backend, named),
+            request.agree,
+            prompt,
+            say,
+        );
+    }
     let taken = enabled_names(&list);
     if let Some(name) = request.name.as_deref().filter(|name| taken.contains(name)) {
         return Err(Error::Operation(format!(
@@ -200,6 +215,27 @@ pub fn add(
         list.root_library.as_deref(),
         Confinement::of_host(),
     ));
+    let mut elsewhere: Vec<String> = Vec::new();
+    for (_, found) in super::backends_by_option(
+        &plugin,
+        &[],
+        library.as_deref(),
+        &list.resolver,
+        list.schema_version,
+        &list.repo_src,
+    ) {
+        for backend in found.into_iter().filter(|backend| backend.contains(" (")) {
+            if !elsewhere.contains(&backend) {
+                elsewhere.push(backend);
+            }
+        }
+    }
+    if !elsewhere.is_empty() {
+        say(&copy::backends_elsewhere(
+            &plugin.name,
+            &crate::said(&elsewhere),
+        ));
+    }
     if !request.agree {
         if !prompt.asks() {
             return Err(Error::Operation(format!(
@@ -235,6 +271,211 @@ pub fn add(
     })
 }
 
+fn add_backend(
+    list: &List,
+    root: &Path,
+    (parent, backend, named): (&str, &str, Option<&str>),
+    agree: bool,
+    prompt: &Prompt,
+    say: crate::report::Say<'_>,
+) -> Result<Done, Error> {
+    let enabled = list
+        .plugins
+        .iter()
+        .find(|enabled| enabled.plugin.name == parent)
+        .ok_or_else(|| {
+            format!("buildc.kdl enables no plugin `{parent}`; `buildc add plugin {parent}` enables it first")
+        })?;
+    let want = list
+        .wanted_plugins
+        .iter()
+        .find(|want| want.name == parent)
+        .ok_or_else(|| format!("buildc.kdl enables no plugin `{parent}`"))?;
+    if enabled.plugin.children.iter().any(|child| {
+        child.name == backend
+            && !enabled
+                .foreign_backends
+                .iter()
+                .any(|held| held.name == backend)
+    }) {
+        return Err(Error::Operation(format!(
+            "`{backend}` is a backend of plugin `{parent}` in its own library. `buildc add plugin {parent}` already agreed to it; the option of `{parent}` that picks a backend names it in buildc.kdl"
+        )));
+    }
+    let parent_library = enabled.library.as_deref();
+    let plain =
+        crate::plugin::foreign_holder(&list.resolver, parent, parent_library, backend, None);
+    let default_reads = plain
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .map(|(from, _)| from.clone());
+    let (library, dir) = match (named, plain) {
+        (Some(named), _) => {
+            crate::plugin::foreign_holder(&list.resolver, parent, parent_library, backend, Some(named))
+                .map_err(|(why, _)| Error::Operation(why))?
+                .expect("a named holder is found or refused")
+        }
+        (None, Ok(Some(held))) => held,
+        (None, Ok(None)) => {
+            return Err(Error::Operation(format!(
+                "no enabled library other than the library of plugin `{parent}` holds `plugins/{parent}/{backend}`; `libraries` in buildc.kdl declares the library that holds it"
+            )))
+        }
+        (None, Err(_)) => {
+            let mut holders =
+                crate::plugin::backend_holders(&list.resolver, parent, parent_library, backend);
+            let own = list.resolver.own_library();
+            let options: Vec<Choice> = holders
+                .iter()
+                .map(|(from, _)| Choice::new(from.as_deref().unwrap_or(own), ""))
+                .collect();
+            let at = prompt
+                .choose(&copy::which_library(&format!("{parent}.{backend}")), &options)?
+                .ok_or_else(|| {
+                    format!(
+                        "more than one library holds `plugins/{parent}/{backend}`; `--library <name>` names one"
+                    )
+                })?;
+            holders.swap_remove(at)
+        }
+    };
+    let library_prop = (default_reads.as_ref() != Some(&library)).then(|| {
+        format!(
+            " library={:?}",
+            library.as_deref().unwrap_or(list.resolver.own_library())
+        )
+    });
+    let path = format!("{parent}/{backend}");
+    let (dir, _) = list
+        .resolver
+        .revise_plugin(library.as_deref(), &path, dir)
+        .map_err(Error::Operation)?;
+    let child = load_backend(list, &dir)?;
+    let mut reaching: Vec<&str> = Vec::new();
+    for selection in enabled
+        .plugin
+        .selections()
+        .into_iter()
+        .filter(|selection| !enabled.plugin.per_call(selection))
+    {
+        let option = selection.option.as_str();
+        if super::serves_every(enabled.plugin.selections(), option, &child)
+            && !reaching.contains(&option)
+        {
+            reaching.push(option);
+        }
+    }
+    if reaching.is_empty() {
+        return Err(Error::Operation(format!(
+            "backend `{backend}` serves no option of plugin `{parent}` that picks a backend"
+        )));
+    }
+    let option: Option<String> = match (prompt.asks(), reaching.as_slice()) {
+        (false, [one]) => Some(one.to_string()),
+        (false, _) => {
+            return Err(Error::Operation(format!(
+                "backend `{backend}` serves the options {} of plugin `{parent}`; run `buildc add plugin {parent}.{backend}` in a terminal to choose one",
+                crate::said(
+                    &reaching
+                        .iter()
+                        .map(|option| format!("`{option}`"))
+                        .collect::<Vec<_>>()
+                )
+            )))
+        }
+        (true, _) => {
+            let mut options: Vec<Choice> = reaching
+                .iter()
+                .map(|option| Choice::new(*option, copy::backend_default(option, backend)))
+                .collect();
+            options.push(Choice::new(
+                copy::NO_DEFAULT,
+                copy::backend_on_call(reaching[0], backend),
+            ));
+            let at = prompt
+                .choose(&copy::which_backend_option(parent, backend), &options)?
+                .ok_or(Error::Cancelled)?;
+            reaching.get(at).map(|option| option.to_string())
+        }
+    };
+    say(&asked(
+        &child,
+        library.as_deref(),
+        list.root_library.as_deref(),
+        Confinement::of_host(),
+    ));
+    if !agree {
+        if !prompt.asks() {
+            return Err(Error::Operation(format!(
+                "enabling `{parent}.{backend}` grants the access above; `--agree` agrees to it without a terminal"
+            )));
+        }
+        if !prompt.confirm_current(
+            &copy::enable_plugin(&format!("{parent}.{backend}")),
+            copy::YES,
+            copy::NO,
+            false,
+        )? {
+            return Err(Error::Cancelled);
+        }
+    }
+    let file = root.join(layout::REPO_FILE);
+    let before = std::fs::read_to_string(&file)
+        .map_err(|err| Error::Operation(format!("{}: {err}", file.display())))?;
+    let problems_before = List::load(root).1.len();
+    let library_prop = library_prop.unwrap_or_default();
+    let existing = option
+        .as_deref()
+        .and_then(|option| want.settings.iter().find(|set| set.name == option));
+    let setting = match &option {
+        Some(option) => format!("{option} {backend:?}{library_prop}"),
+        None => format!("{backend}{library_prop}"),
+    };
+    match existing {
+        Some(set) => {
+            let after =
+                declaration::splice(&before, Some(set.span), &setting).map_err(Error::Operation)?;
+            std::fs::write(&file, &after)
+                .map_err(|err| Error::Operation(format!("{}: {err}", file.display())))?;
+        }
+        None => {
+            declaration::append_inside(&file, want.span, &setting).map_err(Error::Operation)?;
+        }
+    }
+    let (mut reread, issues) = List::load(root);
+    let found = reread
+        .plugins
+        .iter()
+        .position(|enabled| enabled.plugin.name == parent)
+        .filter(|_| issues.len() <= problems_before);
+    let Some(at) = found else {
+        std::fs::write(&file, &before)
+            .map_err(|err| Error::Operation(format!("{}: {err}", file.display())))?;
+        return Err(Error::Operation(format!(
+            "{}buildc.kdl stays unchanged because naming `{backend}` gives it the problems above",
+            issues.plain()
+        )));
+    };
+    let enabled = reread.plugins.swap_remove(at);
+    let mut wrote = vec![(
+        PathBuf::from(layout::REPO_FILE),
+        Change::Updated(match &option {
+            Some(option) => format!("`{option}` of plugin `{parent}` names `{backend}`"),
+            None => format!("plugin `{parent}` holds `{backend}` for a call that names it"),
+        }),
+    )];
+    if let Some(change) = crate::provenance::repo_lock::record_foreign(root, &enabled, backend)
+        .map_err(Error::Operation)?
+    {
+        wrote.push((PathBuf::from(crate::provenance::repo_lock::FILE), change));
+    }
+    Ok(Done {
+        wrote,
+        images: child.images(),
+    })
+}
+
 fn asked(
     plugin: &Plugin,
     library: Option<&str>,
@@ -265,6 +506,52 @@ fn head(plugin: &Plugin, library: Option<&str>, root_library: Option<&str>) -> S
     )
 }
 
+struct LockedPart<'a> {
+    name: String,
+    plugin: &'a Plugin,
+    library: &'a str,
+    commit: &'a str,
+    locked: Option<&'a crate::provenance::repo_lock::LockedPlugin>,
+    access: Vec<String>,
+}
+
+fn locked_parts<'a>(
+    enabled: &'a Enabled,
+    lock: &'a crate::provenance::repo_lock::Lock,
+) -> Vec<LockedPart<'a>> {
+    let parent = match (&enabled.library, &enabled.revision) {
+        (Some(library), Some(revision)) => Some(LockedPart {
+            name: enabled.plugin.name.clone(),
+            plugin: &enabled.plugin,
+            library,
+            commit: &revision.commit,
+            locked: lock.plugin(Some(library), &enabled.plugin.name),
+            access: enabled.own_access(),
+        }),
+        _ => None,
+    };
+    let foreign = enabled.foreign_backends.iter().filter_map(|held| {
+        let (Some(library), Some(revision)) = (&held.library, &held.revision) else {
+            return None;
+        };
+        let child = enabled
+            .plugin
+            .children
+            .iter()
+            .find(|child| child.name == held.name)?;
+        let path = enabled.foreign_path(held);
+        Some(LockedPart {
+            locked: lock.plugin(Some(library), &path),
+            name: path,
+            plugin: child,
+            library,
+            commit: &revision.commit,
+            access: child.access_entries(),
+        })
+    });
+    parent.into_iter().chain(foreign).collect()
+}
+
 pub(crate) fn agree_moved(
     root: &Path,
     plugins: &[Enabled],
@@ -282,56 +569,57 @@ pub(crate) fn agree_moved(
         .iter()
         .filter(|enabled| followed.contains(&enabled.plugin.name.as_str()))
     {
-        let (Some(library), Some(revision)) = (&enabled.library, &enabled.revision) else {
-            continue;
-        };
-        let plugin = &enabled.plugin;
-        let held = lock.plugin(Some(library), &plugin.name);
-        let agreed = held.map_or(&[][..], |held| &held.access[..]);
-        let marked = listing(agreed, &plugin.access_entries(), host);
-        if marked.is_empty() {
-            continue;
-        }
-        let whole = agreed.is_empty();
-        let was = held
-            .and_then(|held| held.remote.as_ref())
-            .map(|remote| remote.commit.as_str())
-            .filter(|commit| *commit != revision.commit);
-        let head = match was {
-            Some(was) => format!(
-                "{name} has been updated from {} to {}. The permissions for plugin {name} have changed.",
-                short(was),
-                short(&revision.commit),
-                name = plugin.name
-            ),
-            None => head(plugin, Some(library), None),
-        };
-        let removed = marked.iter().all(|entry| entry.mark == Mark::Removed);
-        if removed {
-            eprint!("warning: {}", listed(&head, plugin, &marked, whole));
-        } else if hold_back {
+        for moved in locked_parts(enabled, &lock) {
+            let plugin = moved.plugin;
+            let agreed = moved.locked.map_or(&[][..], |held| &held.access[..]);
+            let marked = listing(agreed, &moved.access, host);
+            if marked.is_empty() {
+                continue;
+            }
+            let whole = agreed.is_empty();
+            let was = moved
+                .locked
+                .and_then(|held| held.remote.as_ref())
+                .map(|remote| remote.commit.as_str())
+                .filter(|commit| *commit != moved.commit);
             let head = match was {
                 Some(was) => format!(
-                    "{} has been updated from {} to {}. It stays at {} because it asks for access that buildc.lock.kdl does not record as agreed.",
-                    plugin.name,
+                    "{name} has been updated from {} to {}. The access that plugin {name} asks for has changed.",
                     short(was),
-                    short(&revision.commit),
-                    short(was)
+                    short(moved.commit),
+                    name = moved.name
                 ),
-                None => format!(
-                    "{} asks for access that buildc.lock.kdl does not record as agreed. It runs nothing until the user agrees.",
-                    plugin.name
-                ),
+                None => head(plugin, Some(moved.library), None),
             };
-            eprintln!(
-                "warning: {}`buildc update plugin {}` shows the access and asks for agreement",
-                listed(&head, plugin, &marked, whole),
-                plugin.name
-            );
-            held_back.push(plugin.name.clone());
-        } else {
-            asks.push_str(&listed(&head, plugin, &marked, whole));
-            names.push(format!("`{}`", plugin.name));
+            let removed = marked.iter().all(|entry| entry.mark == Mark::Removed);
+            if removed {
+                eprint!("warning: {}", listed(&head, plugin, &marked, whole));
+            } else if hold_back {
+                let head = match was {
+                    Some(was) => format!(
+                        "{} has been updated from {} to {}. It stays at {} because it asks for access that buildc.lock.kdl does not record as agreed.",
+                        moved.name,
+                        short(was),
+                        short(moved.commit),
+                        short(was)
+                    ),
+                    None => format!(
+                        "{} asks for access that buildc.lock.kdl does not record as agreed. It runs nothing until the user agrees.",
+                        moved.name
+                    ),
+                };
+                eprintln!(
+                    "warning: {}`buildc update plugin {}` shows the access and asks for agreement",
+                    listed(&head, plugin, &marked, whole),
+                    enabled.plugin.name
+                );
+                if !held_back.contains(&enabled.plugin.name) {
+                    held_back.push(enabled.plugin.name.clone());
+                }
+            } else {
+                asks.push_str(&listed(&head, plugin, &marked, whole));
+                names.push(format!("`{}`", moved.name));
+            }
         }
     }
     if asks.is_empty() {
@@ -554,7 +842,7 @@ fn cells(name: &str, marked: &[Marked]) -> Vec<(String, Mark, String, String)> {
         let who = match (last == Some(child), child.is_empty()) {
             (true, _) => String::new(),
             (false, true) => name.to_string(),
-            (false, false) => format!("{name}/{}", child.trim_end_matches(':')),
+            (false, false) => format!("{name}.{}", child.trim_end_matches(':')),
         };
         last = Some(child);
         let mut allows = held
@@ -667,7 +955,7 @@ fn members(plugin: &Plugin) -> String {
             .children
             .iter()
             .filter(|child| backends.contains(&child.name.as_str()) == backend)
-            .map(|child| (format!("{}/{}", plugin.name, child.name), about(child)))
+            .map(|child| (format!("{}.{}", plugin.name, child.name), about(child)))
             .collect();
         if rows.is_empty() {
             continue;
@@ -727,6 +1015,50 @@ pub fn copy(
 ) -> Result<Done, Error> {
     let list = fetched_list(root)?;
     let (into, folder) = destination(&list, request.from.as_deref(), prompt)?;
+    if let Some((parent, backend)) = request
+        .name
+        .as_deref()
+        .and_then(|name| name.split_once('.'))
+    {
+        let mut held: Vec<_> = list
+            .resolver
+            .plugin_children(parent)
+            .into_iter()
+            .filter(|(library, name, _)| {
+                name == backend
+                    && library.is_some()
+                    && *library != into
+                    && request
+                        .from
+                        .as_deref()
+                        .is_none_or(|from| library.as_deref() == Some(from))
+            })
+            .collect();
+        let (source, _, dir) = match held.len() {
+            0 => {
+                return Err(Error::Operation(format!(
+                    "no library other than the one that takes the copy holds `plugins/{parent}/{backend}`"
+                )))
+            }
+            1 => held.remove(0),
+            _ => {
+                return Err(Error::Operation(format!(
+                    "more than one library holds `plugins/{parent}/{backend}`; `--from <library>` names one"
+                )))
+            }
+        };
+        let wrote = copied(
+            &list,
+            root,
+            &folder,
+            source,
+            &format!("{parent}/{backend}"),
+            dir,
+            say,
+        )?;
+        let images = load_backend(&list, &folder.join(parent).join(backend))?.images();
+        return Ok(Done { wrote, images });
+    }
     let mut offered: Vec<Offer> = offers(&list)
         .into_iter()
         .filter(|offer| offer.library.is_some() && offer.library != into)
@@ -776,10 +1108,53 @@ pub fn copy(
     };
     let offer = offered.swap_remove(at);
     let name = offer.plugin.name.clone();
-    let source = offer.library;
+    let mut wrote = copied(
+        &list,
+        root,
+        &folder,
+        offer.library,
+        &name,
+        offer.plugin.dir,
+        say,
+    )?;
+    let images = match list.wanted_plugins.iter().find(|want| want.name == name) {
+        Some(want) => {
+            let file = root.join(layout::REPO_FILE);
+            let text = std::fs::read_to_string(&file)
+                .map_err(|err| Error::Operation(format!("{}: {err}", file.display())))?;
+            let written = into.as_deref().or(list.root_library.as_deref());
+            let text = declaration::relibrary(&text, want.span, written)
+                .map_err(|err| Error::Operation(format!("{} {err}", file.display())))?;
+            crate::init::put(&file, &text).map_err(Error::Operation)?;
+            wrote.push((
+                PathBuf::from(layout::REPO_FILE),
+                Change::Updated(format!("plugin `{name}` reads the copy")),
+            ));
+            let (after, _) = List::load(root);
+            after
+                .plugins
+                .iter()
+                .find(|enabled| enabled.plugin.name == name)
+                .map(|enabled| enabled.plugin.images())
+                .unwrap_or_default()
+        }
+        None => load(&list, &folder.join(&name))?.images(),
+    };
+    Ok(Done { wrote, images })
+}
+
+fn copied(
+    list: &List,
+    root: &Path,
+    folder: &Path,
+    source: Option<String>,
+    name: &str,
+    dir: PathBuf,
+    say: crate::report::Say<'_>,
+) -> Result<Vec<(PathBuf, Change)>, Error> {
     let (dir, revision) = list
         .resolver
-        .revise_plugin(source.as_deref(), &name, offer.plugin.dir)
+        .revise_plugin(source.as_deref(), name, dir)
         .map_err(Error::Operation)?;
     let (origin, pin) = match revision {
         Some(revision) => (revision.source, Some(revision.commit)),
@@ -792,7 +1167,7 @@ pub fn copy(
             crate::provenance::origins::source(root, library)
         }
     };
-    let to = folder.join(&name);
+    let to = folder.join(name);
     if to.exists() {
         return Err(Error::Operation(format!(
             "{} already exists; the copy would overwrite it",
@@ -822,8 +1197,8 @@ pub fn copy(
     let mut wrote = vec![(layout::under(root, &to), Change::Created)];
     let copied = crate::provenance::origins::Origin {
         origin,
-        path: name.clone(),
-        name: name.clone(),
+        path: name.to_string(),
+        name: name.to_string(),
         pin,
         hash: crate::provenance::origins::hash(&to).ok_or_else(|| {
             format!(
@@ -843,30 +1218,19 @@ pub fn copy(
             false => Change::Created,
         },
     ));
-    let images = match list.wanted_plugins.iter().find(|want| want.name == name) {
-        Some(want) => {
-            let file = root.join(layout::REPO_FILE);
-            let text = std::fs::read_to_string(&file)
-                .map_err(|err| Error::Operation(format!("{}: {err}", file.display())))?;
-            let written = into.as_deref().or(list.root_library.as_deref());
-            let text = declaration::relibrary(&text, want.span, written)
-                .map_err(|err| Error::Operation(format!("{} {err}", file.display())))?;
-            crate::init::put(&file, &text).map_err(Error::Operation)?;
-            wrote.push((
-                PathBuf::from(layout::REPO_FILE),
-                Change::Updated(format!("plugin `{name}` reads the copy")),
-            ));
-            let (after, _) = List::load(root);
-            after
-                .plugins
-                .iter()
-                .find(|enabled| enabled.plugin.name == name)
-                .map(|enabled| enabled.plugin.images())
-                .unwrap_or_default()
-        }
-        None => load(&list, &to)?.images(),
-    };
-    Ok(Done { wrote, images })
+    Ok(wrote)
+}
+
+fn load_backend(list: &List, dir: &Path) -> Result<Plugin, Error> {
+    let mut issues = crate::diag::Issues::default();
+    crate::parse::plugin::load_child(dir, list.schema_version, &list.repo_src, &mut issues)
+        .filter(|_| issues.is_empty())
+        .ok_or_else(|| {
+            Error::Operation(format!(
+                "{}buildc stops because the backend has the problems above",
+                issues.plain()
+            ))
+        })
 }
 
 fn destination(
@@ -921,6 +1285,10 @@ fn destination(
 }
 
 pub fn pull(images: &[String], prompt: &Prompt) -> Result<(), Error> {
+    let images: Vec<&String> = images
+        .iter()
+        .filter(|image| !container::is_local(image))
+        .collect();
     if images.is_empty() {
         return Ok(());
     }
@@ -1028,16 +1396,16 @@ mod tests {
             "disk 0.1.0 from `buildc`\n\
              \n\
              Includes:\n\
-             \x20 disk/image-builder   Requires root.\n\
-             \x20 disk/vmspawn\n\
+             \x20 disk.image-builder   Requires root.\n\
+             \x20 disk.vmspawn\n\
              \n\
              The disk plugin containers require the following permissions:\n\
              \n\
              \x20 Container            Permission      Description\n\
-             \x20 disk/image-builder   + writes out/   reads and writes out/ in this repository\n\
+             \x20 disk.image-builder   + writes out/   reads and writes out/ in this repository\n\
              \x20                      + image-store   reads and writes the image store of root on this host\n\
              \x20                      + root          runs as root after the user grants it\n\
-             \x20 disk/vmspawn         + reads out/    reads out/ in this repository\n\
+             \x20 disk.vmspawn         + reads out/    reads out/ in this repository\n\
              \x20                      + kvm           uses the hardware virtualisation of this host\n\
              \x20                      + display       opens a window on the display of the user\n\
              \x20                      + init          runs systemd inside its container\n\n"
@@ -1071,7 +1439,7 @@ mod tests {
              \x20 Container   Permission        Description\n\
              \x20 disk        + kvm             uses the hardware virtualisation of this host\n\
              \x20             ~ writes build/   reads and writes build/ in this repository, in place of out/\n\
-             \x20 disk/qemu   + reads c/        reads c/ in this repository\n\
+             \x20 disk.qemu   + reads c/        reads c/ in this repository\n\
              \x20             - display         opens a window on the display of the user\n\
              \x20             - reads b/        reads b/ in this repository\n\n"
         );
@@ -1155,7 +1523,7 @@ mod tests {
              \n\
              \x20 Container   Permission      Description\n\
              \x20 disk        + image-store   reads and writes the image store of root on this host\n\
-             \x20 disk/qemu   - root          runs as root after the user grants it\n\
+             \x20 disk.qemu   - root          runs as root after the user grants it\n\
              \x20             - image-store   reads and writes the image store of root on this host\n\n"
         );
     }
@@ -1173,20 +1541,20 @@ mod tests {
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"Builds a disk image or an installer ISO from a build\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
-             option \"qcow2\" type=\"string\" {\n    choices \"bootc\" \"image-builder\"\n    default \"bootc\"\n}\n\
-             option \"iso\" type=\"string\" {\n    choices \"image-builder\"\n    default \"image-builder\"\n}\n\
+             option \"qcow2\" type=\"string\" {\n    default \"bootc\"\n}\n\
+             option \"iso\" type=\"string\" {\n    default \"image-builder\"\n}\n\
              commands {\n    command \"disk\" {\n        command \"build\" {\n            args {\n                type {\n                    choices \"qcow2\" \"raw\" \"iso\"\n                    default \"qcow2\"\n                }\n            }\n\
-             \x20           \"{qcow2}\" type=\"qcow2\"\n            \"{qcow2}\" type=\"raw\"\n            \"{iso}\" type=\"iso\"\n        }\n    }\n}\n",
+             \x20           \"{qcow2}\" type=\"qcow2\" {\n                type \"{type}\"\n            }\n            \"{qcow2}\" type=\"raw\" {\n                type \"{type}\"\n            }\n            \"{iso}\" type=\"iso\" {\n                type \"{type}\"\n            }\n        }\n    }\n}\n",
         )
         .unwrap();
         crate::init::put(
             &root.join("plugins/disk/bootc/plugin.kdl"),
-            &format!("schema-version 1\ndescription \"Installs a build to a disk image with bootc install\"\nrun {{\n    image \"example.invalid/bootc@sha256:{digest}\"\n}}\naccess {{\n    privileged\n    writes \"out/\"\n}}\n"),
+            &format!("schema-version 1\ndescription \"Installs a build to a disk image with bootc install\"\noption \"type\" type=\"string\" {{\n    choices \"qcow2\" \"raw\"\n}}\nrun {{\n    image \"example.invalid/bootc@sha256:{digest}\"\n}}\naccess {{\n    privileged\n    writes \"out/\"\n}}\n"),
         )
         .unwrap();
         crate::init::put(
             &root.join("plugins/disk/image-builder/plugin.kdl"),
-            &format!("schema-version 1\ndescription \"Builds disk images and installer ISOs with image-builder.\"\nrun {{\n    image \"example.invalid/image-builder@sha256:{digest}\"\n}}\naccess {{\n    root\n    image-store\n}}\n"),
+            &format!("schema-version 1\ndescription \"Builds disk images and installer ISOs with image-builder.\"\noption \"type\" type=\"string\"\nrun {{\n    image \"example.invalid/image-builder@sha256:{digest}\"\n}}\naccess {{\n    root\n    image-store\n}}\n"),
         )
         .unwrap();
         let (list, issues) = List::load(&root);
@@ -1202,16 +1570,16 @@ mod tests {
              Builds a disk image or an installer ISO from a build\n\
              \n\
              Backends:\n\
-             \x20 disk/bootc           Installs a build to a disk image with bootc install. Serves qcow2 and raw. Runs without the limits of its container and reaches every device of this host.\n\
-             \x20 disk/image-builder   Builds disk images and installer ISOs with image-builder. Serves qcow2, raw and iso. Requires root.\n\
+             \x20 disk.bootc           Installs a build to a disk image with bootc install. Serves qcow2 and raw. Runs without the limits of its container and reaches every device of this host.\n\
+             \x20 disk.image-builder   Builds disk images and installer ISOs with image-builder. Serves qcow2, raw and iso. Requires root.\n\
              \n\
              The disk plugin containers require the following permissions:\n\
              \n\
              \x20 Container            Permission       Description\n\
-             \x20 disk/bootc           + writes out/    reads and writes out/ in this repository\n\
+             \x20 disk.bootc           + writes out/    reads and writes out/ in this repository\n\
              \x20                      + privileged     runs without the limits of its container and reaches every device of this host\n\
              \x20                      + selinux off    runs outside the host's SELinux confinement. SELinux does not let a confined container write out/.\n\
-             \x20 disk/image-builder   + image-store    reads and writes the image store of root on this host\n\
+             \x20 disk.image-builder   + image-store    reads and writes the image store of root on this host\n\
              \x20                      + root           runs as root after the user grants it\n\
              \x20                      + selinux off    runs outside the host's SELinux confinement. SELinux does not let a confined container use the image store.\n\
              \x20                      + apparmor off   runs outside the host's AppArmor confinement. AppArmor does not let a confined container use the image store as root.\n\n"
@@ -1315,7 +1683,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pull_that_fails_is_refused_and_one_that_succeeds_is_not() {
+    fn a_pull_that_fails_is_refused_and_a_local_image_is_not_pulled() {
         let dir = std::env::temp_dir().join(format!("buildc-pull-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         crate::plugin::stand_in(&dir.join("failing"), "podman", "exit 1");
@@ -1326,6 +1694,11 @@ mod tests {
         std::env::set_var("PATH", dir.join("failing"));
         let refused = pull(&image, &silent);
         let nothing = pull(&[], &silent);
+        // The failing podman stands in for this call. Success shows that buildc ran no pull.
+        let local = pull(
+            &[format!("localhost/disk@sha256:{}", "0".repeat(64))],
+            &silent,
+        );
         std::env::set_var("PATH", dir.join("passing"));
         let pulled = pull(&image, &silent);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1336,6 +1709,7 @@ mod tests {
             refused.message()
         );
         assert!(nothing.is_ok());
+        assert!(local.is_ok(), "a `localhost/` image was pulled");
         assert!(pulled.is_ok());
     }
 }

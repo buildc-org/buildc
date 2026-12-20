@@ -121,11 +121,15 @@ fn accepts(node: &Node, fields: &str) -> Option<String> {
 }
 
 fn block_required(node: &Node) -> bool {
-    !node.empty.text.is_empty() || node.children.iter().any(is_minimal)
+    !node.empty.text.is_empty() || node.children.iter().any(required)
+}
+
+fn required(node: &Node) -> bool {
+    is_minimal(node) && !node.pick
 }
 
 fn presence(node: &Node) -> String {
-    let need = match is_minimal(node) && !node.pick {
+    let need = match required(node) {
         true => "required",
         false => "optional",
     };

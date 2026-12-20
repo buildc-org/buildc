@@ -3267,7 +3267,7 @@ mod tests {
         );
         assert_style_at(
             &rendered,
-            0,
+            1,
             9,
             "fg: Rgb(238, 111, 248), bg: Reset, underline: Reset, modifier: BOLD",
             "the selected Create action",

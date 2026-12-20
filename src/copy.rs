@@ -73,6 +73,19 @@ pub const UPDATE_PLUGIN: &str = "A plugin";
 pub const UPDATE_BUILDC: &str = "buildc itself";
 pub const WHICH_COMPONENT_TO_UPDATE: &str = "component to update";
 pub const WHICH_PLUGIN_TO_UPDATE: &str = "plugin to update";
+pub fn backends_elsewhere(name: &str, listed: &str) -> String {
+    format!("Other libraries hold backends of `{name}`: {listed}. `buildc add plugin {name}.<backend>` adds one.\n")
+}
+pub fn which_backend_option(parent: &str, backend: &str) -> String {
+    format!("option of `{parent}` that `{backend}` serves by default")
+}
+pub fn backend_default(option: &str, backend: &str) -> String {
+    format!("{option} \"{backend}\" in buildc.kdl")
+}
+pub fn backend_on_call(option: &str, backend: &str) -> String {
+    format!("a call names it, as --{option}={backend}")
+}
+pub const NO_DEFAULT: &str = "no default";
 pub fn enable_plugin(name: &str) -> String {
     format!("Enable {name} with this access?")
 }
@@ -120,6 +133,14 @@ pub fn replace(holder: &str) -> String {
 }
 
 pub const CANCEL: &str = "Cancel";
+pub const RUN: &str = "Run";
+pub const NOT_SET: &str = "not set";
+pub const MASKED: &str = "*****";
+pub const ON: &str = "on";
+pub const OFF: &str = "off";
+pub fn needs_value(name: &str) -> String {
+    format!("`{name}` needs a value")
+}
 pub const LOCAL_NAME: &str = "local name";
 
 pub const REQUIRED: &str = "Dependencies the images do not provide:";

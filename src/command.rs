@@ -34,11 +34,6 @@ pub enum Verb {
     Build,
     Push,
     Promote,
-    VmBuild,
-    VmRun,
-    VmSpawn,
-    MediaBuild,
-    MediaRun,
     Section,
     Graph,
     Why,
@@ -122,11 +117,6 @@ impl Verb {
             | Self::Build
             | Self::Push
             | Self::Promote
-            | Self::VmBuild
-            | Self::VmRun
-            | Self::VmSpawn
-            | Self::MediaBuild
-            | Self::MediaRun
             | Self::Section
             | Self::Graph
             | Self::Why
@@ -176,11 +166,6 @@ pub const ALL: &[Verb] = &[
     Verb::Build,
     Verb::Push,
     Verb::Promote,
-    Verb::VmBuild,
-    Verb::VmRun,
-    Verb::VmSpawn,
-    Verb::MediaBuild,
-    Verb::MediaRun,
     Verb::Section,
     Verb::Graph,
     Verb::Why,
@@ -445,41 +430,6 @@ const SURFACE: &[Place] = &[
     Place {
         words: "promote",
         verb: Verb::Promote,
-        runs: Runs::Repo,
-        listed: true,
-        topic: Topic::Build,
-    },
-    Place {
-        words: "vm build",
-        verb: Verb::VmBuild,
-        runs: Runs::Repo,
-        listed: true,
-        topic: Topic::Build,
-    },
-    Place {
-        words: "vm run",
-        verb: Verb::VmRun,
-        runs: Runs::Repo,
-        listed: true,
-        topic: Topic::Build,
-    },
-    Place {
-        words: "vm spawn",
-        verb: Verb::VmSpawn,
-        runs: Runs::Repo,
-        listed: true,
-        topic: Topic::Build,
-    },
-    Place {
-        words: "media build",
-        verb: Verb::MediaBuild,
-        runs: Runs::Repo,
-        listed: true,
-        topic: Topic::Build,
-    },
-    Place {
-        words: "media run",
-        verb: Verb::MediaRun,
         runs: Runs::Repo,
         listed: true,
         topic: Topic::Build,
@@ -754,18 +704,6 @@ pub enum Surface {
         /// a tag that the build applied
         #[arg(long, value_name = "tag")]
         tag: Vec<String>,
-    },
-    /// turn the built image into a disk and boot it
-    #[command(long_about = help::VM, after_long_help = help::VM_NOTES)]
-    Vm {
-        #[command(subcommand)]
-        what: Option<VmWhat>,
-    },
-    /// assemble the installer media and boot it
-    #[command(long_about = help::MEDIA, after_long_help = help::MEDIA_NOTES)]
-    Media {
-        #[command(subcommand)]
-        what: Option<MediaWhat>,
     },
     /// print one image's generated Containerfile section
     #[command(long_about = help::SECTION)]
@@ -1159,62 +1097,6 @@ pub enum SetWhat {
         #[arg(long, value_name = "path")]
         from: Option<String>,
     },
-}
-
-#[derive(Subcommand)]
-pub enum VmWhat {
-    /// make the disk for the target
-    Build {
-        /// the disk type: `qcow2`, `raw` or `iso`
-        #[arg(value_name = "type")]
-        kind: Option<String>,
-        #[command(flatten)]
-        disk: Disk,
-    },
-    /// boot that disk under qemu and build it if missing
-    Run {
-        /// the disk type: `qcow2`, `raw` or `iso`
-        #[arg(value_name = "type")]
-        kind: Option<String>,
-        #[command(flatten)]
-        disk: Disk,
-    },
-    /// boot the disk with systemd-vmspawn
-    Spawn {
-        /// the disk type: `qcow2` or `raw`
-        #[arg(value_name = "type")]
-        kind: Option<String>,
-        #[command(flatten)]
-        disk: Disk,
-    },
-}
-
-#[derive(Subcommand)]
-pub enum MediaWhat {
-    /// assemble the installer media for the target
-    Build {
-        #[command(flatten)]
-        disk: Disk,
-    },
-    /// boot that media under qemu and build it if missing
-    Run {
-        #[command(flatten)]
-        disk: Disk,
-    },
-}
-
-#[derive(clap::Args)]
-pub struct Disk {
-    #[arg(long, value_name = "target")]
-    target: Option<String>,
-    #[arg(long, value_name = "ref")]
-    image: Vec<String>,
-    #[arg(long, value_name = "tag")]
-    tag: Vec<String>,
-    #[arg(long, value_name = "size")]
-    ram: Option<String>,
-    #[arg(long)]
-    rebuild: bool,
 }
 
 #[derive(Subcommand)]
@@ -1792,11 +1674,6 @@ impl Verb {
             | Self::Build
             | Self::Push
             | Self::Promote
-            | Self::VmBuild
-            | Self::VmRun
-            | Self::VmSpawn
-            | Self::MediaBuild
-            | Self::MediaRun
             | Self::Scap
             | Self::ScapContent
             | Self::ScapRules
@@ -1844,7 +1721,7 @@ mod tests {
 
     #[test]
     fn a_word_whose_forms_all_take_a_noun_has_no_verb_of_its_own() {
-        for word in ["create", "copy", "registry", "set", "vm", "media"] {
+        for word in ["create", "copy", "registry", "set"] {
             assert!(verb(word).is_none(), "{word}");
         }
         for word in ["scap", "fetch", "check", "build"] {
@@ -1886,9 +1763,6 @@ mod tests {
         Cli::command()
             .try_get_matches_from(["buildc", "build", "--cache-to"])
             .expect("build reads the cache switches");
-        Cli::command()
-            .try_get_matches_from(["buildc", "vm", "run", "--rebuild"])
-            .expect("the vm nouns read the rebuild switch");
         let error = Cli::command()
             .try_get_matches_from(["buildc", "check", "--cache-to"])
             .expect_err("check does not read the cache switches");
@@ -2065,7 +1939,7 @@ mod tests {
             .collect();
         assert_eq!(headings.last(), Some(&"CLI tool"), "{headings:?}");
         assert!(headings.contains(&"Components"), "{headings:?}");
-        let (_, drawn) = choices(&rows(Some("vm")), &repo);
+        let (_, drawn) = choices(&rows(Some("registry")), &repo);
         assert!(drawn.iter().all(|choice| !choice.heading));
     }
 

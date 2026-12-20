@@ -642,7 +642,7 @@ renovate rebaseWhen="never" {
 
 ## `libraries` (optional)
 
-`local` holds the libraries that the user edits in place, and `remote` holds the libraries that buildc reads at a commit. Each child of a block is one library, named by its node. Declaring a library makes its components available, and a build uses one only when the repository names it. If no `local` block is declared, then the repository root is the local library. If a `local` block is declared, then buildc reads the repository's own components only through a local library whose source is `.`.
+`local` holds the libraries that the user edits in place, and `remote` holds the libraries that buildc reads at a commit. Each child of a block is one library, named by its node. Declaring a library makes its components available, and a build uses one only when the repository names it. Without a `libraries` node, the repository root is the only library. Once `libraries` declares a library, buildc reads the repository's own components only through a local library whose source is `.`.
 
 ```kdl
 libraries default="stable" {
@@ -836,7 +836,7 @@ Accepts: {&nbsp;[fields](#plugins-fields)&nbsp;}
 
 ### `<name>` (optional, repeatable)
 
-A block under the plugin enables the plugin and the children that the block names. If the block names no child, then every child that extends the plugin is enabled. A dotted name such as `parent.child` enables the child alone, as a dotted component path lists the child alone. `buildc.kdl` never names a private child because the plugin reaches it through its own options. A child node with a value sets an option of the plugin or of the child that holds the node.
+A block under the plugin enables the plugin and the children that the block names. If the block names no child, then every child that extends the plugin is enabled. A dotted name such as `parent.child` enables the child alone, as a dotted component path lists the child alone. `buildc.kdl` never names a private child because the plugin reaches it through its own options. A child node with a value sets an option of the plugin or of the child that holds the node. A setting that names a backend from another library resolves it as a component path does: from the one library that holds it, or from the default library when several do. `library=` on the setting names the library. A child node that names a backend from another library makes the backend available without choosing it. A call then runs it when the call's flag names it, as `--iso=bootc-anywhere`.
 
 ```kdl
 plugins {
@@ -846,7 +846,7 @@ plugins {
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `library=` (optional) | *string* | The library that holds the plugin. If it is absent, then the plugin resolves as a component path does: from the one library that holds it, or from the default library when several do. |
+| `library=` (optional) | *string* | The library that holds the plugin. If it is absent, then the plugin resolves as a component path does: from the one library that holds it, or from the default library when several do. On a setting or a child node that names a backend from another library, it names the library that holds the backend. |
 | `version=` (optional) | *string* | The release that the plugin's `plugin.kdl` must declare. If it is absent, then the plugin follows the commit of its library. |
 
 <a id="pipelines"></a>

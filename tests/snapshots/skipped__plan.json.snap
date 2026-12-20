@@ -30,7 +30,7 @@ source: tests/golden/harness.rs
       "fields": [],
       "uki": false,
       "allows": [],
-      "layout": null,
+      "install": null,
       "base": {
         "path": "base-image/bazzite-stable",
         "defined": null,
@@ -196,6 +196,11 @@ source: tests/golden/harness.rs
             }
           ],
           "secrets": [],
+          "login": {
+            "ssh_keys": [],
+            "ssh_private": [],
+            "password": false
+          },
           "contract_files": [
             "/usr/bin/flatpak"
           ],

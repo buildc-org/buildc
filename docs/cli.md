@@ -1644,8 +1644,13 @@ predicate, subject, envelope hash and decoded payload hash), the SBOM package
 count, whether the base declares a signature, whether a verifier checked the
 signature and that the checked attestation carries the recorded payload, the
 version the build measured for each capability from its package, the commit of
-each cloned asset, the source commit, the `buildc` release, the target, the
-content hash of each component, and whether enforcement was on. The versions
+each cloned asset, the source commit and whether the repository held changes
+that the commit does not, the snapshot root of the generated files that built
+the image, the published reference that updates of the image follow, the install answers
+of the image, the `buildc` release, the target,
+the content hash of each component, and whether enforcement was on. `install` is null
+when the build has no install answers. `source_clean` is null when the repository
+is not a git repository. The versions
 sit in `base.versions`. That key is absent when the build measured none. A base
 that published no attestation records null there, and `verified` says whether a
 verifier checked it. A verifier that checked a different payload refuses the

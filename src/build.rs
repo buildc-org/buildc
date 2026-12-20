@@ -229,7 +229,24 @@ fn prepare(root: &Path, opts: &Options) -> Result<Option<Prepared>, String> {
             "IMAGE_REGISTRY={}",
             namespace.as_deref().unwrap_or_default()
         ),
+        format!(
+            "PUBLISHED={}",
+            target
+                .reference()
+                .map_or(String::new(), |reference| format!(
+                    "{reference}:{}",
+                    crate::registry::tag(None)
+                ))
+        ),
         format!("SOURCE_COMMIT={}", source_commit.unwrap_or_default()),
+        format!(
+            "SOURCE_CLEAN={}",
+            record::source_clean(root).map_or(String::new(), |clean| clean.to_string())
+        ),
+        format!(
+            "GENERATED_ROOT={}",
+            crate::emit::snapshot::recorded(root).unwrap_or_default()
+        ),
         format!("BUILD_BACKEND={}", backend.name()),
         format!("BUILDC_VERSION={}", env!("CARGO_PKG_VERSION")),
     ];

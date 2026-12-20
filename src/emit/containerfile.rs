@@ -258,6 +258,7 @@ pub fn sections(
         image.is_bootc(),
         early_measured,
         &super::measure::record(image, !early_measured),
+        super::recipe::answers(image),
     );
     let validate = String::new();
 
@@ -290,7 +291,13 @@ pub fn section(image: &Image, root: &Path, audit_enforce: bool, collection: &Col
         .join("\n")
 }
 
-fn record_layer(audit_enforce: bool, bootc: bool, early: bool, measure: &str) -> String {
+fn record_layer(
+    audit_enforce: bool,
+    bootc: bool,
+    early: bool,
+    measure: &str,
+    install: Option<(super::recipe::Settled, String)>,
+) -> String {
     let mut out = String::from(
         "COPY --from=ctx /generated/plan.json /usr/share/buildc/manifest.json\n\n\
          ARG BASE\n\
@@ -305,6 +312,9 @@ fn record_layer(audit_enforce: bool, bootc: bool, early: bool, measure: &str) ->
          ARG BASE_VERIFIED_ATTESTATION=\"\"\n\
          ARG TARGET=\"\"\n\
          ARG SOURCE_COMMIT=\"\"\n\
+         ARG SOURCE_CLEAN=\"\"\n\
+         ARG PUBLISHED=\"\"\n\
+         ARG GENERATED_ROOT=\"\"\n\
          ARG BUILD_BACKEND=\"\"\n\
          ARG COMPONENT_HASHES=\"\"\n\
          ARG ASSET_RESOLUTIONS=\"\"\n\
@@ -329,7 +339,9 @@ fn record_layer(audit_enforce: bool, bootc: bool, early: bool, measure: &str) ->
          BASE_SBOM_PACKAGES=\"${{BASE_SBOM_PACKAGES}}\" \\\n    \
          BASE_VERIFIED_SIGNATURE=\"${{BASE_VERIFIED_SIGNATURE}}\" \\\n    \
          BASE_VERIFIED_ATTESTATION=\"${{BASE_VERIFIED_ATTESTATION}}\" \\\n    \
-         SOURCE_COMMIT=\"${{SOURCE_COMMIT}}\" BUILD_BACKEND=\"${{BUILD_BACKEND}}\" \\\n    \
+         SOURCE_COMMIT=\"${{SOURCE_COMMIT}}\" SOURCE_CLEAN=\"${{SOURCE_CLEAN}}\" \\\n    \
+         GENERATED_ROOT=\"${{GENERATED_ROOT}}\" BUILD_BACKEND=\"${{BUILD_BACKEND}}\" \\\n    \
+         PUBLISHED=\"${{PUBLISHED}}\" \\\n    \
          COMPONENT_HASHES=\"${{COMPONENT_HASHES}}\" \\\n    \
          ASSET_RESOLUTIONS=\"${{ASSET_RESOLUTIONS}}\" BUILDC_VERSION=\"${{BUILDC_VERSION}}\" "
     );
@@ -338,6 +350,13 @@ fn record_layer(audit_enforce: bool, bootc: bool, early: bool, measure: &str) ->
     }
     if audit_enforce {
         out.push_str("AUDIT_ENFORCE=\"${AUDIT_ENFORCE}\" ");
+    }
+    if let Some((settled, bootloader)) = install {
+        let _ = write!(
+            out,
+            "\\\n    INSTALL_FILESYSTEM=\"{}\" INSTALL_BOOTLOADER=\"{}\" INSTALL_COMPOSEFS=\"{}\" ",
+            settled.filesystem, bootloader, settled.composefs
+        );
     }
     out.push_str(
         "\\\n    \

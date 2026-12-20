@@ -61,6 +61,14 @@ const FROM: Prop = Prop { name: "from", kind: Kind::One(&["builds", "files"]),
     missing: Say::NONE };
 
 #[rustfmt::skip]
+const REFERENCE: Prop = Prop { name: "reference", kind: Kind::Bool,
+    desc: "Whether a `builds` value also takes an image reference. A value that holds `/` is a reference \
+        and names its registry first, as `quay.io/fedora/fedora-bootc:44` does. `buildc` pulls the reference \
+        and pins it to the pulled digest. `{target-image}` names that digest. The value itself becomes \
+        the last part of the reference path without its tag, as `fedora-bootc`.",
+    say: Say::NONE, missing: Say::NONE };
+
+#[rustfmt::skip]
 const IN: Prop = Prop { name: "in", kind: Kind::Str,
     desc: "The repository folder that a `files` value searches. It may read an option's value, as `in=\"{dir}\"` reads option `dir`.",
     say: Say::NONE, missing: Say::NONE };
@@ -96,8 +104,8 @@ const PARAM: Node = Node::new("", "One value of the command, named by its node."
     .arg(Arg::None, Say::new("the node names the value and takes nothing on its line",
         "unexpected value", "write the fields in a block, as `type { default \"example\" }`"))
     .once("")
-    .props(&[PARAM_TYPE, FROM, IN], Say::new("unknown property `{}`", "not part of the schema",
-        "a value carries `type`, `from` and `in`"))
+    .props(&[PARAM_TYPE, FROM, IN, REFERENCE], Say::new("unknown property `{}`", "not part of the schema",
+        "a value carries `type`, `from`, `in` and `reference`"))
     .children(&[VALUE_DESCRIPTION, ARG_DEFAULT, CHOICES, MATCH], Say::new("unknown node `{}` in a value",
         "not part of the schema", "a value holds `description`, `default`, `choices` and `match`"));
 
@@ -133,7 +141,7 @@ const SELECTION: Node = Node::new("", "A node whose name is one `{<option>}` seg
         with no property serves every call of its command. A node whose option holds no value serves \
         no call. The first node in declaration order that serves a call runs. Each child node in the block sets an \
         option of the backend child. A value may read an argument or flag of the command, \
-        `{target-image}`, `{filesystem}`, `{bootloader}` and `{composefs}`.")
+        `{target-image}`, `{published-image}`, `{filesystem}`, `{bootloader}` and `{composefs}`.")
     .example("\"{choice}\" kind=\"one\"")
     .arg(Arg::None, Say::NONE)
     .props(&[], Say::NONE)
@@ -252,6 +260,15 @@ const OPTION_ENV: Prop = Prop { name: "env", kind: Kind::Str,
     missing: Say::NONE };
 
 #[rustfmt::skip]
+const OPTION_FROM: Prop = Prop { name: "from", kind: Kind::One(&["install"]),
+    desc: "Where the option gets its value when a call gives no flag. `install` reads the install answer \
+        of the same name from the build record of the target image. A recorded answer outside the option's \
+        `choices` counts as missing. The option is a `string` named `filesystem`, `bootloader` or `composefs`. \
+        It declares no `default` and no `optional`. Its command takes a `from=\"builds\"` value.",
+    say: Say::new("`{}` is not a source of values", "not a source", "`from` takes `install`"),
+    missing: Say::NONE };
+
+#[rustfmt::skip]
 const COMMAND_OPTION: Node = Node::new("option", "One value that a call of the command sets with its flag.")
     .about("The option is a flag of the command and of the commands nested in it. `buildc.kdl` \
         cannot set it. The value reaches the container as `OPT_<NAME>`, as a plugin option's does.")
@@ -259,8 +276,8 @@ const COMMAND_OPTION: Node = Node::new("option", "One value that a call of the c
     .arg(Arg::Str, Say::new("`option` needs a name", "no name given",
         "`option \"builder\" type=\"string\" optional=#true`"))
     .unique(Say::new("option `{}` is declared twice", "already declared above", ""))
-    .props(&[VALUE_TYPE, OPTION_ENV, OPTION_OPTIONAL], Say::new("unknown option property `{}`", "not part of the schema",
-        "an option carries `type`, `env` and `optional` and holds every other field as a child node"))
+    .props(&[VALUE_TYPE, OPTION_ENV, OPTION_OPTIONAL, OPTION_FROM], Say::new("unknown option property `{}`", "not part of the schema",
+        "an option carries `type`, `env`, `optional` and `from` and holds every other field as a child node"))
     .children(&[
         VALUE_DESCRIPTION,
         Node::new("default", "The value that the command takes when the call gives no flag.")
@@ -892,7 +909,15 @@ fn grouped_options(
 
 const COMMAND_NODES: [&str; 5] = ["description", "args", "command", "option", "group"];
 
-pub(crate) const PROVIDED: [&str; 4] = ["target-image", "filesystem", "bootloader", "composefs"];
+pub(crate) const INSTALL_ANSWERS: [&str; 3] = ["filesystem", "bootloader", "composefs"];
+
+pub(crate) const PROVIDED: [&str; 5] = [
+    "target-image",
+    "published-image",
+    INSTALL_ANSWERS[0],
+    INSTALL_ANSWERS[1],
+    INSTALL_ANSWERS[2],
+];
 
 fn selection(
     node: &KdlNode,
@@ -959,7 +984,7 @@ fn selection(
     })
 }
 
-fn placeholders(text: &str) -> Vec<String> {
+pub(crate) fn placeholders(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     crate::resolve::options::interpolate(text, |name| {
         out.push(name.to_string());
@@ -984,6 +1009,7 @@ fn derive_flags(plugin: &mut Plugin, src: &Source, issues: &mut Issues) {
             default: Vec::new(),
             choices: option.choices.clone(),
             from_builds: false,
+            reference: false,
             files: None,
             group: option.group.clone(),
         }
@@ -1319,7 +1345,7 @@ fn selection_fits(
                 issues.push(
                     Issue::new(format!("`{}` passes `{{{name}}}` and command `{}` has no argument or flag of that name", set.name, command.name), src)
                         .at(set.span, "an unknown value")
-                        .help("a passed value reads an argument or flag of the command, `{target-image}`, `{filesystem}`, `{bootloader}` or `{composefs}`"),
+                        .help("a passed value reads an argument or flag of the command, `{target-image}`, `{published-image}`, `{filesystem}`, `{bootloader}` or `{composefs}`"),
                 );
             }
         }
@@ -1328,7 +1354,7 @@ fn selection_fits(
 
 fn command(node: &KdlNode, depth: usize, src: &Source, issues: &mut Issues) -> Option<Command> {
     let name = named(node, src, issues)?;
-    let params = child(node, "args")
+    let params: Vec<Param> = child(node, "args")
         .map(kids)
         .unwrap_or_default()
         .iter()
@@ -1347,14 +1373,27 @@ fn command(node: &KdlNode, depth: usize, src: &Source, issues: &mut Issues) -> O
             .iter()
             .filter(|kid| kid.name().value() == "group"),
     );
-    let options = grouped_options(&declared, src, issues);
+    let mut options = grouped_options(&declared, src, issues);
     let env_names = env_names(&declared, src, issues);
+    let from_install = from_install(&declared, &mut options, src, issues);
+    let takes_build = params.iter().any(|param| param.from_builds);
+    if let (false, Some(name)) = (takes_build, from_install.first()) {
+        issues.push(
+            Issue::new(
+                format!("option `{name}` reads an install answer but its command takes no build"),
+                src,
+            )
+            .at(node.name().span(), "refused")
+            .help("give the command a `from=\"builds\"` value in `args`"),
+        );
+    }
     Some(Command {
         description: printable(node, "description", src, issues),
         exec: prop(node, "exec").map(str::to_string),
         params,
         options,
         env_names,
+        from_install,
         selections,
         commands: kids(node)
             .iter()
@@ -1370,6 +1409,50 @@ fn command(node: &KdlNode, depth: usize, src: &Source, issues: &mut Issues) -> O
             .collect(),
         name,
     })
+}
+
+fn from_install(
+    declared: &[(&KdlNode, Option<String>)],
+    options: &mut [Opt],
+    src: &Source,
+    issues: &mut Issues,
+) -> Vec<String> {
+    let mut names = Vec::new();
+    for (node, _) in declared {
+        if prop(node, "from") != Some("install") {
+            continue;
+        }
+        let Some(option) =
+            string_arg(node).and_then(|name| options.iter_mut().find(|option| option.name == name))
+        else {
+            continue;
+        };
+        let refusal = if !INSTALL_ANSWERS.contains(&option.name.as_str()) {
+            Some("names no install answer")
+        } else if option.ty != OptType::String {
+            Some("is not a `string`")
+        } else if child(node, "default").is_some() {
+            Some("declares a `default`")
+        } else if crate::parse::flag(node, "optional") {
+            Some("is `optional`")
+        } else {
+            None
+        };
+        if let Some(said) = refusal {
+            issues.push(
+                Issue::new(
+                    format!("option `{}` reads an install answer but {said}", option.name),
+                    src,
+                )
+                .at(option.span, "refused")
+                .help("`from=\"install\"` serves a `string` option named `filesystem`, `bootloader` or `composefs` with no `default` and no `optional`"),
+            );
+            continue;
+        }
+        option.default = vec![Value::Null];
+        names.push(option.name.clone());
+    }
+    names
 }
 
 fn files(
@@ -1473,6 +1556,18 @@ fn param(node: &KdlNode, flag: bool, src: &Source, issues: &mut Issues) -> Optio
         );
     }
     let files = files(node, &name, !choices.is_empty(), src, issues)?;
+    let reference = crate::parse::flag(node, "reference");
+    if reference && prop(node, "from") != Some("builds") {
+        issues.push(
+            Issue::new(
+                format!("value `{name}` takes a reference but declares no `from=\"builds\"`"),
+                src,
+            )
+            .at(node.name().span(), "refused")
+            .help("`reference=#true` serves a value that declares `from=\"builds\"`"),
+        );
+        return None;
+    }
     Some(Param {
         flag,
         ty,
@@ -1480,6 +1575,7 @@ fn param(node: &KdlNode, flag: bool, src: &Source, issues: &mut Issues) -> Optio
         default,
         choices,
         from_builds: prop(node, "from") == Some("builds"),
+        reference,
         files,
         name,
         group: None,

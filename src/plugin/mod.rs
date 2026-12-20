@@ -315,6 +315,7 @@ pub struct Command {
     pub params: Vec<Param>,
     pub options: Vec<Opt>,
     pub env_names: Vec<(String, String)>,
+    pub from_install: Vec<String>,
     pub selections: Vec<Selection>,
     pub commands: Vec<Command>,
 }
@@ -406,6 +407,7 @@ pub struct Param {
     pub default: Vec<Value>,
     pub choices: Vec<String>,
     pub from_builds: bool,
+    pub reference: bool,
     pub files: Option<Files>,
     pub group: Option<String>,
 }

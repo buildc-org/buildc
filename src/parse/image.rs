@@ -6,7 +6,7 @@ use crate::parse::text;
 use crate::parse::{bool_arg, child, kids};
 use kdl::{KdlDocument, KdlNode};
 
-const FILESYSTEMS: &[&str] = &["xfs", "ext4", "btrfs"];
+pub(crate) const FILESYSTEMS: &[&str] = &["xfs", "ext4", "btrfs"];
 
 pub(crate) const BOOTLOADERS: &[&str] = &["grub2", "systemd"];
 

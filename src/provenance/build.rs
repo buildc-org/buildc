@@ -109,6 +109,14 @@ pub fn source_commit(root: &Path) -> Option<String> {
     )
 }
 
+pub fn source_clean(root: &Path) -> Option<bool> {
+    let out = Command::new("git")
+        .args(["-C", &root.display().to_string(), "status", "--porcelain"])
+        .output()
+        .ok()?;
+    out.status.success().then_some(out.stdout.is_empty())
+}
+
 fn pairs(raw: &str) -> Vec<Vec<&str>> {
     raw.split_whitespace()
         .map(|field| field.split('|').collect())
@@ -186,6 +194,33 @@ fn record(env: &dyn Fn(&str) -> Option<String>) -> Json {
         ("buildc", Json::string(env!("CARGO_PKG_VERSION"))),
         ("backend", Json::optional(env("BUILD_BACKEND"))),
         ("source_commit", Json::optional(env("SOURCE_COMMIT"))),
+        (
+            "source_clean",
+            match env("SOURCE_CLEAN").as_deref() {
+                Some("true") => Json::Bool(true),
+                Some("false") => Json::Bool(false),
+                _ => Json::Null,
+            },
+        ),
+        ("generated", Json::optional(env("GENERATED_ROOT"))),
+        ("published", Json::optional(env("PUBLISHED"))),
+        (
+            "install",
+            match env("INSTALL_FILESYSTEM") {
+                Some(filesystem) => Json::object([
+                    ("filesystem", Json::string(filesystem)),
+                    (
+                        "bootloader",
+                        Json::string(env("INSTALL_BOOTLOADER").unwrap_or_default()),
+                    ),
+                    (
+                        "composefs",
+                        Json::Bool(env("INSTALL_COMPOSEFS").as_deref() == Some("true")),
+                    ),
+                ]),
+                None => Json::Null,
+            },
+        ),
         ("base", Json::object(base)),
         (
             "components",
@@ -324,6 +359,11 @@ mod tests {
                 "TARGET" => "example-desktop",
                 "IMAGE_ID" => "example",
                 "SOURCE_COMMIT" => "deadbeef",
+                "SOURCE_CLEAN" => "false",
+                "GENERATED_ROOT" => "0807c2",
+                "INSTALL_FILESYSTEM" => "xfs",
+                "INSTALL_BOOTLOADER" => "grub2",
+                "INSTALL_COMPOSEFS" => "true",
                 "BUILD_BACKEND" => "buildah",
                 "COMPONENT_HASHES" => "core/hello|aaa apps/browser|bbb",
                 "ASSET_RESOLUTIONS" => "mods/xone|xone|B7|3484f60",
@@ -340,6 +380,11 @@ mod tests {
         assert!(out.contains("\"sbom\": null"));
         assert!(out.contains("\"target\": \"example-desktop\""));
         assert!(out.contains("\"backend\": \"buildah\""));
+        assert!(out.contains("\"source_clean\": false"));
+        assert!(out.contains("\"generated\": \"0807c2\""));
+        assert!(out.contains("\"filesystem\": \"xfs\""));
+        assert!(out.contains("\"bootloader\": \"grub2\""));
+        assert!(out.contains("\"composefs\": true"));
         assert!(out.contains("\"path\": \"apps/browser\""));
         assert!(out.contains("\"selector\": \"B7\""));
         assert!(out.contains("\"provider\": \"base\""));
@@ -400,6 +445,12 @@ mod tests {
                 "TARGET" => "example-desktop",
                 "IMAGE_ID" => "example",
                 "SOURCE_COMMIT" => "deadbeef",
+                "SOURCE_CLEAN" => "true",
+                "GENERATED_ROOT" => "0807c2",
+                "PUBLISHED" => "ghcr.io/example/desktop:latest",
+                "INSTALL_FILESYSTEM" => "btrfs",
+                "INSTALL_BOOTLOADER" => "systemd",
+                "INSTALL_COMPOSEFS" => "true",
                 "BUILD_BACKEND" => "buildah",
                 "COMPONENT_HASHES" => "core/hello|aaa apps/browser|bbb",
                 "ASSET_RESOLUTIONS" => "mods/xone|xone|B7|3484f60",
@@ -431,6 +482,12 @@ mod tests {
             "TARGET",
             "IMAGE_ID",
             "SOURCE_COMMIT",
+            "SOURCE_CLEAN",
+            "GENERATED_ROOT",
+            "PUBLISHED",
+            "INSTALL_FILESYSTEM",
+            "INSTALL_BOOTLOADER",
+            "INSTALL_COMPOSEFS",
             "BUILD_BACKEND",
             "COMPONENT_HASHES",
             "ASSET_RESOLUTIONS",
@@ -500,5 +557,26 @@ mod tests {
             clone_commit("", "3484f603484782dd7551c64e5a33fc602b127051").as_deref(),
             Some("3484f603484782dd7551c64e5a33fc602b127051")
         );
+    }
+
+    #[test]
+    fn a_source_is_clean_only_in_a_repository_without_changes() {
+        let dir = scratch("source-clean");
+        let outside = source_clean(&dir.join("absent"));
+        let git = |args: &[&str]| {
+            assert!(Command::new("git")
+                .args(["-C", &dir.display().to_string()])
+                .args(args)
+                .output()
+                .is_ok_and(|out| out.status.success()));
+        };
+        git(&["init", "-q"]);
+        let clean = source_clean(&dir);
+        std::fs::write(dir.join("new"), "x").unwrap();
+        let changed = source_clean(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(outside, None);
+        assert_eq!(clean, Some(true));
+        assert_eq!(changed, Some(false));
     }
 }

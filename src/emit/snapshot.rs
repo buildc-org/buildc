@@ -33,6 +33,11 @@ pub fn file(
     (path(), Json::object(fields).render())
 }
 
+pub fn recorded(root_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(root_dir.join(path())).ok()?;
+    common::json::text(&Json::parse(&text).ok()?, "root")
+}
+
 pub fn root(files: &[(PathBuf, String)], copies: &[CopyFile]) -> Option<String> {
     hash(generated(files, copies).collect())
 }
@@ -187,5 +192,17 @@ mod tests {
         assert_ne!(one, root(&moved, &[]));
         let copied = vec![copy("generated/one/components/a/component.sh", "true\n")];
         assert_ne!(one, root(&files, &copied));
+    }
+
+    #[test]
+    fn the_recorded_root_is_the_one_the_snapshot_file_names() {
+        let dir = std::env::temp_dir().join(format!("buildc-recorded.{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(crate::layout::GENERATED)).unwrap();
+        let missing = recorded(&dir);
+        std::fs::write(dir.join(path()), r#"{"root": "abc123", "files": 2}"#).unwrap();
+        let found = recorded(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(missing, None);
+        assert_eq!(found.as_deref(), Some("abc123"));
     }
 }

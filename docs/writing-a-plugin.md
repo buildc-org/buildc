@@ -192,6 +192,10 @@ An `option` inside a command's block takes the same nodes as a plugin option. It
 
 Every option declares a `default` or `optional=#true`. An optional option holds no value until a call gives the flag.
 
+A command option named `filesystem`, `bootloader` or `composefs` can declare `from="install"` in place of a default. Its value is the install answer of the target image and its flag overrides that answer for one call. An image that records no answer, such as a stock base image, then takes the flag. If a `run` argument of the backend reads an answer that neither the image nor a flag gives, then the call is refused and names each missing flag. If the store holds no image of the build, then the call names `buildc build` instead. The option is a `string`. A call therefore sets it as `--composefs=true`.
+
+A `from="builds"` argument with `reference=#true` also takes an image reference, such as `quay.io/fedora/fedora-bootc:44`. A value that holds `/` is a reference and a value without one is always a build. A reference names its registry first, as `quay.io/` does. buildc pulls the reference and pins it to the pulled digest. `{target-image}` names that digest. The argument passes the last part of the reference path without its tag, here `fedora-bootc`. A `root` plugin pulls the same digest into the root store with the registry logins of the user. A reference is given on the command line because the terminal form offers only builds.
+
 Write a value's description as what the value is, such as "The size of the disk", never how you give it. It serves the form and `--help` alike.
 
 buildc checks every value you give against its type and `choices`. A value not given takes its default. A value with no default is asked for in the terminal UI. With `--no-tui` the command fails instead and names the missing argument. A `bool` option is never asked for.
@@ -254,7 +258,7 @@ A command runs with your own terminal. Its mounts are writable exactly as `acces
 
 If `run` names no `args`, the executable receives the command's words, then each positional argument in `args` order, then each flag as `--<name>=<value>`. A `bool` flag is `--<name>` when true and `--no-<name>` when false.
 
-If `run` names `args`, buildc fills placeholders before the container starts. `{<name>}` is that argument or flag. `{target-image}` is the image `buildc build` made for the build a `from="builds"` argument names. `{filesystem}`, `{bootloader}` and `{composefs}` are that build's install answers: the build's `install` node in `buildc.kdl` gives each, and the base component's `base` node answers the rest. `{composefs}` is `true` or `false`. An unknown placeholder is refused. `{{` and `}}` write a literal brace.
+If `run` names `args`, buildc fills placeholders before the container starts. `{<name>}` is that argument or flag. `{target-image}` is the image `buildc build` made for the build a `from="builds"` argument names. `{filesystem}`, `{bootloader}` and `{composefs}` are the install answers that the build record of that image holds. buildc reads the record at `/usr/share/buildc/build.json` from the image without running it. `{composefs}` is `true` or `false`. `{published-image}` is the reference that the record says the image is published under, such as `ghcr.io/owner/fedora:latest`. The placeholder is empty for an image that publishes nowhere. A build's record counts only when it names the build's own repository. For a reference, `{published-image}` is the reference as typed unless the record of its image names the same repository under another tag. For a reference that names a digest, `{published-image}` is empty because a digest never moves. An installer records the image that it installs from as the source of updates. A `root` plugin therefore finds the target in the root store under its published reference and `{target-image}` names that reference. buildc gives that reference back to the image that held it before the run. If the image of a build was made from other generated files than the repository holds, then buildc warns and still uses the answers of the image. An unknown placeholder is refused. `{{` and `}}` write a literal brace.
 
 Name a command's own executable with `exec=`. Its subcommands inherit it.
 
@@ -311,7 +315,7 @@ commands {
 }
 ```
 
-A value in a node's block reads an argument or option of the command, or one of `{target-image}`, `{filesystem}`, `{bootloader}` and `{composefs}`.
+A value in a node's block reads an argument or option of the command, or one of `{target-image}`, `{published-image}`, `{filesystem}`, `{bootloader}` and `{composefs}`.
 
 The backend declares the options it reads, and those decide which calls it serves. It serves a node when it declares each option the node passes and accepts each value passed. Here is a backend's own manifest. The `bootc` backend below serves `qcow2` and `raw`. It never serves `iso`.
 

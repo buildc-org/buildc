@@ -87,11 +87,7 @@ fn image(root: &Path, list: &List, image: &Image, resolved: &Resolved) -> Json {
         ("allows", refusals(&image.allows)),
         (
             "install",
-            match crate::emit::recipe::settle(
-                image.base_install(),
-                image.layout.as_ref(),
-                image.seals_uki(),
-            ) {
+            match crate::emit::recipe::answers(image) {
                 None => Json::Null,
                 Some((settled, bootloader)) => Json::object([
                     ("filesystem", Json::string(&settled.filesystem)),

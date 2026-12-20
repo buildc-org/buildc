@@ -121,7 +121,7 @@ fn local(backend: Backend, tag: &str) -> String {
 }
 
 /// Container tools read the first path segment as a registry domain only if it holds a dot or a port or is `localhost`.
-fn has_domain(name: &str) -> bool {
+pub(crate) fn has_domain(name: &str) -> bool {
     name.split_once('/').is_some_and(|(first, _)| {
         first.contains('.') || first.contains(':') || first == "localhost"
     })

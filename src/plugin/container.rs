@@ -74,6 +74,20 @@ fn on_path(program: &str) -> bool {
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }
 
+/// How the target image reaches the root store.
+pub enum Handoff<'a> {
+    Load {
+        archive: &'a Path,
+        image: &'a str,
+        tag: Option<&'a str>,
+    },
+    /// A pinned reference that the root store pulls. `podman load` would give the image a new digest that the reference no longer names.
+    Pull {
+        reference: &'a str,
+        tag: Option<&'a str>,
+    },
+}
+
 pub struct Launch<'a> {
     pub plugin: &'a Plugin,
     pub env: &'a [(String, String)],
@@ -83,7 +97,7 @@ pub struct Launch<'a> {
     pub plan: Option<&'a Path>,
     pub image: Option<String>,
     pub exec: Option<String>,
-    pub load: Option<&'a Path>,
+    pub handoff: Option<Handoff<'a>>,
     pub writable: bool,
     pub stdin: bool,
     pub terminal: bool,
@@ -483,6 +497,19 @@ fn holds_git(dir: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
+fn user_auth_file(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    // The search order follows the order in which podman finds the registry logins of the user.
+    [
+        env("REGISTRY_AUTH_FILE").map(PathBuf::from),
+        env("XDG_RUNTIME_DIR").map(|dir| PathBuf::from(dir).join("containers/auth.json")),
+        env("HOME").map(|home| PathBuf::from(home).join(".config/containers/auth.json")),
+        env("HOME").map(|home| PathBuf::from(home).join(".docker/config.json")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|file| file.is_file())
+}
+
 pub fn script(tool: Tool, launch: &Launch, host: &Host) -> Result<String, String> {
     let plugin = launch.plugin;
     let run = run_of(plugin)?;
@@ -494,16 +521,57 @@ pub fn script(tool: Tool, launch: &Launch, host: &Host) -> Result<String, String
     };
     let program = tool.program().to_string();
     let mut lines = vec!["status=0".to_string()];
+    let mut restore = None;
     // The target image sits in the store of the user. Rootful podman reads only the root store.
-    if let (true, Some(archive)) = (plugin.access.root, launch.load) {
-        let load = [
-            program.clone(),
-            "load".into(),
-            "-q".into(),
-            "-i".into(),
-            archive.display().to_string(),
-        ];
-        lines.push(format!("{} > /dev/null || exit $?", line(&load)));
+    if let (true, Some(handoff)) = (plugin.access.root, &launch.handoff) {
+        let (fetch, image, tag) = match handoff {
+            Handoff::Load {
+                archive,
+                image,
+                tag,
+            } => (
+                vec![
+                    program.clone(),
+                    "load".into(),
+                    "-q".into(),
+                    "-i".into(),
+                    archive.display().to_string(),
+                ],
+                *image,
+                *tag,
+            ),
+            Handoff::Pull { reference, tag } => {
+                // Podman as root reads the registry logins of root. The pull names the login file of the user so that the root store pulls with the logins of the user.
+                let mut pull = vec![program.clone(), "pull".into(), "-q".into()];
+                if let Some(auth) = user_auth_file(|name| std::env::var_os(name)) {
+                    pull.extend(["--authfile".into(), auth.display().to_string()]);
+                }
+                pull.push((*reference).to_string());
+                (pull, *reference, *tag)
+            }
+        };
+        lines.push(format!("{} > /dev/null || exit $?", line(&fetch)));
+        if let Some(tag) = tag {
+            // The root store may already hold an image under the published reference. The run borrows the reference and gives it back afterwards.
+            lines.push(format!(
+                "prior=\"$({} image inspect --format '{{{{.Id}}}}' {} 2> /dev/null || true)\"",
+                quote(&program),
+                quote(tag)
+            ));
+            let named = [
+                program.clone(),
+                "tag".into(),
+                image.to_string(),
+                tag.to_string(),
+            ];
+            lines.push(format!("{} > /dev/null || exit $?", line(&named)));
+            restore = Some(format!(
+                "if [ -n \"$prior\" ]; then {program} tag \"$prior\" {tag} > /dev/null; else {program} untag {image} {tag} > /dev/null; fi",
+                program = quote(&program),
+                tag = quote(tag),
+                image = quote(image),
+            ));
+        }
     }
     match run.init {
         false => lines.push(format!(
@@ -569,6 +637,7 @@ pub fn script(tool: Tool, launch: &Launch, host: &Host) -> Result<String, String
         }
         lines.push(line(&chown));
     }
+    lines.extend(restore);
     lines.push("exit $status".into());
     Ok(lines.join("\n"))
 }
@@ -717,7 +786,10 @@ pub fn fill(args: &[String], values: &[(String, String)]) -> Result<Vec<String>,
 
 #[cfg(test)]
 mod tests {
-    use super::{fill, run_argv, script, secrets, submodules, tool, Host, Launch, Tool, REPO};
+    use super::{
+        fill, run_argv, script, secrets, submodules, tool, user_auth_file, Handoff, Host, Launch,
+        Tool, REPO,
+    };
     use crate::plugin::{probe as plugin, stand_in, Access, Plugin, Secret};
     use std::path::{Path, PathBuf};
 
@@ -740,7 +812,7 @@ mod tests {
             plan: None,
             image: None,
             exec: None,
-            load: None,
+            handoff: None,
             writable: true,
             stdin: true,
             terminal: false,
@@ -1041,7 +1113,11 @@ mod tests {
         let plugin = plugin(access, false);
         let archive = std::path::PathBuf::from("/tmp/buildc-image-1/target.tar");
         let mut call = launch(&plugin, &root, &[]);
-        call.load = Some(&archive);
+        call.handoff = Some(Handoff::Load {
+            archive: &archive,
+            image: "localhost/one:latest",
+            tag: None,
+        });
         let said = script(Tool::Podman, &call, &host()).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
         let lines: Vec<&str> = said.lines().collect();
@@ -1050,6 +1126,34 @@ mod tests {
             "'podman' 'load' '-q' '-i' '/tmp/buildc-image-1/target.tar' > /dev/null || exit $?"
         );
         assert!(lines[2].starts_with("'podman' 'run'"), "{said}");
+    }
+
+    #[test]
+    fn a_root_call_pulls_a_pinned_reference_in_place_of_a_load() {
+        let root = repo("pull");
+        let access = Access {
+            root: true,
+            ..Access::default()
+        };
+        let plugin = plugin(access, false);
+        let mut call = launch(&plugin, &root, &[]);
+        call.handoff = Some(Handoff::Pull {
+            reference: "quay.io/fedora/fedora-bootc@sha256:abc",
+            tag: Some("quay.io/fedora/fedora-bootc:44"),
+        });
+        let said = script(Tool::Podman, &call, &host()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let lines: Vec<&str> = said.lines().collect();
+        assert!(lines[1].starts_with("'podman' 'pull' '-q' "), "{said}");
+        assert!(
+            lines[1].ends_with("'quay.io/fedora/fedora-bootc@sha256:abc' > /dev/null || exit $?"),
+            "{said}"
+        );
+        assert!(
+            said.contains("'podman' 'tag' 'quay.io/fedora/fedora-bootc@sha256:abc' 'quay.io/fedora/fedora-bootc:44' > /dev/null || exit $?"),
+            "{said}"
+        );
+        assert!(!said.contains("'load'"), "{said}");
     }
 
     #[test]
@@ -1659,5 +1763,67 @@ mod tests {
             )
             .as_str()
         ));
+    }
+
+    #[test]
+    fn the_root_pull_reads_the_first_login_file_that_exists() {
+        let root = repo("auth");
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join(".docker")).unwrap();
+        std::fs::write(home.join(".docker/config.json"), "{}").unwrap();
+        let named = root.join("named.json");
+        let env = |set: bool| {
+            let named = named.clone();
+            let home = home.clone();
+            move |name: &str| match name {
+                "REGISTRY_AUTH_FILE" if set => Some(named.clone().into_os_string()),
+                "HOME" => Some(home.clone().into_os_string()),
+                _ => None,
+            }
+        };
+        let docker = user_auth_file(env(true));
+        std::fs::write(&named, "{}").unwrap();
+        let chosen = user_auth_file(env(true));
+        let unset = user_auth_file(env(false));
+        let nothing = user_auth_file(|_| None);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(docker, Some(home.join(".docker/config.json")));
+        assert_eq!(chosen, Some(named));
+        assert_eq!(unset, Some(home.join(".docker/config.json")));
+        assert_eq!(nothing, None);
+    }
+
+    #[test]
+    fn a_borrowed_published_name_goes_back_to_its_prior_image_after_the_run() {
+        let root = repo("borrow");
+        let access = Access {
+            root: true,
+            ..Access::default()
+        };
+        let plugin = plugin(access, false);
+        let archive = std::path::PathBuf::from("/tmp/buildc-image-1/target.tar");
+        let mut call = launch(&plugin, &root, &[]);
+        call.handoff = Some(Handoff::Load {
+            archive: &archive,
+            image: "localhost/web:latest",
+            tag: Some("ghcr.io/me/web:latest"),
+        });
+        let said = script(Tool::Podman, &call, &host()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(
+            lines[2],
+            "prior=\"$('podman' image inspect --format '{{.Id}}' 'ghcr.io/me/web:latest' 2> /dev/null || true)\""
+        );
+        assert_eq!(
+            lines[3],
+            "'podman' 'tag' 'localhost/web:latest' 'ghcr.io/me/web:latest' > /dev/null || exit $?"
+        );
+        let restore = lines.len() - 2;
+        assert_eq!(
+            lines[restore],
+            "if [ -n \"$prior\" ]; then 'podman' tag \"$prior\" 'ghcr.io/me/web:latest' > /dev/null; else 'podman' untag 'localhost/web:latest' 'ghcr.io/me/web:latest' > /dev/null; fi"
+        );
+        assert_eq!(lines[lines.len() - 1], "exit $status");
     }
 }

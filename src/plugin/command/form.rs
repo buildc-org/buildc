@@ -488,6 +488,7 @@ mod tests {
             default: Vec::new(),
             choices: Vec::new(),
             from_builds: false,
+            reference: false,
             files: None,
             group: None,
         }
@@ -549,6 +550,7 @@ mod tests {
             ],
             options: Vec::new(),
             env_names: Vec::new(),
+            from_install: Vec::new(),
             selections: vec![Selection {
                 option: "boot".into(),
                 when: Vec::new(),
@@ -587,6 +589,7 @@ mod tests {
             params: Vec::new(),
             options: Vec::new(),
             env_names: Vec::new(),
+            from_install: Vec::new(),
             selections: Vec::new(),
             commands: vec![run],
         }];
@@ -658,6 +661,7 @@ mod tests {
             ],
             options: Vec::new(),
             env_names: Vec::new(),
+            from_install: Vec::new(),
             selections: vec![
                 typed("builder", None),
                 typed("qcow2", Some("qcow2")),
@@ -674,6 +678,7 @@ mod tests {
             params: Vec::new(),
             options: Vec::new(),
             env_names: Vec::new(),
+            from_install: Vec::new(),
             selections: Vec::new(),
             commands: vec![build],
         }];

@@ -77,6 +77,20 @@ if [ -n "${BASE_ATTESTATION_SHA256:-}" ]; then
     sbom="$(printf '{"packages": %s}' "${BASE_SBOM_PACKAGES:-0}")"
 fi
 
+install=null
+if [ -n "${INSTALL_FILESYSTEM:-}" ]; then
+    composefs=false
+    [ "${INSTALL_COMPOSEFS:-}" = "true" ] && composefs=true
+    install="$(printf '{"filesystem": %s, "bootloader": %s, "composefs": %s}' \
+        "$(json_string "$INSTALL_FILESYSTEM")" "$(json_string "${INSTALL_BOOTLOADER:-}")" "$composefs")"
+fi
+
+source_clean=null
+case "${SOURCE_CLEAN:-}" in
+    true) source_clean=true ;;
+    false) source_clean=false ;;
+esac
+
 signature=false
 [ "${BASE_VERIFIED_SIGNATURE:-}" = "true" ] && signature=true
 attestation_checked=false
@@ -99,6 +113,10 @@ text="$(
     printf '  "buildc": %s,\n' "$(json_string "${BUILDC_VERSION:?build-record: BUILDC_VERSION is unset}")"
     printf '  "backend": %s,\n' "$(optional "${BUILD_BACKEND:-}")"
     printf '  "source_commit": %s,\n' "$(optional "${SOURCE_COMMIT:-}")"
+    printf '  "source_clean": %s,\n' "$source_clean"
+    printf '  "generated": %s,\n' "$(optional "${GENERATED_ROOT:-}")"
+    printf '  "published": %s,\n' "$(optional "${PUBLISHED:-}")"
+    printf '  "install": %s,\n' "$install"
     printf '  "base": %s,\n' "$base"
     printf '  "components": [%s],\n' "$components"
     printf '  "assets": [%s],\n' "$assets"

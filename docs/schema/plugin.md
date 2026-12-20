@@ -579,6 +579,7 @@ Accepts: optionally {&nbsp;[fields](#commands-command-args-name-fields)&nbsp;}
 | `type=` (optional) | `string` or `bool` or `list` | The type of the value. A value with no `type` is a `string`. |
 | `from=` (optional) | `builds` or `files` | Where the accepted values come from. `builds` offers the builds that `buildc.kdl` declares. `files` offers the files under `in` whose names fit `match`. The container reads the chosen file read-only at `/files/<name>/<file name>`. The argument's value is that path. |
 | `in=` (optional) | *string* | The repository folder that a `files` value searches. It may read an option's value, as `in="{dir}"` reads option `dir`. |
+| `reference=` (optional) | *boolean* | Whether a `builds` value also takes an image reference. A value that holds `/` is a reference and names its registry first, as `quay.io/fedora/fedora-bootc:44` does. `buildc` pulls the reference and pins it to the pulled digest. `{target-image}` names that digest. The value itself becomes the last part of the reference path without its tag, as `fedora-bootc`. |
 
 <a id="commands-command-args-name-fields"></a>
 
@@ -652,6 +653,7 @@ Accepts: *string*, then optionally {&nbsp;[fields](#commands-command-option-fiel
 | `type=` (required) | `string` or `bool` or `list` or `secret` | The type of the value. A `secret` option is masked in the command form. It is never a flag and never fills a `{<name>}` value. It declares `optional=#true`. |
 | `env=` (optional) | *string* | The variable that the container reads the value from, in place of `OPT_<NAME>`. A tool that reads its own variable then needs no wrapper. |
 | `optional=` (optional) | *boolean* | The option holds no value unless a setting or a flag gives one. An optional option declares no `default`. A `bool` option is never optional. |
+| `from=` (optional) | `install` | Where the option gets its value when a call gives no flag. `install` reads the install answer of the same name from the build record of the target image. A recorded answer outside the option's `choices` counts as missing. The option is a `string` named `filesystem`, `bootloader` or `composefs`. It declares no `default` and no `optional`. Its command takes a `from="builds"` value. |
 
 <a id="commands-command-option-fields"></a>
 
@@ -755,7 +757,7 @@ Accepts: *string*
 
 #### `<name>` (optional, repeatable)
 
-The parent option names the child for this call. `buildc.kdl` sets the option and its flag sets it for one call. A property names an argument of the command and the value that a call gives it for the node to serve the call. A node with no property serves every call of its command. A node whose option holds no value serves no call. The first node in declaration order that serves a call runs. Each child node in the block sets an option of the backend child. A value may read an argument or flag of the command, `{target-image}`, `{filesystem}`, `{bootloader}` and `{composefs}`.
+The parent option names the child for this call. `buildc.kdl` sets the option and its flag sets it for one call. A property names an argument of the command and the value that a call gives it for the node to serve the call. A node with no property serves every call of its command. A node whose option holds no value serves no call. The first node in declaration order that serves a call runs. Each child node in the block sets an option of the backend child. A value may read an argument or flag of the command, `{target-image}`, `{published-image}`, `{filesystem}`, `{bootloader}` and `{composefs}`.
 
 ```kdl
 commands {

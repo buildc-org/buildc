@@ -8041,6 +8041,81 @@ run {\n    image \"{target-image}\"\n    args \"build\" \"{level}\"\n}\n",
 }
 
 #[test]
+fn a_reference_serves_a_build_value_and_an_install_option_is_a_string_answer_without_a_default() {
+    let written = |option: &str, target: &str| {
+        DISK_PARENT
+            .replacen(
+                "command \"build\" {\n",
+                &format!("command \"build\" {{\n{option}"),
+                1,
+            )
+            .replacen("target from=\"builds\"\n", target, 1)
+    };
+    let checked = |name: &str, manifest: &str| {
+        let (root, said) = local_disk(name, "plugins {\n    disk\n}\n", manifest, "");
+        let list = buildc::model::image::List::load(&root).0;
+        let _ = std::fs::remove_dir_all(root);
+        (said, list)
+    };
+    let (said, list) = checked(
+        "plugin-reference-taken",
+        &written(
+            "option \"filesystem\" type=\"string\" from=\"install\"\n",
+            "target from=\"builds\" reference=#true\n",
+        ),
+    );
+    assert_eq!(said, "");
+    let build = &list.plugins[0].plugin.commands[0].commands[0];
+    assert_eq!(build.from_install, ["filesystem"]);
+    assert!(build
+        .params
+        .iter()
+        .any(|param| param.name == "target" && param.reference));
+    assert!(build
+        .params
+        .iter()
+        .any(|param| param.name == "filesystem" && param.flag));
+    let refused =
+        |name: &str, option: &str, target: &str| checked(name, &written(option, target)).0;
+    let unbuilt = refused(
+        "plugin-reference-unbuilt",
+        "",
+        "target from=\"builds\"\n                image reference=#true\n",
+    );
+    assert!(
+        unbuilt.contains("takes a reference but declares no `from=\"builds\"`"),
+        "{unbuilt}"
+    );
+    let unnamed = refused(
+        "plugin-install-unnamed",
+        "option \"size\" type=\"string\" from=\"install\"\n",
+        "target from=\"builds\"\n",
+    );
+    assert!(
+        unnamed.contains("reads an install answer but names no install answer"),
+        "{unnamed}"
+    );
+    let typed = refused(
+        "plugin-install-typed",
+        "option \"composefs\" type=\"bool\" from=\"install\"\n",
+        "target from=\"builds\"\n",
+    );
+    assert!(
+        typed.contains("reads an install answer but is not a `string`"),
+        "{typed}"
+    );
+    let defaulted = refused(
+        "plugin-install-defaulted",
+        "option \"filesystem\" type=\"string\" from=\"install\" {\n    default \"xfs\"\n}\n",
+        "target from=\"builds\"\n",
+    );
+    assert!(
+        defaulted.contains("reads an install answer but declares a `default`"),
+        "{defaulted}"
+    );
+}
+
+#[test]
 fn a_file_argument_keeps_its_folder_inside_the_repository_and_in_needs_from_files() {
     let with = |args: &str| {
         DISK_PARENT.replace(

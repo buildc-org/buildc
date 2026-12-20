@@ -1,5 +1,5 @@
 use crate::emit::plan::{of_target, provides};
-use crate::model::image::{Layout, List};
+use crate::model::image::{Image, Layout, List};
 use common::json::Json;
 
 pub const LUKS_INITRAMFS: &str = "luks-initramfs";
@@ -56,6 +56,14 @@ pub(crate) fn settle(
         admin: told(|l| &l.admin_group)?,
     };
     Some((settled, bootloader))
+}
+
+pub(crate) fn answers(image: &Image) -> Option<(Settled, String)> {
+    settle(
+        image.base_install(),
+        image.layout.as_ref(),
+        image.seals_uki(),
+    )
 }
 
 pub fn unanswered(base: Option<&Layout>, build: Option<&Layout>, uki: bool) -> Vec<&'static str> {

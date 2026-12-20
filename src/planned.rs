@@ -115,22 +115,6 @@ impl Target<'_> {
         })
     }
 
-    pub(crate) fn install(&self) -> Vec<(String, String)> {
-        let install = crate::emit::why::image_of(self.json, self.target)
-            .and_then(|image| json::field(image, "install"));
-        match install {
-            Some(Json::Object(fields)) => fields
-                .iter()
-                .filter_map(|(name, value)| match value {
-                    Json::String(text) => Some((name.clone(), text.clone())),
-                    Json::Bool(flag) => Some((name.clone(), flag.to_string())),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-
     pub(crate) fn base(&self) -> Option<String> {
         json::text(self.build, "base")
     }
@@ -368,32 +352,5 @@ mod tests {
         assert!(target.backend().is_err());
         assert!(!plan.audit_enforce());
         assert!(!plan.manifest_label());
-    }
-
-    #[test]
-    fn a_target_reads_the_install_answers_of_its_image() {
-        let plan = |install: &str| {
-            Planned {
-            json: Json::parse(&format!(
-                r#"{{"images":[{{"id":"box","install":{install},"targets":[{{"name":"box","image":"box","build":{{}}}}]}}]}}"#
-            ))
-            .unwrap(),
-            generated: 0,
-        }
-        };
-        let laid = plan(r#"{"filesystem":"xfs","bootloader":"grub2","composefs":true,"size":4}"#);
-        assert_eq!(
-            laid.target(Some("box")).unwrap().install(),
-            [
-                ("filesystem".to_string(), "xfs".to_string()),
-                ("bootloader".to_string(), "grub2".to_string()),
-                ("composefs".to_string(), "true".to_string())
-            ]
-        );
-        assert!(plan("null")
-            .target(Some("box"))
-            .unwrap()
-            .install()
-            .is_empty());
     }
 }

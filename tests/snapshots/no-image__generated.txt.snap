@@ -298,6 +298,6 @@ die "ssh did not answer in ten minutes; the serial console is ${dir}/console.log
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "093971af631e26049e0ad07adafd000c9e4465c0fe437b8796e8796894d41ab1",
+  "root": "a939cce5ea0eebc33de6a3c099e61c16246d3c41c66961c127daca7e6ad90bc8",
   "files": 13
 }

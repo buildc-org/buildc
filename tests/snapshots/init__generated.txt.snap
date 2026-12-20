@@ -360,6 +360,9 @@ ARG BASE_VERIFIED_SIGNATURE=""
 ARG BASE_VERIFIED_ATTESTATION=""
 ARG TARGET=""
 ARG SOURCE_COMMIT=""
+ARG SOURCE_CLEAN=""
+ARG PUBLISHED=""
+ARG GENERATED_ROOT=""
 ARG BUILD_BACKEND=""
 ARG COMPONENT_HASHES=""
 ARG ASSET_RESOLUTIONS=""
@@ -374,9 +377,12 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
     BASE_SBOM_PACKAGES="${BASE_SBOM_PACKAGES}" \
     BASE_VERIFIED_SIGNATURE="${BASE_VERIFIED_SIGNATURE}" \
     BASE_VERIFIED_ATTESTATION="${BASE_VERIFIED_ATTESTATION}" \
-    SOURCE_COMMIT="${SOURCE_COMMIT}" BUILD_BACKEND="${BUILD_BACKEND}" \
+    SOURCE_COMMIT="${SOURCE_COMMIT}" SOURCE_CLEAN="${SOURCE_CLEAN}" \
+    GENERATED_ROOT="${GENERATED_ROOT}" BUILD_BACKEND="${BUILD_BACKEND}" \
+    PUBLISHED="${PUBLISHED}" \
     COMPONENT_HASHES="${COMPONENT_HASHES}" \
     ASSET_RESOLUTIONS="${ASSET_RESOLUTIONS}" BUILDC_VERSION="${BUILDC_VERSION}" \
+    INSTALL_FILESYSTEM="xfs" INSTALL_BOOTLOADER="grub2" INSTALL_COMPOSEFS="false" \
     IMAGE_ID="${IMAGE_ID}" IMAGE_VERSION="${IMAGE_VERSION}" bash /ctx/lib/build-record.sh
 
 RUN --mount=type=tmpfs,target=/run --network=none bootc container lint
@@ -876,7 +882,7 @@ graph LR
 ==== .github/workflows/update-components.yml
 ==== generated/snapshot.json
 {
-  "root": "9802602935a934c16cc35a2cefd78a1e62c4ed47daec3ab850f8c50f778f4ae9",
+  "root": "1d9ee8719fa453bb3b224d66c4cca62f074054ea40a370056249f21bd1b86cbd",
   "files": 19
 }
 ==== generated/example/components/fedora-family/lib/packages.helper.sh

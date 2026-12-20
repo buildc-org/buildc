@@ -74,7 +74,7 @@ fn ask(
         plan: Some(plan),
         image: None,
         exec: None,
-        load: None,
+        handoff: None,
         // A hook returns its files in its answer so that buildc checks each path before it writes the file.
         writable: false,
         stdin: true,

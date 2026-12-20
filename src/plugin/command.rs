@@ -1,7 +1,7 @@
 use crate::error::Error;
 use crate::model::image::List;
-use crate::model::options::{env_value, is_null, OptType, Value};
-use crate::plugin::container::{call, fill, mounted, private_dir, Launch};
+use crate::model::options::{env_value, is_null, Opt, OptType, Value};
+use crate::plugin::container::{call, fill, mounted, private_dir, Handoff, Launch};
 use crate::plugin::{Command, Enabled, Files, Param, Plugin};
 use common::prompt::Prompt;
 use common::ui::Choice;
@@ -10,8 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod form;
+mod target;
 
 const TARGET_IMAGE_VALUE: &str = "target-image";
+const PUBLISHED_IMAGE_VALUE: &str = "published-image";
 
 pub struct Found<'a> {
     pub enabled: &'a Enabled,
@@ -437,6 +439,9 @@ fn matches(pattern: &str, name: &str) -> bool {
 }
 
 fn checked(param: &Param, value: &str, list: &List) -> Result<(), Error> {
+    if param.reference && target::is_reference(value) {
+        return Ok(());
+    }
     let options = accepted(param, list);
     let fits = match param.ty {
         OptType::Bool => matches!(value, "true" | "false"),
@@ -677,11 +682,23 @@ pub fn run(root: &Path, list: &List, found: &Found, prompt: &Prompt) -> Result<E
         false => found,
     };
     let prepared = invocation(root, list, found, prompt)?;
-    let held = match target_to_load(prepared.plugin, &prepared.values) {
-        Some(image) => Some(saved(image)?),
-        None => None,
+    let held = match &prepared.handoff {
+        Some(plan) if !plan.pulled => Some(saved(&plan.image)?),
+        _ => None,
     };
     let archive = held.as_ref().map(|dir| dir.0.join("target.tar"));
+    let handoff = match (&prepared.handoff, &archive) {
+        (Some(plan), _) if plan.pulled => Some(Handoff::Pull {
+            reference: &plan.image,
+            tag: plan.tag.as_deref(),
+        }),
+        (Some(plan), Some(archive)) => Some(Handoff::Load {
+            archive,
+            image: &plan.image,
+            tag: plan.tag.as_deref(),
+        }),
+        _ => None,
+    };
     let plan = mounted(
         root,
         &format!("{}/plan.json", crate::layout::GENERATED),
@@ -696,7 +713,7 @@ pub fn run(root: &Path, list: &List, found: &Found, prompt: &Prompt) -> Result<E
         plan: plan.as_deref(),
         image: prepared.image,
         exec: prepared.exec,
-        load: archive.as_deref(),
+        handoff,
         writable: true,
         stdin: true,
         terminal: std::io::stdin().is_terminal(),
@@ -708,8 +725,16 @@ pub fn run(root: &Path, list: &List, found: &Found, prompt: &Prompt) -> Result<E
     Ok(exit(status))
 }
 
+struct HandoffPlan {
+    image: String,
+    pulled: bool,
+    tag: Option<String>,
+}
+
 struct Invocation<'a> {
     plugin: &'a Plugin,
+    handoff: Option<HandoffPlan>,
+    #[cfg(test)]
     values: Vec<(String, String)>,
     env: Vec<(String, String)>,
     image: Option<String>,
@@ -847,28 +872,53 @@ fn invocation<'a>(
         }
     }
 
-    let build = leaf
-        .params
-        .iter()
-        .find(|param| param.from_builds)
+    let mut pulled = false;
+    let mut published = None;
+    let mut unpublished = None;
+    let mut unbuilt = None;
+    let build = leaf.params.iter().find(|param| param.from_builds);
+    let given_target = build
         .and_then(|param| values.iter().find(|(name, _)| *name == param.name))
-        .map(|(_, build)| build.clone());
-    if let Some(build) = &build {
-        let plan = crate::planned::Planned::checked(root)?.ok_or_else(|| {
-            Error::Operation("generated/plan.json is not there; run `buildc generate`".to_string())
-        })?;
-        let target = plan.target(Some(build))?;
+        .map(|(_, given)| given.clone());
+    if let (Some(param), Some(given)) = (build, given_target) {
+        let from_install: Vec<&Opt> = found
+            .path
+            .iter()
+            .flat_map(|command| {
+                command
+                    .options
+                    .iter()
+                    .filter(|option| command.from_install.contains(&option.name))
+            })
+            .collect();
+        let resolved = target::resolve(root, &given, param.reference, !from_install.is_empty())?;
+        if let Some(slot) = values.iter_mut().find(|(name, _)| *name == param.name) {
+            slot.1 = resolved.argument;
+        }
+        target::take_answers(&from_install, resolved.answers, &mut options, &mut values);
+        values.push((TARGET_IMAGE_VALUE.to_string(), resolved.target_image));
         values.push((
-            TARGET_IMAGE_VALUE.to_string(),
-            crate::publish::built_image(&target)?,
+            PUBLISHED_IMAGE_VALUE.to_string(),
+            resolved.published.clone().unwrap_or_default(),
         ));
-        values.extend(target.install());
+        pulled = resolved.pulled;
+        published = resolved.published;
+        unpublished = resolved.unpublished;
+        unbuilt = resolved.unbuilt.then_some(given);
     }
     let Runner {
         plugin,
         values,
         mut env,
     } = runner(found.enabled, found.owner, leaf, &values, &options, &called)?;
+    let mut values = values;
+    let handoff = hand_over(
+        plugin,
+        &mut values,
+        pulled,
+        published.as_ref(),
+        unpublished.as_ref(),
+    );
     for command in &found.path {
         for option in &command.options {
             let variable = variable_of(found, &option.name);
@@ -879,6 +929,25 @@ fn invocation<'a>(
         }
     }
     let run = crate::plugin::container::run_of(plugin).map_err(Error::Operation)?;
+    let unanswered = unanswered(found, &run.args, &values);
+    if !unanswered.is_empty() {
+        if let Some(build) = &unbuilt {
+            return Err(Error::Invocation(format!(
+                "the install answers of `{build}` are unknown because the local store holds no image of it; run `buildc build {build}`"
+            )));
+        }
+        let named = |prefix: &str| -> Vec<String> {
+            unanswered
+                .iter()
+                .map(|name| format!("`{prefix}{name}`"))
+                .collect()
+        };
+        return Err(Error::Invocation(format!(
+            "the target image records no usable install answer for {}; give {}",
+            crate::said(&named("")),
+            crate::said(&named("--"))
+        )));
+    }
     let selinux = crate::plugin::Confinement::of_host().selinux;
     let unconfined = outside_confinement(root, plugin, &files, &called, (selinux, prompt))?;
 
@@ -924,6 +993,8 @@ fn invocation<'a>(
     };
     Ok(Invocation {
         plugin,
+        handoff,
+        #[cfg(test)]
         values,
         env,
         image,
@@ -932,6 +1003,58 @@ fn invocation<'a>(
         files,
         unconfined,
     })
+}
+
+fn hand_over(
+    plugin: &Plugin,
+    values: &mut [(String, String)],
+    pulled: bool,
+    published: Option<&String>,
+    unpublished: Option<&String>,
+) -> Option<HandoffPlan> {
+    let handoff = target_to_load(plugin, values).map(|image| HandoffPlan {
+        image: image.to_string(),
+        pulled,
+        tag: published.cloned(),
+    });
+    // An installer records the name that it installs from as the source of updates. The root store therefore holds the target under its published reference.
+    if let (Some(_), Some(published)) = (&handoff, published) {
+        if let Some(slot) = values
+            .iter_mut()
+            .find(|(name, _)| name == TARGET_IMAGE_VALUE)
+        {
+            slot.1.clone_from(published);
+        }
+    }
+    let reads_published = plugin.run.as_ref().is_some_and(|run| {
+        run.args
+            .iter()
+            .flat_map(|arg| crate::parse::plugin::placeholders(arg))
+            .any(|name| name == PUBLISHED_IMAGE_VALUE)
+    });
+    if let (None, Some(note), true) = (published, unpublished, handoff.is_some() || reads_published)
+    {
+        eprintln!("buildc: {note}");
+    }
+    handoff
+}
+
+fn unanswered(found: &Found, args: &[String], values: &[(String, String)]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in args
+        .iter()
+        .flat_map(|arg| crate::parse::plugin::placeholders(arg))
+    {
+        let missing = found
+            .path
+            .iter()
+            .any(|command| command.from_install.contains(&name))
+            && !values.iter().any(|(held, _)| *held == name);
+        if missing && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 fn reads_any(values: &[crate::model::options::Value], named: &impl Fn(&str) -> bool) -> bool {
@@ -988,8 +1111,8 @@ fn saved(image: &str) -> Result<crate::init::Scratch, Error> {
 #[cfg(test)]
 mod tests {
     use super::{
-        answered, checked, exit, find, invocation, listed, parsed, run, runner, target_to_load,
-        usage, Found, TARGET_IMAGE_VALUE,
+        answered, checked, exit, find, hand_over, invocation, listed, parsed, run, runner, target,
+        target_to_load, usage, Found, TARGET_IMAGE_VALUE,
     };
     use crate::model::image::List;
     use crate::model::options::{Opt, Setting};
@@ -1157,6 +1280,7 @@ mod tests {
                 .collect(),
             choices: Vec::new(),
             from_builds: false,
+            reference: false,
             files: None,
             group: None,
         }
@@ -1170,6 +1294,7 @@ mod tests {
             params,
             options: Vec::new(),
             env_names: Vec::new(),
+            from_install: Vec::new(),
             selections: Vec::new(),
             commands,
         }
@@ -2039,6 +2164,163 @@ mod tests {
             "{values:?}"
         );
         assert!(negated.contains(&"raw".to_string()), "{negated:?}");
+    }
+
+    #[test]
+    fn a_reference_passes_the_build_check_only_where_the_value_takes_one() {
+        let root = crate::build::generated_fixture("checked-reference");
+        let (list, _) = List::load(&root);
+        let mut target = param("target", false, OptType::String, &[]);
+        target.from_builds = true;
+        let refused = checked(&target, "quay.io/fedora/fedora-bootc:44", &list).is_err();
+        target.reference = true;
+        let taken = checked(&target, "quay.io/fedora/fedora-bootc:44", &list).is_ok();
+        let unknown = checked(&target, "nowhere", &list).is_err();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(refused && taken && unknown);
+    }
+
+    #[test]
+    fn an_install_answer_option_takes_its_flag_or_names_it_when_the_image_records_none() {
+        let root = crate::build::generated_fixture("invocation-install");
+        let (list, _) = List::load(&root);
+        let mut alone = disk();
+        alone.plugin.children.clear();
+        let build = &mut alone.plugin.commands[0].commands[0];
+        build.selections.clear();
+        let mut target = param("target", false, OptType::String, &[]);
+        target.from_builds = true;
+        build.params.push(target);
+        build
+            .params
+            .push(param("filesystem", true, OptType::String, &[]));
+        let mut filesystem = option("filesystem", &[], &[]);
+        filesystem.default = vec![Value::Null];
+        build.options.push(filesystem);
+        build.from_install.push("filesystem".into());
+        alone.plugin.run.as_mut().unwrap().args = vec!["{filesystem}".into()];
+        let plugins = [alone];
+        let bare = words("disk build raw workstation");
+        let flagged = words("disk build raw workstation --filesystem=ext4");
+        let refused = invocation(
+            &root,
+            &list,
+            &find(&plugins, &bare).unwrap(),
+            &Prompt::silent(),
+        )
+        .err()
+        .map(|err| err.message().to_string());
+        let taken = invocation(
+            &root,
+            &list,
+            &find(&plugins, &flagged).unwrap(),
+            &Prompt::silent(),
+        )
+        .map(|call| call.args);
+        target::UNBUILT.set(true);
+        let unbuilt = invocation(
+            &root,
+            &list,
+            &find(&plugins, &bare).unwrap(),
+            &Prompt::silent(),
+        )
+        .err()
+        .map(|err| err.message().to_string());
+        target::UNBUILT.set(false);
+        std::fs::remove_dir_all(&root).unwrap();
+        let unbuilt = unbuilt.expect("the call on an unbuilt image is refused");
+        assert!(
+            unbuilt.contains("install answers of `workstation` are unknown")
+                && unbuilt.contains("buildc build workstation"),
+            "{unbuilt}"
+        );
+        let refused = refused.expect("the call without a flag is refused");
+        assert!(
+            refused
+                .contains("records no usable install answer for `filesystem`; give `--filesystem`"),
+            "{refused}"
+        );
+        assert_eq!(
+            taken.unwrap_or_else(|err| panic!("{}", err.message())),
+            ["ext4".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_build_record_names_a_published_reference_only_for_the_plan_own_repository() {
+        let root = crate::build::generated_fixture("invocation-published");
+        let (list, _) = List::load(&root);
+        let mut alone = disk();
+        alone.plugin.children.clear();
+        alone.plugin.access.root = true;
+        alone.plugin.run.as_mut().unwrap().args = vec!["{target-image}".into()];
+        alone.plugin.commands[0].commands[0].selections.clear();
+        let mut target = param("target", false, OptType::String, &[]);
+        target.from_builds = true;
+        alone.plugin.commands[0].commands[0].params.push(target);
+        let plugins = [alone];
+        let said = words("disk build raw workstation");
+        let call = || {
+            let found = find(&plugins, &said).unwrap();
+            invocation(&root, &list, &found, &Prompt::silent())
+                .unwrap_or_else(|err| panic!("{}", err.message()))
+        };
+        target::RECORD.set(Some(r#"{"published": "ghcr.io/me/workstation:latest"}"#));
+        let recorded = call();
+        target::RECORD.set(None);
+        let unrecorded = call();
+        std::fs::remove_dir_all(&root).unwrap();
+        // The fixture's build declares no registry. A recorded reference therefore names no repository of the plan.
+        assert_eq!(recorded.args, ["localhost/workstation:latest"]);
+        assert_eq!(recorded.handoff.and_then(|handoff| handoff.tag), None);
+        assert_eq!(unrecorded.args, ["localhost/workstation:latest"]);
+    }
+
+    #[test]
+    fn a_pulled_target_keeps_its_pull_and_takes_the_published_name_for_a_root_plugin() {
+        let mut plugin = probe(Access::default(), false);
+        plugin.access.root = true;
+        plugin.run.as_mut().unwrap().args = vec!["{target-image}".into()];
+        let pinned = "quay.io/fedora/fedora-bootc@sha256:abc";
+        let mut values = vec![(TARGET_IMAGE_VALUE.to_string(), pinned.to_string())];
+        let published = "quay.io/fedora/fedora-bootc:44".to_string();
+        let handoff = hand_over(&plugin, &mut values, true, Some(&published), None)
+            .expect("a root plugin that reads the target hands it over");
+        assert!(handoff.pulled);
+        assert_eq!(handoff.image, pinned);
+        assert_eq!(
+            handoff.tag.as_deref(),
+            Some("quay.io/fedora/fedora-bootc:44")
+        );
+        assert_eq!(values[0].1, "quay.io/fedora/fedora-bootc:44");
+        let mut unpublished = vec![(TARGET_IMAGE_VALUE.to_string(), pinned.to_string())];
+        let kept = hand_over(&plugin, &mut unpublished, true, None, None)
+            .expect("a root plugin that reads the target hands it over");
+        assert_eq!(kept.tag, None);
+        assert_eq!(unpublished[0].1, pinned);
+    }
+
+    #[test]
+    fn a_bare_name_stays_a_build_where_the_value_takes_a_reference() {
+        let root = crate::build::generated_fixture("invocation-bare-name");
+        let (list, _) = List::load(&root);
+        let mut alone = disk();
+        alone.plugin.children.clear();
+        alone.plugin.commands[0].commands[0].selections.clear();
+        let mut target = param("target", false, OptType::String, &[]);
+        target.from_builds = true;
+        target.reference = true;
+        alone.plugin.commands[0].commands[0].params.push(target);
+        let plugins = [alone];
+        let said = words("disk build raw workstation");
+        let found = find(&plugins, &said).unwrap();
+        let call = invocation(&root, &list, &found, &Prompt::silent());
+        std::fs::remove_dir_all(&root).unwrap();
+        let call = call.unwrap_or_else(|err| panic!("{}", err.message()));
+        assert!(call.values.contains(&(
+            TARGET_IMAGE_VALUE.to_string(),
+            "localhost/workstation:latest".to_string()
+        )));
     }
 
     #[test]

@@ -581,7 +581,12 @@ pub fn script(tool: Tool, launch: &Launch, host: &Host) -> Result<String, String
         true => {
             let name = init_name(plugin);
             let started = run_argv(tool, launch, host)?;
-            lines.push(format!("{} > /dev/null || exit $?", line(&started)));
+            // A failed start gives the borrowed published tag back before the script exits.
+            let failed = match &restore {
+                Some(restore) => format!("{{ status=$?; {restore}; exit $status; }}"),
+                None => "exit $?".to_string(),
+            };
+            lines.push(format!("{} > /dev/null || {failed}", line(&started)));
             let stop = [program.clone(), "rm".into(), "-f".into(), name.clone()];
             lines.push(format!(
                 "trap {} EXIT",
@@ -1825,5 +1830,30 @@ mod tests {
             "if [ -n \"$prior\" ]; then 'podman' tag \"$prior\" 'ghcr.io/me/web:latest' > /dev/null; else 'podman' untag 'localhost/web:latest' 'ghcr.io/me/web:latest' > /dev/null; fi"
         );
         assert_eq!(lines[lines.len() - 1], "exit $status");
+    }
+
+    #[test]
+    fn a_root_init_call_that_fails_to_start_gives_the_borrowed_tag_back() {
+        let root = repo("borrow-init");
+        let access = Access {
+            root: true,
+            ..Access::default()
+        };
+        let plugin = plugin(access, true);
+        let mut call = launch(&plugin, &root, &[]);
+        call.handoff = Some(Handoff::Pull {
+            reference: "ghcr.io/me/web@sha256:abc",
+            tag: Some("ghcr.io/me/web:latest"),
+        });
+        let said = script(Tool::Podman, &call, &host()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let started = said
+            .lines()
+            .find(|line| line.starts_with("'podman' 'run'"))
+            .unwrap_or_else(|| panic!("{said}"));
+        assert!(
+            started.ends_with("> /dev/null || { status=$?; if [ -n \"$prior\" ]; then 'podman' tag \"$prior\" 'ghcr.io/me/web:latest' > /dev/null; else 'podman' untag 'ghcr.io/me/web@sha256:abc' 'ghcr.io/me/web:latest' > /dev/null; fi; exit $status; }"),
+            "{started}"
+        );
     }
 }

@@ -31,22 +31,29 @@ pub fn of<'a>(list: &'a crate::model::image::List, name: &str) -> Option<Why<'a>
     })
 }
 
-fn runs(plugin: &Plugin) -> impl Iterator<Item = (&str, &super::Run)> {
+fn images(plugin: &Plugin) -> impl Iterator<Item = (&str, &str, &Option<String>)> {
     std::iter::once(plugin)
         .chain(&plugin.children)
         .filter_map(|held| Some((held.name.as_str(), held.run.as_ref()?)))
+        .flat_map(|(name, run)| {
+            std::iter::once((name, run.image.as_str(), &run.digest)).chain(
+                run.uses
+                    .iter()
+                    .map(move |used| (name, used.image.as_str(), &used.digest)),
+            )
+        })
 }
 
-fn digest(run: &super::Run) -> String {
+fn digest(image: &str, digest: &Option<String>) -> String {
     match (
-        run.image == crate::parse::plugin::TARGET_IMAGE,
-        run.tagged(),
-        &run.digest,
+        image == crate::parse::plugin::TARGET_IMAGE,
+        super::digested(image),
+        digest,
     ) {
         (true, _, _) => "the build that the command names".into(),
-        (false, false, _) => "named in plugin.kdl".into(),
-        (false, true, Some(digest)) => digest.clone(),
-        (false, true, None) => "not recorded; `buildc generate` records it".into(),
+        (false, true, _) => "named in plugin.kdl".into(),
+        (false, false, Some(digest)) => digest.clone(),
+        (false, false, None) => "not recorded; `buildc generate` records it".into(),
     }
 }
 
@@ -72,10 +79,10 @@ impl Why<'_> {
                 plugin.targets_listed()
             )));
         }
-        let images: Vec<(Vec<String>, bool)> = runs(plugin)
-            .map(|(name, run)| {
+        let images: Vec<(Vec<String>, bool)> = images(plugin)
+            .map(|(name, image, held)| {
                 (
-                    vec![name.to_string(), run.image.clone(), digest(run)],
+                    vec![name.to_string(), image.to_string(), digest(image, held)],
                     false,
                 )
             })
@@ -160,13 +167,14 @@ impl Why<'_> {
             ("origin", Json::string(enabled.origin())),
             (
                 "images",
-                Json::array(runs(plugin).map(|(name, run)| {
+                Json::array(images(plugin).map(|(name, image, held)| {
+                    let pinned = super::pinned(image, held.as_deref());
                     Json::object([
                         ("plugin", Json::string(name)),
-                        ("image", Json::string(&run.image)),
+                        ("image", Json::string(image)),
                         (
                             "digest",
-                            Json::optional(run.pinned().and_then(|pinned| {
+                            Json::optional(pinned.and_then(|pinned| {
                                 pinned
                                     .rsplit_once('@')
                                     .map(|(_, digest)| digest.to_string())
@@ -285,6 +293,7 @@ mod tests {
         };
         assert!(!local.markdown().contains("records no agreement"));
     }
+
     #[test]
     fn a_plugin_names_the_targets_that_it_serves() {
         let mut plugin = probe(Access::default(), false);

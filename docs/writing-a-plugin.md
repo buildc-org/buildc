@@ -32,6 +32,8 @@ If the image sits under the registry that the plugin's repository declares and n
 
 `buildc add plugin` resolves a tag to a digest and records it in `buildc.lock.kdl`. Runs use that digest until `buildc update plugin <name>` resolves the tag again.
 
+A container that needs another image beside the one it runs names it with `uses` in `run`, as `uses "ghcr.io/example/live:1"`. The lock records its digest the same way. Before the container starts, buildc pulls that digest into the image store that the container sees. If the store already holds the digest, then nothing is pulled. The container then needs no network for the image. `{uses:live}` in `args` reads the pinned reference, where `live` is the last part of the repository path. A plugin that declares `uses` also declares `image-store`.
+
 While you develop in the repository's own `plugins/` folder, build the image locally and leave it unpushed. It keeps its `localhost/` name. buildc reads its digest from the local image store.
 
 Here is a manifest for a plugin that writes a greeting:

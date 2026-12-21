@@ -8434,6 +8434,50 @@ fn a_top_plugin_and_a_backend_each_declare_targets() {
 }
 
 #[test]
+fn a_plugin_that_uses_images_needs_the_image_store_and_a_name_for_each() {
+    let (root, _, _) = local_vm("plugin-vm-uses", "plugins {\n    vm\n}\n", "");
+    std::fs::write(
+        root.join("plugins/vm/plugin.kdl"),
+        "schema-version 1\ndescription \"VM\"\nversion \"0.1.0\"\nlicence \"MIT\"\nprovides \"plugin:vm\"\n\nrun {\n    image \"ghcr.io/example/vm:1\"\n    uses \"ghcr.io/example/live:1\"\n    uses \"quay.io/other/live:2\"\n}\n",
+    )
+    .expect("the test repository is writable");
+    let said = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        said.contains("plugin `vm` uses two images named `live`"),
+        "{said}"
+    );
+    assert!(
+        said.contains("plugin `vm` uses an image and declares no `image-store`"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_used_image_names_a_registry_and_each_uses_placeholder_names_a_used_image() {
+    let (root, _, _) = local_vm("plugin-vm-uses-refs", "plugins {\n    vm\n}\n", "");
+    std::fs::write(
+        root.join("plugins/vm/plugin.kdl"),
+        "schema-version 1\ndescription \"VM\"\nversion \"0.1.0\"\nlicence \"MIT\"\nprovides \"plugin:vm\"\n\nrun {\n    image \"ghcr.io/example/vm:1\"\n    uses \"live:1\"\n    uses \"{target-image}\"\n    args \"{uses:lvie}\"\n}\n\naccess {\n    image-store\n}\n",
+    )
+    .expect("the test repository is writable");
+    let said = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(said.contains("`live:1` names no registry"), "{said}");
+    // The line numbers check that each refusal points at its own `uses` node.
+    assert!(said.contains("plugin.kdl:9:5]"), "{said}");
+    assert!(
+        said.contains("`uses` cannot name `{target-image}`"),
+        "{said}"
+    );
+    assert!(said.contains("plugin.kdl:10:5]"), "{said}");
+    assert!(
+        said.contains("plugin `vm` reads `{uses:lvie}` and uses no image named `lvie`"),
+        "{said}"
+    );
+}
+
+#[test]
 fn add_plugin_enables_a_parent_with_backends_by_its_name_alone() {
     let root = plugin_library_repo("add-plugin-backends");
     let commit = named_plugins_at(&root, 'a');

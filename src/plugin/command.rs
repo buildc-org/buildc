@@ -178,6 +178,22 @@ fn usage(found: &Found, backends: &[(String, Vec<String>)]) -> String {
     out
 }
 
+fn uses_values(plugin: &Plugin) -> Result<Vec<(String, String)>, Error> {
+    let Some(run) = &plugin.run else {
+        return Ok(Vec::new());
+    };
+    run.uses
+        .iter()
+        .map(|used| {
+            let pinned = used.locked(&plugin.name).map_err(Error::Invocation)?;
+            Ok((
+                format!("{}{}", crate::parse::plugin::USES_PREFIX, used.name()),
+                pinned,
+            ))
+        })
+        .collect()
+}
+
 fn from_install<'a>(found: &Found<'a>) -> Vec<&'a Opt> {
     found
         .path
@@ -976,7 +992,7 @@ fn invocation<'a>(
         &called,
         target_capabilities.as_ref(),
     )?;
-    let mut values = values;
+    let mut values = [values, uses_values(plugin)?].concat();
     let handoff = hand_over(
         plugin,
         &mut values,
@@ -1177,7 +1193,7 @@ fn saved(image: &str) -> Result<crate::init::Scratch, Error> {
 mod tests {
     use super::{
         answered, checked, exit, find, hand_over, invocation, listed, parsed, run, runner, target,
-        target_to_load, usage, Found, TARGET_IMAGE_VALUE,
+        target_to_load, usage, uses_values, Found, TARGET_IMAGE_VALUE,
     };
     use crate::model::image::List;
     use crate::model::options::{Opt, Setting};
@@ -2596,5 +2612,25 @@ mod tests {
             "{:?}",
             call.values
         );
+    }
+
+    #[test]
+    fn a_uses_placeholder_reads_the_pinned_reference_of_the_image_that_it_names() {
+        let mut plugin = probe(Access::default(), false);
+        let digest = format!("sha256:{}", "1".repeat(64));
+        plugin.run.as_mut().unwrap().uses = vec![crate::plugin::UsedImage {
+            image: "ghcr.io/example/installer_base:1".into(),
+            digest: Some(digest.clone()),
+            span: crate::diag::Span::default(),
+        }];
+        let values = uses_values(&plugin).unwrap();
+        let filled =
+            crate::plugin::container::fill(&["--base={uses:installer_base}".to_string()], &values)
+                .unwrap();
+        assert_eq!(
+            filled,
+            [format!("--base=ghcr.io/example/installer_base@{digest}")]
+        );
+        assert!(crate::parse::plugin::placeholders("{uses:Live}").is_empty());
     }
 }

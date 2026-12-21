@@ -254,6 +254,7 @@ Accepts: {&nbsp;[fields](#run-fields)&nbsp;}
 | [`exec`](#run-exec) (optional) | *string* | The executable that the hooks and the commands run. |
 | [`args`](#run-args) (optional) | *list of strings* | The arguments that the executable takes. |
 | [`init`](#run-init) (optional) |  | Starts the container with systemd as PID 1. |
+| [`uses`](#run-uses) (optional,&nbsp;repeatable) | *string* | An image that the container needs beside the image that it runs. |
 
 <a id="run-image"></a>
 
@@ -308,6 +309,20 @@ run {
     init
 }
 ```
+
+<a id="run-uses"></a>
+
+### `uses` (optional, repeatable)
+
+The reference names its registry and a tag or a digest. `buildc.lock.kdl` records the digest of a tag. Before the container starts, buildc pulls that digest into the image store that the container sees, unless the store already holds it. The container then needs no network for the image. `{uses:<name>}` in `args` reads the pinned reference, where `<name>` is the last part of the repository path. A plugin that declares `uses` declares `image-store` in `access`. Each image that `run` uses needs a different last part. `uses` cannot name `{target-image}`.
+
+```kdl
+run {
+    uses "ghcr.io/example/live:1"
+}
+```
+
+Accepts: *string*
 
 <a id="access"></a>
 

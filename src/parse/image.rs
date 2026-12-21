@@ -303,16 +303,35 @@ pub fn segments(path: &str) -> Vec<&str> {
     path.split('/').collect()
 }
 
-pub(crate) fn install(node: &KdlNode, src: &Source) -> Layout {
+pub(crate) fn install(node: &KdlNode, src: &Source, issues: &mut Issues) -> Layout {
+    let mut admin_group = text(node, "admin-group");
+    if !admin_group.is_empty() && !group_name(&admin_group) {
+        let span = child(node, "admin-group").map_or(node.name().span(), |at| at.name().span());
+        issues.push(
+            Issue::new(format!("`{}` is not a group name", admin_group.escape_debug()), src)
+                .at(span, "not a group name")
+                .help("a group name starts with a lower-case letter or `_` and holds at most 32 lower-case letters, digits, `_` or `-`, such as `wheel`"),
+        );
+        admin_group.clear();
+    }
     Layout {
         filesystem: text(node, "filesystem"),
         bootloader: text(node, "bootloader"),
         composefs: child(node, "composefs").and_then(bool_arg),
         generic: child(node, "generic-image").and_then(bool_arg),
-        admin_group: text(node, "admin-group"),
+        admin_group,
         span: node.name().span().into(),
         src: src.clone(),
     }
+}
+
+fn group_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    name.len() <= 32
+        && chars
+            .next()
+            .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
 impl Image {
@@ -484,6 +503,38 @@ impl Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_admin_group_that_is_not_a_group_name_is_refused_and_never_reaches_the_layout() {
+        let parse = |group: &str| {
+            let text = format!("install {{\n    admin-group {group}\n}}\n");
+            let src = Source::new("buildc.kdl", &text);
+            let doc: KdlDocument = text.parse().expect("the fixture is KDL");
+            let mut issues = Issues::default();
+            let layout = install(&doc.nodes()[0], &src, &mut issues);
+            (layout.admin_group, issues.plain())
+        };
+        let long = format!("\"{}\"", "a".repeat(33));
+        // The first value would close the double-quoted word in the shell line of the build record layer and run `touch` at the image build.
+        for refused in [
+            r#""wheel\"; touch /tmp/x; \"""#,
+            r#""Wheel""#,
+            r#""1wheel""#,
+            r#""-wheel""#,
+            long.as_str(),
+        ] {
+            let (group, said) = parse(refused);
+            assert!(
+                group.is_empty() && said.contains("is not a group name"),
+                "{refused}: {said}"
+            );
+        }
+        for accepted in ["sudo", "wheel-2", "admin_x9"] {
+            let (group, said) = parse(&format!("\"{accepted}\""));
+            assert_eq!(group, accepted);
+            assert!(said.is_empty(), "{said}");
+        }
+    }
     use crate::model::image::List;
     use crate::parse::schema::check_doc;
 

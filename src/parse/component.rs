@@ -756,7 +756,7 @@ fn base_block(reference: &KdlNode, src: &Source, issues: &mut Issues) -> BaseFac
         bootloaders: child(reference, "bootloader")
             .map(|node| string_args(node).into_iter().map(str::to_string).collect())
             .unwrap_or_default(),
-        install: base_install(reference, src),
+        install: base_install(reference, src, issues),
         scap_content: text(reference, "scap-content"),
         scap_pin: None,
         digest: trust.digest.map(|(digest, _)| digest),
@@ -770,12 +770,16 @@ fn base_block(reference: &KdlNode, src: &Source, issues: &mut Issues) -> BaseFac
     }
 }
 
-fn base_install(reference: &KdlNode, src: &Source) -> Option<crate::model::image::Layout> {
+fn base_install(
+    reference: &KdlNode,
+    src: &Source,
+    issues: &mut Issues,
+) -> Option<crate::model::image::Layout> {
     let answers = ["filesystem", "composefs", "generic-image", "admin-group"];
     if !answers.iter().any(|name| child(reference, name).is_some()) {
         return None;
     }
-    let mut layout = crate::parse::image::install(reference, src);
+    let mut layout = crate::parse::image::install(reference, src, issues);
     // The base block's `bootloader` lists every bootloader that the base offers. The build's own `install` block picks one.
     layout.bootloader = String::new();
     Some(layout)

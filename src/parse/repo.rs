@@ -1212,7 +1212,7 @@ impl List {
             name,
             publish,
             install: child(node, "install")
-                .map(|install| crate::parse::image::install(install, src)),
+                .map(|install| crate::parse::image::install(install, src, issues)),
             span,
         });
     }

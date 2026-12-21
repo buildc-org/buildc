@@ -178,6 +178,35 @@ fn usage(found: &Found, backends: &[(String, Vec<String>)]) -> String {
     out
 }
 
+fn uses_values(plugin: &Plugin) -> Result<Vec<(String, String)>, Error> {
+    let Some(run) = &plugin.run else {
+        return Ok(Vec::new());
+    };
+    run.uses
+        .iter()
+        .map(|used| {
+            let pinned = used.locked(&plugin.name).map_err(Error::Invocation)?;
+            Ok((
+                format!("{}{}", crate::parse::plugin::USES_PREFIX, used.name()),
+                pinned,
+            ))
+        })
+        .collect()
+}
+
+fn from_install<'a>(found: &Found<'a>) -> Vec<&'a Opt> {
+    found
+        .path
+        .iter()
+        .flat_map(|command| {
+            command
+                .options
+                .iter()
+                .filter(|option| command.from_install.contains(&option.name))
+        })
+        .collect()
+}
+
 fn shown(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -484,6 +513,7 @@ fn runner<'a>(
     values: &[(String, String)],
     options: &[(String, String)],
     called: &str,
+    target: Option<&(String, Vec<String>)>,
 ) -> Result<Runner<'a>, Error> {
     let parent = &enabled.plugin;
     let child = (!std::ptr::eq(owner, parent)).then_some(owner.name.as_str());
@@ -495,6 +525,16 @@ fn runner<'a>(
             env.push((variable, value.clone()));
         }
     }
+    let serves_target = |held: &Plugin| {
+        target.is_none_or(|(_, present)| crate::resolve::targets(&held.targets, present))
+    };
+    if let (false, Some((name, _))) = (serves_target(owner), target) {
+        return Err(Error::Invocation(format!(
+            "plugin `{}` {}",
+            owner.name,
+            owner.serves_only(name)
+        )));
+    }
     if command.selections.is_empty() {
         return Ok(Runner {
             plugin: owner,
@@ -502,17 +542,55 @@ fn runner<'a>(
             env,
         });
     }
+    let mut passed_over = None;
     let (selection, chosen) = command
         .selections
         .iter()
         .filter(|selection| selection.serves(values))
-        .find_map(|selection| {
+        .filter_map(|selection| {
             options
                 .iter()
                 .find(|(name, _)| *name == selection.option)
                 .map(|(_, value)| (selection, value.clone()))
         })
+        .find(|(selection, chosen)| {
+            let held = parent.children.iter().find(|child| child.name == *chosen);
+            // A chosen name that no child carries passes here.
+            // The backend lookup below then refuses it and lists the backends that serve the call.
+            let fit = held.is_none_or(&serves_target);
+            if !fit && passed_over.is_none() {
+                passed_over = held.map(|held| (*selection, held));
+            }
+            fit
+        })
         .ok_or_else(|| {
+            if let (Some((selection, held)), Some((name, _))) = (passed_over, target) {
+                let serving: Vec<String> = parent
+                    .children
+                    .iter()
+                    .filter(|other| {
+                        serves_target(other)
+                            && crate::plugin::fits_call(selection, other, values).is_ok()
+                    })
+                    .map(|other| format!("`{}`", other.name))
+                    .collect();
+                let named = match serving.is_empty() {
+                    true => format!("no backend here serves `{name}` for `{called}`"),
+                    false => format!(
+                        "the backends that serve `{name}` for `{called}` here are {}",
+                        crate::said(&serving)
+                    ),
+                };
+                return Error::Invocation(format!(
+                    "backend `{}` of plugin `{}` {}; {named}. Option `{}` of plugin `{}` names `{}`",
+                    held.name,
+                    parent.name,
+                    held.serves_only(name),
+                    selection.option,
+                    parent.name,
+                    held.name,
+                ));
+            }
             if let Some(unset) = command
                 .selections
                 .iter()
@@ -876,21 +954,13 @@ fn invocation<'a>(
     let mut published = None;
     let mut unpublished = None;
     let mut unbuilt = None;
+    let mut target_capabilities = None;
     let build = leaf.params.iter().find(|param| param.from_builds);
     let given_target = build
         .and_then(|param| values.iter().find(|(name, _)| *name == param.name))
         .map(|(_, given)| given.clone());
     if let (Some(param), Some(given)) = (build, given_target) {
-        let from_install: Vec<&Opt> = found
-            .path
-            .iter()
-            .flat_map(|command| {
-                command
-                    .options
-                    .iter()
-                    .filter(|option| command.from_install.contains(&option.name))
-            })
-            .collect();
+        let from_install = from_install(found);
         let resolved = target::resolve(root, &given, param.reference, !from_install.is_empty())?;
         if let Some(slot) = values.iter_mut().find(|(name, _)| *name == param.name) {
             slot.1 = resolved.argument;
@@ -904,14 +974,25 @@ fn invocation<'a>(
         pulled = resolved.pulled;
         published = resolved.published;
         unpublished = resolved.unpublished;
+        target_capabilities = resolved
+            .capabilities
+            .map(|present| (given.clone(), present));
         unbuilt = resolved.unbuilt.then_some(given);
     }
     let Runner {
         plugin,
         values,
         mut env,
-    } = runner(found.enabled, found.owner, leaf, &values, &options, &called)?;
-    let mut values = values;
+    } = runner(
+        found.enabled,
+        found.owner,
+        leaf,
+        &values,
+        &options,
+        &called,
+        target_capabilities.as_ref(),
+    )?;
+    let mut values = [values, uses_values(plugin)?].concat();
     let handoff = hand_over(
         plugin,
         &mut values,
@@ -1112,7 +1193,7 @@ fn saved(image: &str) -> Result<crate::init::Scratch, Error> {
 mod tests {
     use super::{
         answered, checked, exit, find, hand_over, invocation, listed, parsed, run, runner, target,
-        target_to_load, usage, Found, TARGET_IMAGE_VALUE,
+        target_to_load, usage, uses_values, Found, TARGET_IMAGE_VALUE,
     };
     use crate::model::image::List;
     use crate::model::options::{Opt, Setting};
@@ -1490,6 +1571,7 @@ mod tests {
             &iso,
             &enabled.options,
             "disk build",
+            None,
         )
         .unwrap();
         assert_eq!(chosen.plugin.name, "iso");
@@ -1508,12 +1590,27 @@ mod tests {
             .env
             .contains(&("OPT_ISO_SIZE".to_string(), "4G".to_string())));
         let live = [("iso".to_string(), "live".to_string())];
-        let overridden =
-            runner(&enabled, &enabled.plugin, build, &iso, &live, "disk build").unwrap();
+        let overridden = runner(
+            &enabled,
+            &enabled.plugin,
+            build,
+            &iso,
+            &live,
+            "disk build",
+            None,
+        )
+        .unwrap();
         assert_eq!(overridden.plugin.name, "live");
         let bootc = [("iso".to_string(), "bootc".to_string())];
-        let Err(refused) = runner(&enabled, &enabled.plugin, build, &iso, &bootc, "disk build")
-        else {
+        let Err(refused) = runner(
+            &enabled,
+            &enabled.plugin,
+            build,
+            &iso,
+            &bootc,
+            "disk build",
+            None,
+        ) else {
             panic!("the option took a child that the parent does not hold");
         };
         assert!(
@@ -1531,6 +1628,7 @@ mod tests {
             &raw,
             &enabled.options,
             "disk build",
+            None,
         ) else {
             panic!("a backend ran for `raw`, which no node serves");
         };
@@ -1562,13 +1660,31 @@ mod tests {
             ("size".to_string(), "4G".to_string()),
         ];
         let unset = [("iso".to_string(), "iso".to_string())];
-        let chosen = runner(&enabled, &enabled.plugin, build, &iso, &unset, "disk build").unwrap();
+        let chosen = runner(
+            &enabled,
+            &enabled.plugin,
+            build,
+            &iso,
+            &unset,
+            "disk build",
+            None,
+        )
+        .unwrap();
         assert_eq!(chosen.plugin.name, "iso");
         let set = [
             ("iso".to_string(), "iso".to_string()),
             ("builder".to_string(), "live".to_string()),
         ];
-        let chosen = runner(&enabled, &enabled.plugin, build, &iso, &set, "disk build").unwrap();
+        let chosen = runner(
+            &enabled,
+            &enabled.plugin,
+            build,
+            &iso,
+            &set,
+            "disk build",
+            None,
+        )
+        .unwrap();
         assert_eq!(chosen.plugin.name, "live");
     }
 
@@ -1598,6 +1714,7 @@ mod tests {
             &iso,
             &enabled.options,
             "disk build",
+            None,
         )
         .unwrap();
         assert!(chosen
@@ -1634,6 +1751,7 @@ mod tests {
             &iso,
             &enabled.options,
             "disk build",
+            None,
         ) else {
             panic!("backend `iso` ran for a type that it does not accept");
         };
@@ -1641,6 +1759,149 @@ mod tests {
             refused.message().contains(
                 "does not accept `type` `iso`; the backends that accept it here are `live`"
             ),
+            "{}",
+            refused.message()
+        );
+    }
+
+    #[test]
+    fn a_backend_whose_targets_the_target_lacks_is_passed_over_and_the_call_names_the_backends_that_serve_it(
+    ) {
+        let mut enabled = disk();
+        enabled.plugin.children[0].targets = vec!["lineage/fedora".to_string()];
+        // Backend `raw` serves every target but its `type` option refuses `iso`.
+        let mut raw = probe(Access::default(), false);
+        raw.name = "raw".into();
+        raw.options = vec![option("type", &["qcow2"], &[]), option("size", &[], &[])];
+        enabled.plugin.children.push(raw);
+        let build = &enabled.plugin.commands[0].commands[0];
+        let iso = [
+            ("type".to_string(), "iso".to_string()),
+            ("size".to_string(), "4G".to_string()),
+        ];
+        let call = |target: Option<&(String, Vec<String>)>| {
+            runner(
+                &enabled,
+                &enabled.plugin,
+                build,
+                &iso,
+                &enabled.options,
+                "disk build",
+                target,
+            )
+        };
+        let fedora = (
+            "fedora".to_string(),
+            vec!["lineage/fedora".to_string(), "rpm".to_string()],
+        );
+        assert_eq!(call(Some(&fedora)).unwrap().plugin.name, "iso");
+        assert_eq!(call(None).unwrap().plugin.name, "iso");
+        let deb = (
+            "deb".to_string(),
+            vec![
+                "lineage/debian".to_string(),
+                "package-manager/apt".to_string(),
+            ],
+        );
+        let Err(refused) = call(Some(&deb)) else {
+            panic!("backend `iso` ran for a target that it does not build");
+        };
+        assert!(
+            refused.message().contains(
+                "backend `iso` of plugin `disk` serves only a target that provides `lineage/fedora`. `deb` does not provide it; the backends that serve `deb` for `disk build` here are `live`. Option `iso` of plugin `disk` names `iso`"
+            ),
+            "{}",
+            refused.message()
+        );
+        assert!(
+            !refused.message().contains("`raw`"),
+            "{}",
+            refused.message()
+        );
+        enabled.plugin.children[1].targets = vec!["lineage/fedora".to_string()];
+        // A spare selection picks `live` after `iso` refuses `deb`. `live` refuses `deb` too.
+        // The error then names the first backend that the call passed over.
+        enabled.plugin.commands[0].commands[0]
+            .selections
+            .push(Selection {
+                option: "spare".into(),
+                when: vec![("type".into(), "iso".into())],
+                settings: vec![passes("type", "{type}"), passes("size", "{size}")],
+                span: crate::diag::Span::default(),
+            });
+        enabled.options.push(("spare".into(), "live".into()));
+        let build = &enabled.plugin.commands[0].commands[0];
+        let Err(refused) = runner(
+            &enabled,
+            &enabled.plugin,
+            build,
+            &iso,
+            &enabled.options,
+            "disk build",
+            Some(&deb),
+        ) else {
+            panic!("a backend ran for a target that no backend builds");
+        };
+        assert!(
+            refused
+                .message()
+                .starts_with("backend `iso` of plugin `disk` serves only"),
+            "{}",
+            refused.message()
+        );
+        assert!(
+            refused
+                .message()
+                .contains("no backend here serves `deb` for `disk build`"),
+            "{}",
+            refused.message()
+        );
+    }
+
+    #[test]
+    fn a_command_reads_the_options_that_it_takes_from_the_install_answers() {
+        let mut enabled = disk();
+        let build = &mut enabled.plugin.commands[0].commands[0];
+        build.options = vec![option("filesystem", &[], &[]), option("size", &[], &[])];
+        build.from_install = vec!["filesystem".to_string()];
+        let plugins = [enabled];
+        let said = words("disk build");
+        let found = find(&plugins, &said).unwrap();
+        let names: Vec<&str> = super::from_install(&found)
+            .iter()
+            .map(|option| option.name.as_str())
+            .collect();
+        assert_eq!(names, ["filesystem"]);
+    }
+
+    #[test]
+    fn a_plugin_that_declares_targets_refuses_a_target_that_provides_none_of_them() {
+        let mut enabled = disk();
+        enabled.plugin.targets = vec!["lineage/fedora".to_string()];
+        let build = &enabled.plugin.commands[0].commands[0];
+        let iso = [
+            ("type".to_string(), "iso".to_string()),
+            ("size".to_string(), "4G".to_string()),
+        ];
+        let fedora = ("fedora".to_string(), vec!["lineage/fedora".to_string()]);
+        let deb = ("deb".to_string(), vec!["lineage/debian".to_string()]);
+        let call = |target| {
+            runner(
+                &enabled,
+                &enabled.plugin,
+                build,
+                &iso,
+                &enabled.options,
+                "disk build",
+                target,
+            )
+        };
+        assert_eq!(call(Some(&fedora)).unwrap().plugin.name, "iso");
+        let Err(refused) = call(Some(&deb)) else {
+            panic!("plugin `disk` ran for a target that it does not serve");
+        };
+        assert!(
+            refused.message().contains("plugin `disk` serves only a target that provides `lineage/fedora`. `deb` does not provide it"),
             "{}",
             refused.message()
         );
@@ -1670,6 +1931,7 @@ mod tests {
             &iso,
             &enabled.options,
             "disk build",
+            None,
         )
         .unwrap();
         assert!(chosen.values.iter().all(|(name, _)| name != "user"));
@@ -1687,6 +1949,7 @@ mod tests {
             &iso_with_user,
             &named,
             "disk build",
+            None,
         )
         .unwrap();
         assert!(chosen
@@ -1819,6 +2082,7 @@ mod tests {
             &values,
             &options,
             "disk build",
+            None,
         )
         .unwrap_or_else(|err| panic!("{}", err.message()));
         let overridden = [("iso".to_string(), "live".to_string())];
@@ -1829,6 +2093,7 @@ mod tests {
             &values,
             &overridden,
             "disk build",
+            None,
         )
         .unwrap_or_else(|err| panic!("{}", err.message()));
 
@@ -2347,5 +2612,25 @@ mod tests {
             "{:?}",
             call.values
         );
+    }
+
+    #[test]
+    fn a_uses_placeholder_reads_the_pinned_reference_of_the_image_that_it_names() {
+        let mut plugin = probe(Access::default(), false);
+        let digest = format!("sha256:{}", "1".repeat(64));
+        plugin.run.as_mut().unwrap().uses = vec![crate::plugin::UsedImage {
+            image: "ghcr.io/example/installer_base:1".into(),
+            digest: Some(digest.clone()),
+            span: crate::diag::Span::default(),
+        }];
+        let values = uses_values(&plugin).unwrap();
+        let filled =
+            crate::plugin::container::fill(&["--base={uses:installer_base}".to_string()], &values)
+                .unwrap();
+        assert_eq!(
+            filled,
+            [format!("--base=ghcr.io/example/installer_base@{digest}")]
+        );
+        assert!(crate::parse::plugin::placeholders("{uses:Live}").is_empty());
     }
 }

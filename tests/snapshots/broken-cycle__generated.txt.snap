@@ -370,7 +370,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
     BASE_VERIFIED_ATTESTATION="${BASE_VERIFIED_ATTESTATION}" \
     SOURCE_COMMIT="${SOURCE_COMMIT}" SOURCE_CLEAN="${SOURCE_CLEAN}" \
     GENERATED_ROOT="${GENERATED_ROOT}" BUILD_BACKEND="${BUILD_BACKEND}" \
-    PUBLISHED="${PUBLISHED}" \
+    PUBLISHED="${PUBLISHED}" CAPABILITIES="a b base-image bootc fedora rechunking rpm" \
     COMPONENT_HASHES="${COMPONENT_HASHES}" \
     ASSET_RESOLUTIONS="${ASSET_RESOLUTIONS}" BUILDC_VERSION="${BUILDC_VERSION}" \
     IMAGE_ID="${IMAGE_ID}" IMAGE_VERSION="${IMAGE_VERSION}" bash /ctx/lib/build-record.sh
@@ -656,6 +656,6 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "dfdc5e75493e0cf82c451525e014aeaf05f960ff3b2731fe46c0e88bacc30f4f",
+  "root": "a26b7a5f4b9300d29197d806fcdd2e2842a375eadd641ff1b8f8c83bd3ed9ffe",
   "files": 17
 }

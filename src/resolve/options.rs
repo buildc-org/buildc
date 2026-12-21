@@ -396,10 +396,22 @@ pub fn interpolate(text: &str, mut value: impl FnMut(&str) -> String) -> String 
 }
 
 fn is_reference(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    match name.strip_prefix(crate::parse::plugin::USES_PREFIX) {
+        // The name after `uses:` is the last part of a repository path.
+        // A repository path part may start with a digit and may hold `.` and `_`.
+        Some(used) => {
+            !used.is_empty()
+                && used.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.')
+                })
+        }
+        None => {
+            name.starts_with(|c: char| c.is_ascii_lowercase())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        }
+    }
 }
 
 pub fn apply(component: &mut Component, entry: &Entry, image: &Image, issues: &mut Issues) {

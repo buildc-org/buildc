@@ -522,6 +522,25 @@ pub fn script(tool: Tool, launch: &Launch, host: &Host) -> Result<String, String
     let program = tool.program().to_string();
     let mut lines = vec!["status=0".to_string()];
     let mut restore = None;
+    // An `exit` in this script skips the restore line at its end.
+    // Each used image is therefore pulled before a root call borrows the published tag.
+    for used in &run.uses {
+        let pinned = used.locked(&plugin.name)?;
+        let mut pull = vec![program.clone(), "pull".into(), "-q".into()];
+        if plugin.access.root {
+            if let Some(auth) = user_auth_file(|name| std::env::var_os(name)) {
+                pull.extend(["--authfile".into(), auth.display().to_string()]);
+            }
+        }
+        pull.push(pinned.clone());
+        let held = [program.clone(), "image".into(), "inspect".into(), pinned];
+        // The image inspect fails quietly if the image store does not hold the digest. The pull then fetches it.
+        lines.push(format!(
+            "{} > /dev/null 2>&1 || {} > /dev/null || exit $?",
+            line(&held),
+            line(&pull)
+        ));
+    }
     // The target image sits in the store of the user. Rootful podman reads only the root store.
     if let (true, Some(handoff)) = (plugin.access.root, &launch.handoff) {
         let (fetch, image, tag) = match handoff {
@@ -581,7 +600,12 @@ pub fn script(tool: Tool, launch: &Launch, host: &Host) -> Result<String, String
         true => {
             let name = init_name(plugin);
             let started = run_argv(tool, launch, host)?;
-            lines.push(format!("{} > /dev/null || exit $?", line(&started)));
+            // A failed start gives the borrowed published tag back before the script exits.
+            let failed = match &restore {
+                Some(restore) => format!("{{ status=$?; {restore}; exit $status; }}"),
+                None => "exit $?".to_string(),
+            };
+            lines.push(format!("{} > /dev/null || {failed}", line(&started)));
             let stop = [program.clone(), "rm".into(), "-f".into(), name.clone()];
             lines.push(format!(
                 "trap {} EXIT",
@@ -1099,6 +1123,74 @@ mod tests {
         assert!(last.starts_with("'chown' '-R' '-h' "), "{said}");
         assert!(
             last.ends_with(&format!("'{}'", real.join("out").display())),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_used_image_is_pulled_into_the_store_before_the_container_starts_and_an_unpinned_one_is_refused(
+    ) {
+        let root = repo("uses");
+        let access = Access {
+            image_store: true,
+            ..Access::default()
+        };
+        let mut plugin = plugin(access, false);
+        let digest = format!("sha256:{}", "1".repeat(64));
+        plugin.run.as_mut().unwrap().uses = vec![crate::plugin::UsedImage {
+            image: "ghcr.io/example/live:1".into(),
+            digest: Some(digest.clone()),
+            span: crate::diag::Span::default(),
+        }];
+        let said = script(Tool::Podman, &launch(&plugin, &root, &[]), &host()).unwrap();
+        plugin.run.as_mut().unwrap().uses[0].digest = None;
+        let refused = script(Tool::Podman, &launch(&plugin, &root, &[]), &host()).unwrap_err();
+        std::fs::remove_dir_all(&root).unwrap();
+        let pinned = format!("ghcr.io/example/live@{digest}");
+        let pull = said
+            .lines()
+            .position(|line| line.contains(&format!("'pull' '-q' '{pinned}'")))
+            .unwrap_or_else(|| panic!("{said}"));
+        let run = said
+            .lines()
+            .position(|line| line.contains("'run'"))
+            .unwrap_or_else(|| panic!("{said}"));
+        assert!(pull < run, "{said}");
+        assert!(
+            said.contains(&format!("'image' 'inspect' '{pinned}' > /dev/null 2>&1 ||")),
+            "{said}"
+        );
+        assert!(refused.contains("uses `ghcr.io/example/live:1` by its tag and buildc.lock.kdl records no digest for it"), "{refused}");
+    }
+
+    #[test]
+    fn a_root_call_pulls_its_used_images_before_it_borrows_the_published_tag() {
+        let root = repo("uses-root");
+        let access = Access {
+            root: true,
+            image_store: true,
+            ..Access::default()
+        };
+        let mut plugin = plugin(access, false);
+        plugin.run.as_mut().unwrap().uses = vec![crate::plugin::UsedImage {
+            image: "ghcr.io/example/live:1".into(),
+            digest: Some(format!("sha256:{}", "1".repeat(64))),
+            span: crate::diag::Span::default(),
+        }];
+        let mut call = launch(&plugin, &root, &[]);
+        call.handoff = Some(Handoff::Pull {
+            reference: "ghcr.io/me/web@sha256:abc",
+            tag: Some("ghcr.io/me/web:latest"),
+        });
+        let said = script(Tool::Podman, &call, &host()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let at = |needle: &str| {
+            said.lines()
+                .position(|line| line.contains(needle))
+                .unwrap_or_else(|| panic!("{needle}: {said}"))
+        };
+        assert!(
+            at("'ghcr.io/example/live@sha256:") < at("'podman' 'tag'"),
             "{said}"
         );
     }
@@ -1825,5 +1917,30 @@ mod tests {
             "if [ -n \"$prior\" ]; then 'podman' tag \"$prior\" 'ghcr.io/me/web:latest' > /dev/null; else 'podman' untag 'localhost/web:latest' 'ghcr.io/me/web:latest' > /dev/null; fi"
         );
         assert_eq!(lines[lines.len() - 1], "exit $status");
+    }
+
+    #[test]
+    fn a_root_init_call_that_fails_to_start_gives_the_borrowed_tag_back() {
+        let root = repo("borrow-init");
+        let access = Access {
+            root: true,
+            ..Access::default()
+        };
+        let plugin = plugin(access, true);
+        let mut call = launch(&plugin, &root, &[]);
+        call.handoff = Some(Handoff::Pull {
+            reference: "ghcr.io/me/web@sha256:abc",
+            tag: Some("ghcr.io/me/web:latest"),
+        });
+        let said = script(Tool::Podman, &call, &host()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let started = said
+            .lines()
+            .find(|line| line.starts_with("'podman' 'run'"))
+            .unwrap_or_else(|| panic!("{said}"));
+        assert!(
+            started.ends_with("> /dev/null || { status=$?; if [ -n \"$prior\" ]; then 'podman' tag \"$prior\" 'ghcr.io/me/web:latest' > /dev/null; else 'podman' untag 'ghcr.io/me/web@sha256:abc' 'ghcr.io/me/web:latest' > /dev/null; fi; exit $status; }"),
+            "{started}"
+        );
     }
 }

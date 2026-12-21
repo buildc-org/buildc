@@ -206,8 +206,17 @@ const RUN: Node = Node::new("run", "The image that the plugin runs in and the ex
             .about("The command then runs inside the running container. A tool that talks to a system bus needs it.")
             .arg(Arg::None, BARE)
             .once(""),
+        Node::new("uses", "An image that the container needs beside the image that it runs.")
+            .about("The reference names its registry and a tag or a digest. `buildc.lock.kdl` records the digest of a tag. \
+                Before the container starts, buildc pulls that digest into the image store that the container sees, unless the store \
+                already holds it. The container then needs no network for the image. `{uses:<name>}` in `args` reads the pinned \
+                reference, where `<name>` is the last part of the repository path. A plugin that declares `uses` declares `image-store` in `access`. \
+                Each image that `run` uses needs a different last part. `uses` cannot name `{target-image}`.")
+            .example("\"ghcr.io/example/live:1\"")
+            .arg(Arg::Str, Say::new("`uses` needs an image reference", "no image given",
+                "`uses \"ghcr.io/example/live:1\"`")),
     ], Say::new("unknown node `{}` in `run`", "not part of the schema",
-        "`run` holds `image`, `exec`, `args` and `init`"));
+        "`run` holds `image`, `exec`, `args`, `init` and `uses`"));
 
 #[rustfmt::skip]
 const ACCESS: Node = Node::new("access", "What the container of the plugin gets.")
@@ -424,6 +433,16 @@ pub const PLUGIN: Node = Node::new("plugin",
             .example("\"plugin:other\"")
             .arg(Arg::Strs, Say::new("`requires` needs a capability name", "nothing named",
                 "`requires \"plugin:other\"`")),
+        Node::new("targets", "The capabilities that the plugin serves in a target image.")
+            .about("The target image is the image that a `from=\"builds\"` argument names. It must provide one of \
+                the capabilities before the plugin runs. A plugin refuses a target that provides \
+                none of them. A selection passes over a backend that refuses the target, and a \
+                call that only such backends serve is refused. A plugin without `targets` serves \
+                every target. A target image that carries no build record, such as a stock base \
+                image, is not checked.")
+            .example("\"lineage/fedora\"")
+            .arg(Arg::Strs, Say::new("`targets` needs a capability name", "nothing named",
+                "`targets \"lineage/fedora\"`, one name for each capability that the plugin serves")),
         Node::new("private", "Marks a child plugin that only its parent reaches.")
             .about("A selection node of the parent runs a private child as a backend. `buildc.kdl` \
                 cannot name it. A child without `private` may be named in `buildc.kdl`.")
@@ -566,37 +585,23 @@ fn read(
     }
 
     let requires = requires_of(nodes("requires"), &src, issues);
+    let targets = targets_of(nodes("targets"), &src, issues);
     let private = private_of(nodes("private").next(), top, &name, &src, issues);
 
-    let run = nodes("run").next().and_then(|run| {
-        let node = child(run, "image")?;
-        let image = string_arg(node)?;
-        if !referenced(image) {
-            issues.push(
-                Issue::new(
-                    format!("`{}` is not an image reference", image.escape_debug()),
-                    &src,
-                )
-                .at(node.name().span(), "not a tag or a digest")
-                .help("write `<name>:<tag>` or `<name>@sha256:<digest>`"),
-            );
-            return None;
-        }
-        Some(Run {
-            image: image.to_string(),
-            digest: None,
-            exec: child(run, "exec").and_then(string_arg).map(str::to_string),
-            args: child(run, "args")
-                .map(|node| string_args(node).into_iter().map(str::to_string).collect())
-                .unwrap_or_default(),
-            init: child(run, "init").is_some(),
-        })
-    });
+    let run = run_block(nodes("run").next(), &src, issues);
 
     let access = nodes("access")
         .next()
         .map(|node| access(node, &src, issues))
         .unwrap_or_default();
+    check_uses(
+        run.as_ref(),
+        nodes("run").next(),
+        &access,
+        &name,
+        &src,
+        issues,
+    );
     let privileged = nodes("access")
         .next()
         .and_then(|node| child(node, "privileged"));
@@ -655,6 +660,7 @@ fn read(
         licence: text_of("licence"),
         provides,
         requires,
+        targets,
         private,
         run,
         access,
@@ -788,6 +794,153 @@ fn requires_of<'a>(
     requires
 }
 
+fn run_block(node: Option<&KdlNode>, src: &Source, issues: &mut Issues) -> Option<Run> {
+    node.and_then(|run| {
+        let node = child(run, "image")?;
+        let image = string_arg(node)?;
+        if !referenced(image) {
+            issues.push(
+                Issue::new(
+                    format!("`{}` is not an image reference", image.escape_debug()),
+                    src,
+                )
+                .at(node.name().span(), "not a tag or a digest")
+                .help("write `<name>:<tag>` or `<name>@sha256:<digest>`"),
+            );
+            return None;
+        }
+        Some(Run {
+            image: image.to_string(),
+            digest: None,
+            exec: child(run, "exec").and_then(string_arg).map(str::to_string),
+            args: child(run, "args")
+                .map(|node| string_args(node).into_iter().map(str::to_string).collect())
+                .unwrap_or_default(),
+            init: child(run, "init").is_some(),
+            uses: kids(run)
+                .iter()
+                .filter(|node| node.name().value() == "uses")
+                .filter_map(|node| Some((string_arg(node)?, node.name().span().into())))
+                .map(|(image, span)| crate::plugin::UsedImage {
+                    image: image.to_string(),
+                    digest: None,
+                    span,
+                })
+                .collect(),
+        })
+    })
+}
+
+fn check_uses(
+    run: Option<&Run>,
+    node: Option<&KdlNode>,
+    access: &Access,
+    name: &str,
+    src: &Source,
+    issues: &mut Issues,
+) {
+    let (Some(run), Some(node)) = (run, node) else {
+        return;
+    };
+    for (index, used) in run.uses.iter().enumerate() {
+        let at = used.span;
+        let repository = used.image.split('@').next().unwrap_or(&used.image);
+        if used.image == TARGET_IMAGE {
+            issues.push(
+                Issue::new("`uses` cannot name `{target-image}`", src)
+                    .at(at, "not a fixed image")
+                    .help("`uses` names an image that the plugin needs beside the one that it runs, as `uses \"ghcr.io/example/live:1\"`"),
+            );
+        } else if !referenced(&used.image) {
+            issues.push(
+                Issue::new(
+                    format!("`{}` is not an image reference", used.image.escape_debug()),
+                    src,
+                )
+                .at(at, "not a tag or a digest")
+                .help("write `<registry>/<name>:<tag>` or `<registry>/<name>@sha256:<digest>`"),
+            );
+        } else if !crate::publish::has_domain(repository) {
+            // A root plugin pulls each used image with the user's registry login.
+            // A bare name would resolve through the search registries of the host instead of a registry that the plugin names.
+            issues.push(
+                Issue::new(
+                    format!("`{}` names no registry", used.image.escape_debug()),
+                    src,
+                )
+                .at(at, "no registry")
+                .help(format!("name the registry, as in `ghcr.io/{}`", used.image)),
+            );
+        }
+        if run
+            .uses
+            .iter()
+            .position(|other| other.name() == used.name())
+            != Some(index)
+        {
+            issues.push(
+                Issue::new(format!("plugin `{name}` uses two images named `{}`", used.name()), src)
+                    .at(at, "the same name twice")
+                    .help("`{uses:<name>}` reads the last part of the repository path. Each image that `run` uses needs a different last part."),
+            );
+        }
+    }
+    let at: Span = node.name().span().into();
+    for read in std::iter::once(&run.image)
+        .chain(&run.args)
+        .flat_map(|text| placeholders(text))
+    {
+        let Some(wanted) = read.strip_prefix(USES_PREFIX) else {
+            continue;
+        };
+        if !run.uses.iter().any(|used| used.name() == wanted) {
+            issues.push(
+                Issue::new(
+                    format!(
+                        "plugin `{name}` reads `{{{read}}}` and uses no image named `{wanted}`"
+                    ),
+                    src,
+                )
+                .at(at, "an unknown image")
+                .help(match run.uses.is_empty() {
+                    true => "`run` uses no image.".to_string(),
+                    false => format!(
+                        "The images that `run` uses are named {}.",
+                        crate::said(
+                            &run.uses
+                                .iter()
+                                .map(|used| format!("`{}`", used.name()))
+                                .collect::<Vec<_>>()
+                        )
+                    ),
+                }),
+            );
+        }
+    }
+    if !run.uses.is_empty() && !access.image_store {
+        issues.push(
+            Issue::new(format!("plugin `{name}` uses an image and declares no `image-store`"), src)
+                .at(at, "the container cannot see the image")
+                .help("buildc places each image that `run` uses in the image store. Declare `image-store` in `access`."),
+        );
+    }
+}
+
+fn targets_of<'a>(
+    nodes: impl Iterator<Item = &'a KdlNode>,
+    src: &Source,
+    issues: &mut Issues,
+) -> Vec<String> {
+    let mut targets = Vec::new();
+    for node in nodes {
+        for capability in string_args(node) {
+            crate::parse::check_capability(capability, node.name().span().into(), src, issues);
+            targets.push(capability.to_string());
+        }
+    }
+    targets
+}
+
 fn private_of(
     node: Option<&KdlNode>,
     top: bool,
@@ -910,6 +1063,8 @@ fn grouped_options(
 const COMMAND_NODES: [&str; 5] = ["description", "args", "command", "option", "group"];
 
 pub(crate) const INSTALL_ANSWERS: [&str; 3] = ["filesystem", "bootloader", "composefs"];
+
+pub(crate) const USES_PREFIX: &str = "uses:";
 
 pub(crate) const PROVIDED: [&str; 5] = [
     "target-image",
@@ -1218,7 +1373,9 @@ fn backends_fit(plugin: &Plugin, src: &Source, issues: &mut Issues) {
             .chain(&run.args)
             .flat_map(|text| placeholders(text))
         {
+            // Reading the backend's own plugin.kdl already refused a `{uses:<name>}` that names no used image.
             if !PROVIDED.contains(&name.as_str())
+                && !name.starts_with(USES_PREFIX)
                 && !child.options.iter().any(|option| option.name == name)
             {
                 issues.push(

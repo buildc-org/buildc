@@ -33,7 +33,10 @@ source: tests/golden/harness.rs
       "install": {
         "filesystem": "btrfs",
         "bootloader": "systemd",
-        "composefs": true
+        "composefs": true,
+        "generic_image": true,
+        "admin_group": "sudo",
+        "luks_initramfs": false
       },
       "base": {
         "path": "base-image/debian-forky-debian",
@@ -317,7 +320,10 @@ source: tests/golden/harness.rs
       "install": {
         "filesystem": "ext4",
         "bootloader": "grub2",
-        "composefs": true
+        "composefs": true,
+        "generic_image": true,
+        "admin_group": "sudo",
+        "luks_initramfs": false
       },
       "base": {
         "path": "base-image/debian-forky",
@@ -671,7 +677,10 @@ source: tests/golden/harness.rs
       "install": {
         "filesystem": "ext4",
         "bootloader": "grub2",
-        "composefs": true
+        "composefs": true,
+        "generic_image": true,
+        "admin_group": "sudo",
+        "luks_initramfs": false
       },
       "base": {
         "path": "base-image/ubuntu-26-04",

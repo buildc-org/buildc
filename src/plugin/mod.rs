@@ -20,6 +20,7 @@ pub struct Plugin {
     pub licence: Option<String>,
     pub provides: Vec<String>,
     pub requires: Vec<Requirement>,
+    pub targets: Vec<String>,
     pub private: bool,
     pub run: Option<Run>,
     pub access: Access,
@@ -43,24 +44,56 @@ impl Plugin {
             .flatten()
     }
 
+    fn held(&self) -> impl Iterator<Item = (&String, &Option<String>)> {
+        self.runs().flat_map(Run::held)
+    }
+
+    pub(crate) fn targets_listed(&self) -> String {
+        self.targets
+            .iter()
+            .map(|target| format!("`{target}`"))
+            .collect::<Vec<_>>()
+            .join(" or ")
+    }
+
+    pub(crate) fn serves_only(&self, target: &str) -> String {
+        let lacks = match self.targets.len() {
+            1 => "does not provide it",
+            _ => "provides none of them",
+        };
+        format!(
+            "serves only a target that provides {}. `{target}` {lacks}",
+            self.targets_listed()
+        )
+    }
+
     pub fn images(&self) -> Vec<String> {
-        self.runs()
-            .filter(|run| run.image != crate::parse::plugin::TARGET_IMAGE)
-            .filter_map(Run::pinned)
+        self.held()
+            .filter_map(|(image, digest)| pinned(image, digest.as_deref()))
             .collect()
     }
 
     pub fn locked_images(&self) -> Vec<(String, Option<String>)> {
-        self.runs()
-            .filter(|run| run.image != crate::parse::plugin::TARGET_IMAGE)
-            .map(|run| (run.image.clone(), run.digest.clone()))
+        self.held()
+            .map(|(image, digest)| (image.clone(), digest.clone()))
             .collect()
     }
 
     pub fn pin(&mut self, images: &[(String, Option<String>)]) {
+        let digest_of = |image: &str| {
+            images
+                .iter()
+                .find(|(held, _)| held == image)
+                .map(|(_, digest)| digest.clone())
+        };
         for run in self.runs_mut() {
-            if let Some((_, digest)) = images.iter().find(|(image, _)| *image == run.image) {
-                run.digest.clone_from(digest);
+            if let Some(digest) = digest_of(&run.image) {
+                run.digest = digest;
+            }
+            for used in &mut run.uses {
+                if let Some(digest) = digest_of(&used.image) {
+                    used.digest = digest;
+                }
             }
         }
     }
@@ -162,7 +195,7 @@ impl Plugin {
     }
 
     pub fn tagged(&self) -> bool {
-        self.runs().any(Run::tagged)
+        self.held().any(|(image, _)| !digested(image))
     }
 
     pub fn access_entries(&self) -> Vec<String> {
@@ -423,22 +456,60 @@ pub struct Run {
     pub exec: Option<String>,
     pub args: Vec<String>,
     pub init: bool,
+    pub uses: Vec<UsedImage>,
 }
 
-impl Run {
-    fn tagged(&self) -> bool {
-        self.image != crate::parse::plugin::TARGET_IMAGE && !self.image.contains("@sha256:")
+pub struct UsedImage {
+    pub image: String,
+    pub digest: Option<String>,
+    pub span: crate::diag::Span,
+}
+
+impl UsedImage {
+    pub fn name(&self) -> &str {
+        let repository = untagged(self.image.split('@').next().unwrap_or(&self.image));
+        repository.rsplit('/').next().unwrap_or(repository)
     }
 
     pub fn pinned(&self) -> Option<String> {
-        match self.tagged() {
-            false => Some(self.image.clone()),
-            true => self
-                .digest
-                .as_ref()
-                .map(|digest| format!("{}@{digest}", untagged(&self.image))),
-        }
+        pinned(&self.image, self.digest.as_deref())
     }
+
+    pub(crate) fn locked(&self, plugin: &str) -> Result<String, String> {
+        self.pinned().ok_or_else(|| {
+            format!(
+                "plugin `{plugin}` uses `{}` by its tag and buildc.lock.kdl records no digest for it; `buildc generate` records the digest",
+                self.image
+            )
+        })
+    }
+}
+
+impl Run {
+    fn held(&self) -> impl Iterator<Item = (&String, &Option<String>)> {
+        std::iter::once((&self.image, &self.digest))
+            .chain(self.uses.iter().map(|used| (&used.image, &used.digest)))
+            .filter(|(image, _)| *image != crate::parse::plugin::TARGET_IMAGE)
+    }
+
+    pub(crate) fn tagged(&self) -> bool {
+        self.image != crate::parse::plugin::TARGET_IMAGE && !digested(&self.image)
+    }
+
+    pub fn pinned(&self) -> Option<String> {
+        pinned(&self.image, self.digest.as_deref())
+    }
+}
+
+fn pinned(image: &str, digest: Option<&str>) -> Option<String> {
+    match image == crate::parse::plugin::TARGET_IMAGE || digested(image) {
+        true => Some(image.to_string()),
+        false => digest.map(|digest| format!("{}@{digest}", untagged(image))),
+    }
+}
+
+pub(crate) fn digested(image: &str) -> bool {
+    image.contains("@sha256:")
 }
 
 fn untagged(image: &str) -> &str {
@@ -493,22 +564,32 @@ pub fn resolve(plugin: &mut Plugin) -> Vec<String> {
 }
 
 pub fn resolve_unlocked(plugin: &mut Plugin) -> Vec<String> {
-    resolve_where(plugin, |run| run.digest.is_none())
+    resolve_where(plugin, Option::is_none)
 }
 
-fn resolve_where(plugin: &mut Plugin, moves: impl Fn(&Run) -> bool) -> Vec<String> {
+fn resolve_where(plugin: &mut Plugin, moves: impl Fn(&Option<String>) -> bool) -> Vec<String> {
     let mut out = Vec::new();
-    for run in plugin.runs_mut().filter(|run| run.tagged() && moves(run)) {
-        match (resolved(&run.image), &run.digest) {
-            (Ok(digest), _) => run.digest = Some(digest),
-            (Err(why), Some(kept)) => out.push(format!(
-                "`{}` keeps {kept} because its tag could not be resolved: {why}",
-                run.image
-            )),
-            (Err(why), None) => out.push(format!(
-                "`{}` could not be resolved and buildc.lock.kdl records no digest for it: {why}",
-                run.image
-            )),
+    for run in plugin.runs_mut() {
+        let starts = run.tagged().then_some((&run.image, &mut run.digest));
+        let uses = run
+            .uses
+            .iter_mut()
+            .filter(|used| !digested(&used.image))
+            .map(|used| (&used.image, &mut used.digest));
+        for (image, digest) in starts
+            .into_iter()
+            .chain(uses)
+            .filter(|(_, digest)| moves(digest))
+        {
+            match (resolved(image), &digest) {
+                (Ok(found), _) => *digest = Some(found),
+                (Err(why), Some(kept)) => out.push(format!(
+                    "`{image}` keeps {kept} because its tag could not be resolved: {why}"
+                )),
+                (Err(why), None) => out.push(format!(
+                    "`{image}` could not be resolved and buildc.lock.kdl records no digest for it: {why}"
+                )),
+            }
         }
     }
     out
@@ -601,8 +682,8 @@ impl Enabled {
                     .any(|held| held.name == child.name)
             }))
             .filter_map(|plugin| plugin.run.as_ref())
-            .filter(|run| run.image != crate::parse::plugin::TARGET_IMAGE)
-            .map(|run| (run.image.clone(), run.digest.clone()))
+            .flat_map(Run::held)
+            .map(|(image, digest)| (image.clone(), digest.clone()))
             .collect()
     }
 
@@ -758,8 +839,8 @@ pub fn enable(
                 }
             }
             let locked = libraries.lock().plugin(library.as_deref(), &want.name);
-            for run in plugin.runs_mut() {
-                run.digest = locked.and_then(|held| held.digest(&run.image));
+            if let Some(held) = locked {
+                plugin.pin(&held.images);
             }
             let foreign = attach(&mut plugin, library.as_deref(), want, libraries, schema_version, src, issues);
             let active = narrow(&mut plugin, want, &foreign, src, issues);
@@ -1102,9 +1183,8 @@ fn attach(
         else {
             continue;
         };
-        let locked = libraries.lock().plugin(from.as_deref(), &path);
-        for run in child.runs_mut() {
-            run.digest = locked.and_then(|held| held.digest(&run.image));
+        if let Some(locked) = libraries.lock().plugin(from.as_deref(), &path) {
+            child.pin(&locked.images);
         }
         plugin.children.push(child);
         foreign.push(ForeignBackend {
@@ -1267,24 +1347,32 @@ pub(crate) fn backends_by_option(
             .children
             .iter()
             .filter(|child| serves(child))
-            .map(
-                |child| match foreign.iter().find(|held| held.name == child.name) {
-                    Some(held) => format!(
-                        "`{}` ({})",
-                        child.name,
-                        held.library.as_deref().unwrap_or(libraries.own_library())
-                    ),
-                    None => format!("`{}`", child.name),
-                },
-            )
+            .map(|child| {
+                let from = foreign
+                    .iter()
+                    .find(|held| held.name == child.name)
+                    .map(|held| held.library.as_deref().unwrap_or(libraries.own_library()));
+                labelled(child, from)
+            })
             .chain(
                 others
                     .iter()
                     .filter(|(_, child)| serves(child))
-                    .map(|(from, child)| format!("`{}` ({from})", child.name)),
+                    .map(|(from, child)| labelled(child, Some(from))),
             )
             .collect();
         out.push((option.to_string(), found));
+    }
+    out
+}
+
+fn labelled(child: &Plugin, library: Option<&str>) -> String {
+    let mut out = format!("`{}`", child.name);
+    if let Some(library) = library {
+        out.push_str(&format!(" ({library})"));
+    }
+    if !child.targets.is_empty() {
+        out.push_str(&format!(" for {}", child.targets_listed()));
     }
     out
 }
@@ -1524,6 +1612,7 @@ pub(crate) fn probe(access: Access, init: bool) -> Plugin {
         licence: None,
         provides: Vec::new(),
         requires: Vec::new(),
+        targets: Vec::new(),
         private: false,
         run: Some(Run {
             image: "registry.fedoraproject.org/fedora:44".into(),
@@ -1531,6 +1620,7 @@ pub(crate) fn probe(access: Access, init: bool) -> Plugin {
             exec: Some("/bin/sh".into()),
             args: Vec::new(),
             init,
+            uses: Vec::new(),
         }),
         access,
         hooks: Vec::new(),
@@ -1543,6 +1633,54 @@ pub(crate) fn probe(access: Access, init: bool) -> Plugin {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_backend_is_named_with_its_library_and_the_targets_it_serves() {
+        let mut child = super::probe(super::Access::default(), false);
+        child.name = "bootc".into();
+        assert_eq!(super::labelled(&child, None), "`bootc`");
+        child.name = "image-builder".into();
+        child.targets = vec!["lineage/fedora".into()];
+        assert_eq!(
+            super::labelled(&child, None),
+            "`image-builder` for `lineage/fedora`"
+        );
+        child.name = "bootc-anywhere".into();
+        child.targets = vec!["lineage/fedora".into(), "lineage/debian".into()];
+        assert_eq!(
+            super::labelled(&child, Some("contrib")),
+            "`bootc-anywhere` (contrib) for `lineage/fedora` or `lineage/debian`"
+        );
+    }
+
+    #[test]
+    fn a_used_image_is_locked_and_pinned_with_the_image_that_the_run_starts() {
+        let mut plugin = super::probe(super::Access::default(), false);
+        plugin.run.as_mut().unwrap().image = "ghcr.io/example/tool:1".into();
+        plugin.run.as_mut().unwrap().digest = None;
+        plugin.run.as_mut().unwrap().uses = vec![super::UsedImage {
+            image: "ghcr.io/example/live:2".into(),
+            digest: None,
+            span: crate::diag::Span::default(),
+        }];
+        assert!(plugin.tagged());
+        let locked = plugin.locked_images();
+        assert_eq!(
+            locked,
+            [
+                ("ghcr.io/example/tool:1".to_string(), None),
+                ("ghcr.io/example/live:2".to_string(), None)
+            ]
+        );
+        let digest = Some(format!("sha256:{}", "2".repeat(64)));
+        plugin.pin(&[("ghcr.io/example/live:2".to_string(), digest.clone())]);
+        assert_eq!(plugin.run.as_ref().unwrap().uses[0].digest, digest);
+        assert_eq!(plugin.run.as_ref().unwrap().uses[0].name(), "live");
+        assert_eq!(
+            plugin.images(),
+            [format!("ghcr.io/example/live@sha256:{}", "2".repeat(64))]
+        );
+    }
+
     #[test]
     fn a_parent_lock_entry_holds_its_own_images_and_never_a_foreign_backend_image() {
         let with_image = |name: &str, image: &str| {
@@ -1932,6 +2070,93 @@ mod tests {
             run(&locked),
             Some(format!("registry.fedoraproject.org/fedora@{digest}"))
         );
+    }
+
+    #[test]
+    fn a_used_image_takes_its_digest_from_the_lock_and_its_plugin_entry_records_it() {
+        let root = std::env::temp_dir().join(format!("buildc-plugin-uses-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        crate::init::put(
+            &root.join("buildc.kdl"),
+            "schema-version 1\nplugins {\n    disk\n}\n",
+        )
+        .unwrap();
+        crate::init::put(
+            &root.join("plugins/disk/plugin.kdl"),
+            "schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
+             run {\n    image \"registry.fedoraproject.org/fedora:44\"\n    uses \"ghcr.io/example/live:1\"\n}\n\
+             access {\n    image-store\n}\n",
+        )
+        .unwrap();
+        let run_digest = format!("sha256:{}", "1".repeat(64));
+        let used_digest = format!("sha256:{}", "2".repeat(64));
+        crate::init::put(
+            &root.join("buildc.lock.kdl"),
+            &format!(
+                "plugin \"disk\" {{\n    image \"registry.fedoraproject.org/fedora:44\" digest=\"{run_digest}\"\n    \
+                 image \"ghcr.io/example/live:1\" digest=\"{used_digest}\"\n}}\n"
+            ),
+        )
+        .unwrap();
+        let (list, issues) = crate::model::image::List::load(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(issues.is_empty(), "{}", issues.plain());
+        let enabled = &list.plugins[0];
+        let used = &enabled.plugin.run.as_ref().unwrap().uses[0];
+        assert_eq!(used.digest, Some(used_digest.clone()));
+        assert_eq!(
+            enabled.own_images(),
+            [
+                (
+                    "registry.fedoraproject.org/fedora:44".to_string(),
+                    Some(run_digest)
+                ),
+                ("ghcr.io/example/live:1".to_string(), Some(used_digest)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tagged_used_image_takes_the_digest_that_skopeo_resolves_and_a_pinned_one_is_never_asked() {
+        let dir = std::env::temp_dir().join(format!("buildc-resolve-uses-{}", std::process::id()));
+        let log = dir.join("skopeo.log");
+        let digest = format!("sha256:{}", "4".repeat(64));
+        super::stand_in(
+            &dir.join("bin"),
+            "skopeo",
+            &format!("echo \"$@\" >> '{}'\necho {digest}", log.display()),
+        );
+        let mut plugin = super::probe(super::Access::default(), false);
+        let pinned = format!("ghcr.io/example/kept@sha256:{}", "5".repeat(64));
+        // The run image holds a digest. resolve_unlocked then asks skopeo about the tagged used image alone.
+        plugin.run.as_mut().unwrap().digest = Some(digest.clone());
+        plugin.run.as_mut().unwrap().uses = vec![
+            super::UsedImage {
+                image: "ghcr.io/example/live:1".into(),
+                digest: None,
+                span: crate::diag::Span::default(),
+            },
+            super::UsedImage {
+                image: pinned.clone(),
+                digest: None,
+                span: crate::diag::Span::default(),
+            },
+        ];
+        let system = std::env::var("PATH").unwrap_or_default();
+        std::env::set_var("PATH", format!("{}:{system}", dir.join("bin").display()));
+        let said = super::resolve_unlocked(&mut plugin);
+        std::env::set_var("PATH", system);
+        let calls = std::fs::read_to_string(&log).unwrap_or_default();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(said, Vec::<String>::new());
+        assert_eq!(
+            calls,
+            "inspect --format {{.Digest}} docker://ghcr.io/example/live:1\n"
+        );
+        let uses = &plugin.run.as_ref().unwrap().uses;
+        assert_eq!(uses[0].digest, Some(digest));
+        assert_eq!(uses[1].digest, None);
+        assert_eq!(uses[1].pinned(), Some(pinned));
     }
 
     #[test]

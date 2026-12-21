@@ -21,6 +21,7 @@ licence "Apache-2.0"
 | [`licence`](#licence) (optional) | *string* | The licence of the plugin, as an SPDX expression. |
 | [`provides`](#provides) (optional,&nbsp;repeatable) | *list of strings* | Capabilities that the plugin provides to every image of the repository. |
 | [`requires`](#requires) (optional,&nbsp;repeatable) | *list of strings* | Capabilities of other plugins that this plugin needs. |
+| [`targets`](#targets) (optional,&nbsp;repeatable) | *list of strings* | The capabilities that the plugin serves in a target image. |
 | [`private`](#private) (optional) |  | Marks a child plugin that only its parent reaches. |
 | [`option`](#option) (optional,&nbsp;unique) | *string*, then optionally {&nbsp;[fields](#option-fields)&nbsp;} | One value that `buildc.kdl` can set on the plugin. |
 | [`group`](#group) (optional,&nbsp;repeatable) | *string*, then optionally {&nbsp;[fields](#group-fields)&nbsp;} | Options that the command form and `--help` show under one heading. |
@@ -102,6 +103,18 @@ Each name starts with `plugin:`. `buildc check` refuses the plugin while no enab
 
 ```kdl
 requires "plugin:other"
+```
+
+Accepts: *list of strings*
+
+<a id="targets"></a>
+
+## `targets` (optional, repeatable)
+
+The target image is the image that a `from="builds"` argument names. It must provide one of the capabilities before the plugin runs. A plugin refuses a target that provides none of them. A selection passes over a backend that refuses the target, and a call that only such backends serve is refused. A plugin without `targets` serves every target. A target image that carries no build record, such as a stock base image, is not checked.
+
+```kdl
+targets "lineage/fedora"
 ```
 
 Accepts: *list of strings*
@@ -241,6 +254,7 @@ Accepts: {&nbsp;[fields](#run-fields)&nbsp;}
 | [`exec`](#run-exec) (optional) | *string* | The executable that the hooks and the commands run. |
 | [`args`](#run-args) (optional) | *list of strings* | The arguments that the executable takes. |
 | [`init`](#run-init) (optional) |  | Starts the container with systemd as PID 1. |
+| [`uses`](#run-uses) (optional,&nbsp;repeatable) | *string* | An image that the container needs beside the image that it runs. |
 
 <a id="run-image"></a>
 
@@ -295,6 +309,20 @@ run {
     init
 }
 ```
+
+<a id="run-uses"></a>
+
+### `uses` (optional, repeatable)
+
+The reference names its registry and a tag or a digest. `buildc.lock.kdl` records the digest of a tag. Before the container starts, buildc pulls that digest into the image store that the container sees, unless the store already holds it. The container then needs no network for the image. `{uses:<name>}` in `args` reads the pinned reference, where `<name>` is the last part of the repository path. A plugin that declares `uses` declares `image-store` in `access`. Each image that `run` uses needs a different last part. `uses` cannot name `{target-image}`.
+
+```kdl
+run {
+    uses "ghcr.io/example/live:1"
+}
+```
+
+Accepts: *string*
 
 <a id="access"></a>
 

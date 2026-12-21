@@ -32,6 +32,8 @@ If the image sits under the registry that the plugin's repository declares and n
 
 `buildc add plugin` resolves a tag to a digest and records it in `buildc.lock.kdl`. Runs use that digest until `buildc update plugin <name>` resolves the tag again.
 
+A container that needs another image beside the one it runs names it with `uses` in `run`, as `uses "ghcr.io/example/live:1"`. The lock records its digest the same way. Before the container starts, buildc pulls that digest into the image store that the container sees. If the store already holds the digest, then nothing is pulled. The container then needs no network for the image. `{uses:live}` in `args` reads the pinned reference, where `live` is the last part of the repository path. A plugin that declares `uses` also declares `image-store`.
+
 While you develop in the repository's own `plugins/` folder, build the image locally and leave it unpushed. It keeps its `localhost/` name. buildc reads its digest from the local image store.
 
 Here is a manifest for a plugin that writes a greeting:
@@ -294,6 +296,8 @@ commands {
 An option that a selection node reads lists no `choices`. Its value names a child. buildc looks for that child in the plugin's own folder, then in the other libraries the repository enables under the same path. So another library can offer a backend, as `plugins/disk/bootc-anywhere` in a community library does for `disk`.
 
 A backend resolves its library as a component path does. If one library holds it, that library serves it. If several do, the default library serves it. Otherwise `library="<name>"` on the setting names the library, as `iso "bootc-anywhere" library="contrib"`.
+
+A plugin that serves only some images declares `targets` with the capabilities that the target image must provide, as `targets "lineage/fedora"`. The target image is the image that a `from="builds"` argument names. Its capabilities come from `plan.json` for a build and from the build record for an image reference. A plugin refuses a target that provides none of its targets. A backend declares `targets` the same way. A selection passes over a backend that refuses the target. If no other node serves the call, then buildc refuses the call and names the backends that serve that target. An image reference with no build record is not checked. The command form offers only the backends that serve the chosen build. `--help`, `why` and `add plugin` name each backend with the targets that it serves.
 
 A selection node with no property serves every call of its command. A node whose option holds no value serves no call. The first node in declaration order that serves a call runs. An optional command option can therefore pick a backend for one call and override the nodes below it. For example, `build qcow2 --builder=image-builder` runs `image-builder`, and `build qcow2` runs what `qcow2` names:
 

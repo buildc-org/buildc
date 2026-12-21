@@ -259,6 +259,12 @@ pub fn sections(
         early_measured,
         &super::measure::record(image, !early_measured),
         super::recipe::answers(image),
+        super::recipe::luks_initramfs(image),
+        &image
+            .recorded_capabilities()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(" "),
     );
     let validate = String::new();
 
@@ -291,12 +297,18 @@ pub fn section(image: &Image, root: &Path, audit_enforce: bool, collection: &Col
         .join("\n")
 }
 
+/// The install answers and the capability set sit literally in this layer.
+/// The generated directory then reproduces these fields of the build record on its own.
+/// Each value lands unescaped inside double quotes of the shell line.
+/// A value must hold no `"`, `$`, `` ` `` or `\`.
 fn record_layer(
     audit_enforce: bool,
     bootc: bool,
     early: bool,
     measure: &str,
     install: Option<(super::recipe::Settled, String)>,
+    luks_initramfs: bool,
+    capabilities: &str,
 ) -> String {
     let mut out = String::from(
         "COPY --from=ctx /generated/plan.json /usr/share/buildc/manifest.json\n\n\
@@ -341,7 +353,7 @@ fn record_layer(
          BASE_VERIFIED_ATTESTATION=\"${{BASE_VERIFIED_ATTESTATION}}\" \\\n    \
          SOURCE_COMMIT=\"${{SOURCE_COMMIT}}\" SOURCE_CLEAN=\"${{SOURCE_CLEAN}}\" \\\n    \
          GENERATED_ROOT=\"${{GENERATED_ROOT}}\" BUILD_BACKEND=\"${{BUILD_BACKEND}}\" \\\n    \
-         PUBLISHED=\"${{PUBLISHED}}\" \\\n    \
+         PUBLISHED=\"${{PUBLISHED}}\" CAPABILITIES=\"{capabilities}\" \\\n    \
          COMPONENT_HASHES=\"${{COMPONENT_HASHES}}\" \\\n    \
          ASSET_RESOLUTIONS=\"${{ASSET_RESOLUTIONS}}\" BUILDC_VERSION=\"${{BUILDC_VERSION}}\" "
     );
@@ -354,8 +366,9 @@ fn record_layer(
     if let Some((settled, bootloader)) = install {
         let _ = write!(
             out,
-            "\\\n    INSTALL_FILESYSTEM=\"{}\" INSTALL_BOOTLOADER=\"{}\" INSTALL_COMPOSEFS=\"{}\" ",
-            settled.filesystem, bootloader, settled.composefs
+            "\\\n    INSTALL_FILESYSTEM=\"{}\" INSTALL_BOOTLOADER=\"{}\" INSTALL_COMPOSEFS=\"{}\" \\\n    \
+             INSTALL_GENERIC_IMAGE=\"{}\" INSTALL_ADMIN_GROUP=\"{}\" INSTALL_LUKS_INITRAMFS=\"{}\" ",
+            settled.filesystem, bootloader, settled.composefs, settled.generic, settled.admin, luks_initramfs
         );
     }
     out.push_str(

@@ -8,9 +8,9 @@ pub const UKI_FILESYSTEM: &str = "btrfs";
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct Settled {
     pub(crate) composefs: bool,
-    generic: bool,
+    pub(crate) generic: bool,
     pub(crate) filesystem: String,
-    admin: String,
+    pub(crate) admin: String,
 }
 
 pub fn told<'a>(
@@ -56,6 +56,14 @@ pub(crate) fn settle(
         admin: told(|l| &l.admin_group)?,
     };
     Some((settled, bootloader))
+}
+
+pub(crate) fn luks_initramfs(image: &Image) -> bool {
+    crate::emit::plan::provides(
+        image,
+        &image.entries.iter().collect::<Vec<_>>(),
+        LUKS_INITRAMFS,
+    )
 }
 
 pub(crate) fn answers(image: &Image) -> Option<(Settled, String)> {

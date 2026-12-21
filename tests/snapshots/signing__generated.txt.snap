@@ -396,7 +396,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
     BASE_VERIFIED_ATTESTATION="${BASE_VERIFIED_ATTESTATION}" \
     SOURCE_COMMIT="${SOURCE_COMMIT}" SOURCE_CLEAN="${SOURCE_CLEAN}" \
     GENERATED_ROOT="${GENERATED_ROOT}" BUILD_BACKEND="${BUILD_BACKEND}" \
-    PUBLISHED="${PUBLISHED}" \
+    PUBLISHED="${PUBLISHED}" CAPABILITIES="base-image bootc fedora initramfs-generation kernel-devel kernel-devel-helpers rechunking rpm secureboot-key" \
     COMPONENT_HASHES="${COMPONENT_HASHES}" \
     ASSET_RESOLUTIONS="${ASSET_RESOLUTIONS}" BUILDC_VERSION="${BUILDC_VERSION}" \
     IMAGE_ID="${IMAGE_ID}" IMAGE_VERSION="${IMAGE_VERSION}" bash /ctx/lib/build-record.sh
@@ -730,6 +730,6 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "c17a42e809f6107845e7b61783c6881f96375de1c50724a5bd598a2913002e5f",
+  "root": "9cfb4c51f56c8b9024bd08eb1cf37d65c23db07a5142a720284aa62a71613e38",
   "files": 19
 }

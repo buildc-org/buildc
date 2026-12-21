@@ -72,10 +72,11 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
     BASE_VERIFIED_ATTESTATION="${BASE_VERIFIED_ATTESTATION}" \
     SOURCE_COMMIT="${SOURCE_COMMIT}" SOURCE_CLEAN="${SOURCE_CLEAN}" \
     GENERATED_ROOT="${GENERATED_ROOT}" BUILD_BACKEND="${BUILD_BACKEND}" \
-    PUBLISHED="${PUBLISHED}" \
+    PUBLISHED="${PUBLISHED}" CAPABILITIES="base-image bootc bootupctl build-environment build-environment/enablerepo build-environment/package-groups crun fedora initramfs-generation luks-initramfs podman rechunking rpm selinux-policy ssh" \
     COMPONENT_HASHES="${COMPONENT_HASHES}" \
     ASSET_RESOLUTIONS="${ASSET_RESOLUTIONS}" BUILDC_VERSION="${BUILDC_VERSION}" \
     INSTALL_FILESYSTEM="xfs" INSTALL_BOOTLOADER="grub2" INSTALL_COMPOSEFS="false" \
+    INSTALL_GENERIC_IMAGE="false" INSTALL_ADMIN_GROUP="wheel" INSTALL_LUKS_INITRAMFS="true" \
     IMAGE_ID="${IMAGE_ID}" IMAGE_VERSION="${IMAGE_VERSION}" bash /ctx/lib/build-record.sh
 
 RUN --mount=type=tmpfs,target=/run --network=none bootc container lint

@@ -33,7 +33,10 @@ source: tests/golden/harness.rs
       "install": {
         "filesystem": "ext4",
         "bootloader": "grub2",
-        "composefs": true
+        "composefs": true,
+        "generic_image": true,
+        "admin_group": "sudo",
+        "luks_initramfs": true
       },
       "base": {
         "path": "base-image/debian-forky",

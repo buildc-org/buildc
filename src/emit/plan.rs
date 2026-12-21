@@ -93,6 +93,12 @@ fn image(root: &Path, list: &List, image: &Image, resolved: &Resolved) -> Json {
                     ("filesystem", Json::string(&settled.filesystem)),
                     ("bootloader", Json::string(&bootloader)),
                     ("composefs", Json::Bool(settled.composefs)),
+                    ("generic_image", Json::Bool(settled.generic)),
+                    ("admin_group", Json::string(&settled.admin)),
+                    (
+                        "luks_initramfs",
+                        Json::Bool(crate::emit::recipe::luks_initramfs(image)),
+                    ),
                 ]),
             },
         ),
@@ -140,15 +146,7 @@ fn image(root: &Path, list: &List, image: &Image, resolved: &Resolved) -> Json {
                 ]),
             },
         ),
-        (
-            "capabilities",
-            Json::strings(
-                image
-                    .capabilities()
-                    .map(str::to_string)
-                    .collect::<std::collections::BTreeSet<String>>(),
-            ),
-        ),
+        ("capabilities", Json::strings(image.recorded_capabilities())),
         (
             "targets",
             Json::array(

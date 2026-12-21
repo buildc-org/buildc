@@ -78,7 +78,10 @@ source: tests/golden/harness.rs
       "install": {
         "filesystem": "xfs",
         "bootloader": "grub2",
-        "composefs": false
+        "composefs": false,
+        "generic_image": false,
+        "admin_group": "wheel",
+        "luks_initramfs": true
       },
       "base": {
         "path": "base-image/fedora",

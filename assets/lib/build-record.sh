@@ -81,9 +81,20 @@ install=null
 if [ -n "${INSTALL_FILESYSTEM:-}" ]; then
     composefs=false
     [ "${INSTALL_COMPOSEFS:-}" = "true" ] && composefs=true
-    install="$(printf '{"filesystem": %s, "bootloader": %s, "composefs": %s}' \
-        "$(json_string "$INSTALL_FILESYSTEM")" "$(json_string "${INSTALL_BOOTLOADER:-}")" "$composefs")"
+    generic=false
+    [ "${INSTALL_GENERIC_IMAGE:-}" = "true" ] && generic=true
+    luks=false
+    [ "${INSTALL_LUKS_INITRAMFS:-}" = "true" ] && luks=true
+    install="$(printf '{"filesystem": %s, "bootloader": %s, "composefs": %s, "generic_image": %s, "admin_group": %s, "luks_initramfs": %s}' \
+        "$(json_string "$INSTALL_FILESYSTEM")" "$(json_string "${INSTALL_BOOTLOADER:-}")" "$composefs" \
+        "$generic" "$(json_string "${INSTALL_ADMIN_GROUP:-}")" "$luks")"
 fi
+
+capabilities=""
+read -ra declared <<< "${CAPABILITIES:-}"
+for capability in "${declared[@]}"; do
+    capabilities="${capabilities:+${capabilities}, }$(json_string "$capability")"
+done
 
 source_clean=null
 case "${SOURCE_CLEAN:-}" in
@@ -117,6 +128,7 @@ text="$(
     printf '  "generated": %s,\n' "$(optional "${GENERATED_ROOT:-}")"
     printf '  "published": %s,\n' "$(optional "${PUBLISHED:-}")"
     printf '  "install": %s,\n' "$install"
+    printf '  "capabilities": [%s],\n' "$capabilities"
     printf '  "base": %s,\n' "$base"
     printf '  "components": [%s],\n' "$components"
     printf '  "assets": [%s],\n' "$assets"

@@ -391,7 +391,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
     BASE_VERIFIED_ATTESTATION="${BASE_VERIFIED_ATTESTATION}" \
     SOURCE_COMMIT="${SOURCE_COMMIT}" SOURCE_CLEAN="${SOURCE_CLEAN}" \
     GENERATED_ROOT="${GENERATED_ROOT}" BUILD_BACKEND="${BUILD_BACKEND}" \
-    PUBLISHED="${PUBLISHED}" \
+    PUBLISHED="${PUBLISHED}" CAPABILITIES="base-image bootc fedora hello rechunking rpm" \
     COMPONENT_HASHES="${COMPONENT_HASHES}" \
     ASSET_RESOLUTIONS="${ASSET_RESOLUTIONS}" BUILDC_VERSION="${BUILDC_VERSION}" AUDIT_ENFORCE="${AUDIT_ENFORCE}" \
     IMAGE_ID="${IMAGE_ID}" IMAGE_VERSION="${IMAGE_VERSION}" bash /ctx/lib/build-record.sh
@@ -684,7 +684,7 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "dae67be92d16525bb3e9aab05b07995511a8535bd24e9c89fd53ec2074ffab3f",
+  "root": "6ccb65b3412c8da1b4f0c0008c115c4ab233083af8cb307d96d68792e2392e79",
   "files": 20
 }
 ==== generated/enforced/components/one/hello/repo.sh

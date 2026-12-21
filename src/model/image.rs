@@ -525,6 +525,10 @@ impl Image {
             .chain(self.plugin_capabilities.iter().map(String::as_str))
     }
 
+    pub fn recorded_capabilities(&self) -> std::collections::BTreeSet<&str> {
+        self.capabilities().collect()
+    }
+
     pub fn provides(&self, capability: &str) -> bool {
         self.capabilities()
             .any(|name| crate::resolve::meets(name, capability))

@@ -388,7 +388,7 @@ RUN --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
     BASE_VERIFIED_ATTESTATION="${BASE_VERIFIED_ATTESTATION}" \
     SOURCE_COMMIT="${SOURCE_COMMIT}" SOURCE_CLEAN="${SOURCE_CLEAN}" \
     GENERATED_ROOT="${GENERATED_ROOT}" BUILD_BACKEND="${BUILD_BACKEND}" \
-    PUBLISHED="${PUBLISHED}" \
+    PUBLISHED="${PUBLISHED}" CAPABILITIES="base-image build-environment build-environment/enablerepo build-environment/package-groups fedora rpm" \
     COMPONENT_HASHES="${COMPONENT_HASHES}" \
     ASSET_RESOLUTIONS="${ASSET_RESOLUTIONS}" BUILDC_VERSION="${BUILDC_VERSION}" \
     IMAGE_ID="${IMAGE_ID}" IMAGE_VERSION="${IMAGE_VERSION}" bash /ctx/lib/build-record.sh
@@ -687,7 +687,7 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "6bc60700f8b7ca4f6bd816343900a9d6e7408d28d6f7998eb8d7faa02fe5a9ac",
+  "root": "d3ec7e3705308b28c9082f30ef59b523565040d190c814a8fe5adef495d9a8df",
   "files": 20
 }
 ==== generated/edited-copy/components/fedora-family/lib/packages.helper.sh

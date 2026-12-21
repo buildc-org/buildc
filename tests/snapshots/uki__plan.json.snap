@@ -33,7 +33,10 @@ source: tests/golden/harness.rs
       "install": {
         "filesystem": "btrfs",
         "bootloader": "systemd",
-        "composefs": true
+        "composefs": true,
+        "generic_image": true,
+        "admin_group": "wheel",
+        "luks_initramfs": true
       },
       "base": {
         "path": "base-image/fedora-bootc-44",
@@ -219,7 +222,10 @@ source: tests/golden/harness.rs
       "install": {
         "filesystem": "btrfs",
         "bootloader": "systemd",
-        "composefs": true
+        "composefs": true,
+        "generic_image": true,
+        "admin_group": "wheel",
+        "luks_initramfs": true
       },
       "base": {
         "path": "base-image/fedora-bootc-44",

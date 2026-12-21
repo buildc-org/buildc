@@ -217,9 +217,25 @@ fn record(env: &dyn Fn(&str) -> Option<String>) -> Json {
                         "composefs",
                         Json::Bool(env("INSTALL_COMPOSEFS").as_deref() == Some("true")),
                     ),
+                    (
+                        "generic_image",
+                        Json::Bool(env("INSTALL_GENERIC_IMAGE").as_deref() == Some("true")),
+                    ),
+                    (
+                        "admin_group",
+                        Json::string(env("INSTALL_ADMIN_GROUP").unwrap_or_default()),
+                    ),
+                    (
+                        "luks_initramfs",
+                        Json::Bool(env("INSTALL_LUKS_INITRAMFS").as_deref() == Some("true")),
+                    ),
                 ]),
                 None => Json::Null,
             },
+        ),
+        (
+            "capabilities",
+            Json::strings(env("CAPABILITIES").unwrap_or_default().split_whitespace()),
         ),
         ("base", Json::object(base)),
         (
@@ -364,6 +380,10 @@ mod tests {
                 "INSTALL_FILESYSTEM" => "xfs",
                 "INSTALL_BOOTLOADER" => "grub2",
                 "INSTALL_COMPOSEFS" => "true",
+                "CAPABILITIES" => "bootc lineage/fedora rpm",
+                "INSTALL_GENERIC_IMAGE" => "false",
+                "INSTALL_ADMIN_GROUP" => "wheel",
+                "INSTALL_LUKS_INITRAMFS" => "true",
                 "BUILD_BACKEND" => "buildah",
                 "COMPONENT_HASHES" => "core/hello|aaa apps/browser|bbb",
                 "ASSET_RESOLUTIONS" => "mods/xone|xone|B7|3484f60",
@@ -385,6 +405,15 @@ mod tests {
         assert!(out.contains("\"filesystem\": \"xfs\""));
         assert!(out.contains("\"bootloader\": \"grub2\""));
         assert!(out.contains("\"composefs\": true"));
+        assert!(out.contains("\"generic_image\": false"));
+        assert!(out.contains("\"admin_group\": \"wheel\""));
+        assert!(out.contains("\"luks_initramfs\": true"));
+        assert!(
+            out.contains(
+                "\"capabilities\": [\n    \"bootc\",\n    \"lineage/fedora\",\n    \"rpm\"\n  ]"
+            ),
+            "{out}"
+        );
         assert!(out.contains("\"path\": \"apps/browser\""));
         assert!(out.contains("\"selector\": \"B7\""));
         assert!(out.contains("\"provider\": \"base\""));
@@ -451,6 +480,7 @@ mod tests {
                 "INSTALL_FILESYSTEM" => "btrfs",
                 "INSTALL_BOOTLOADER" => "systemd",
                 "INSTALL_COMPOSEFS" => "true",
+                "CAPABILITIES" => "bootc lineage/fedora rpm",
                 "BUILD_BACKEND" => "buildah",
                 "COMPONENT_HASHES" => "core/hello|aaa apps/browser|bbb",
                 "ASSET_RESOLUTIONS" => "mods/xone|xone|B7|3484f60",
@@ -485,9 +515,13 @@ mod tests {
             "SOURCE_CLEAN",
             "GENERATED_ROOT",
             "PUBLISHED",
+            "CAPABILITIES",
             "INSTALL_FILESYSTEM",
             "INSTALL_BOOTLOADER",
             "INSTALL_COMPOSEFS",
+            "INSTALL_GENERIC_IMAGE",
+            "INSTALL_ADMIN_GROUP",
+            "INSTALL_LUKS_INITRAMFS",
             "BUILD_BACKEND",
             "COMPONENT_HASHES",
             "ASSET_RESOLUTIONS",

@@ -10,6 +10,7 @@ pub mod add;
 pub mod command;
 pub mod container;
 pub mod hook;
+mod protocol;
 pub mod why;
 
 pub struct Plugin {
@@ -241,6 +242,7 @@ impl Plugin {
             (access.image_store, "image-store"),
             (access.kvm, "kvm"),
             (access.display, "display"),
+            (access.terminal, "terminal"),
             (access.root, "root"),
             (access.privileged, "privileged"),
         ];
@@ -331,6 +333,7 @@ pub(crate) fn allows(entry: &str, root: bool) -> String {
         "image-store" => "reads and writes the image store of the user on this host",
         "kvm" => "uses the hardware virtualisation of this host",
         "display" => "opens a window on the display of the user",
+        "terminal" => "takes over the terminal of the user",
         "root" => "runs as root after the user grants it",
         "privileged" => {
             "runs without the limits of its container and reaches every device of this host"
@@ -604,6 +607,7 @@ pub struct Access {
     pub image_store: bool,
     pub kvm: bool,
     pub display: bool,
+    pub terminal: bool,
     pub root: bool,
     pub privileged: bool,
     pub secrets: Vec<Secret>,
@@ -614,11 +618,7 @@ pub struct Secret {
     pub optional: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Hook {
-    Check,
-    Generate,
-}
+pub use buildc_plugin::message::Hook;
 
 /// An entry with no values serves every call of its command.
 pub struct Wanted {

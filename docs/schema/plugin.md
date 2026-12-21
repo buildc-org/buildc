@@ -347,6 +347,7 @@ Accepts: optionally {&nbsp;[fields](#access-fields)&nbsp;}
 | [`image-store`](#access-image-store) (optional) |  | The local container images. |
 | [`kvm`](#access-kvm) (optional) |  | Hardware virtualisation through `/dev/kvm`. |
 | [`display`](#access-display) (optional) |  | A window on the user's display. |
+| [`terminal`](#access-terminal) (optional) |  | The user's terminal in place of the plugin protocol. |
 | [`root`](#access-root) (optional) |  | Rootful podman. |
 | [`privileged`](#access-privileged) (optional) |  | Every device of the host, its process namespace, a writable root and none of the limits of the container. |
 | [`secret`](#access-secret) (optional,&nbsp;repeatable) | *list of strings* | The secrets that the container reads, by name. |
@@ -440,6 +441,18 @@ A window on the user's display.
 ```kdl
 access {
     display
+}
+```
+
+<a id="access-terminal"></a>
+
+### `terminal` (optional)
+
+The plugin reads the keyboard and writes to the screen itself. Without a terminal, it gets no standard input.
+
+```kdl
+access {
+    terminal
 }
 ```
 

@@ -1,17 +1,18 @@
 use crate::diag::{Issue, Issues, Source, Span};
 use crate::init::Scratch;
 use crate::layout;
-use crate::plugin::container::{call, Launch, PLAN};
+use crate::plugin::container::{talk, Launch, PLAN};
+use crate::plugin::protocol::Ended;
 use crate::plugin::{Enabled, Hook, Plugin};
+use buildc_plugin::message::HookInput;
 use common::json::{self, Json};
+use common::prompt::Prompt;
 use std::path::{Path, PathBuf};
 
-impl Hook {
-    fn word(self) -> &'static str {
-        match self {
-            Self::Check => "check",
-            Self::Generate => "generate",
-        }
+fn word(hook: Hook) -> &'static str {
+    match hook {
+        Hook::Check => "check",
+        Hook::Generate => "generate",
     }
 }
 
@@ -48,24 +49,19 @@ fn ask(
     hook: Hook,
     root: &Path,
     plan: &Path,
-) -> Result<Json, String> {
-    let document = Json::object([
-        ("v", Json::number(1)),
-        ("hook", Json::string(hook.word())),
-        ("plugin", Json::string(name)),
-        (
-            "enabled",
-            Json::strings(
-                enabled
-                    .plugin
-                    .children
-                    .iter()
-                    .map(|child| child.name.clone()),
-            ),
-        ),
-        ("plan", Json::string(PLAN)),
-    ])
-    .render();
+    prompt: &Prompt,
+) -> Result<Json, Unanswered> {
+    let input = HookInput {
+        hook,
+        plugin: name.to_string(),
+        enabled: enabled
+            .plugin
+            .children
+            .iter()
+            .map(|child| child.name.clone())
+            .collect(),
+        plan: PLAN.to_string(),
+    };
     let launch = Launch {
         plugin,
         env: &enabled.env,
@@ -83,25 +79,38 @@ fn ask(
         unconfined: false,
         typed_secrets: &[],
     };
-    let (status, out) = call(&launch, Some(document.as_bytes()))?;
-    let hook = hook.word();
+    let hook = word(hook);
+    let (status, answer) = match talk(&launch, prompt, Some(input)).map_err(Unanswered::Failed)? {
+        Ended::Exited { status, answer } => (status, answer),
+        Ended::Cancelled | Ended::Stopped => {
+            return Err(Unanswered::Stopped(format!(
+            "the user stopped the `{hook}` hook of plugin `{name}` and buildc ran no further hook"
+        )))
+        }
+    };
     if !status.success() {
-        return Err(format!(
+        return Err(Unanswered::Failed(format!(
             "plugin `{name}` failed its `{hook}` hook with {status}"
-        ));
+        )));
     }
-    let text = String::from_utf8(out).map_err(|_| {
-        format!("plugin `{name}` answered its `{hook}` hook with text that is not UTF-8")
+    let answer = answer.ok_or_else(|| {
+        Unanswered::Failed(format!(
+            "plugin `{name}` ended its `{hook}` hook without an answer"
+        ))
     })?;
-    let answer = Json::parse(&text).map_err(|err| {
-        format!("plugin `{name}` answered its `{hook}` hook with JSON that does not parse: {err}")
-    })?;
-    match json::number(&answer, "v") {
-        Some(1) => Ok(answer),
-        _ => Err(format!(
-            "plugin `{name}` answered its `{hook}` hook without `\"v\": 1` and buildc reads only that answer version"
-        )),
-    }
+    // A hook's answer can reach MAX_ANSWER bytes. The serde value leaves memory before buildc parses the text a second time.
+    let text = answer.to_string();
+    drop(answer);
+    Json::parse(&text).map_err(|err| {
+        Unanswered::Failed(format!(
+            "plugin `{name}` answered its `{hook}` hook with JSON that buildc cannot read: {err}"
+        ))
+    })
+}
+
+enum Unanswered {
+    Failed(String),
+    Stopped(String),
 }
 
 fn failed(plugin: &Plugin, why: String) -> Issue {
@@ -111,7 +120,7 @@ fn failed(plugin: &Plugin, why: String) -> Issue {
     )
 }
 
-pub fn check(plugins: &[Enabled], root: &Path, plan: &str, issues: &mut Issues) {
+pub fn check(plugins: &[Enabled], root: &Path, plan: &str, prompt: &Prompt, issues: &mut Issues) {
     let asked = answering(plugins, Hook::Check);
     if asked.is_empty() {
         return;
@@ -126,16 +135,21 @@ pub fn check(plugins: &[Enabled], root: &Path, plan: &str, issues: &mut Issues) 
             issues.push(issue);
             continue;
         }
-        match ask(enabled, &name, plugin, Hook::Check, root, &plan) {
+        match ask(enabled, &name, plugin, Hook::Check, root, &plan, prompt) {
             Ok(answer) => findings(&name, &answer, root, issues),
-            Err(why) => issues.push(failed(plugin, why)),
+            Err(Unanswered::Failed(why)) => issues.push(failed(plugin, why)),
+            Err(Unanswered::Stopped(why)) => {
+                return issues.push(Issue::new(why, &Source::new(layout::REPO_FILE, "")));
+            }
         }
     }
 }
 
+/// A plugin's finding stays on one line so that the plugin cannot print a line that reads as buildc's own diagnostic.
 fn printable(text: &str) -> String {
     text.chars()
-        .filter(|c| !c.is_control() || *c == '\n')
+        .map(|c| if c == '\n' { ' ' } else { c })
+        .filter(|c| !buildc_plugin::message::hidden(*c))
         .collect()
 }
 
@@ -222,6 +236,7 @@ pub fn generate(
     root: &Path,
     plan: &str,
     taken: &[(PathBuf, String)],
+    prompt: &Prompt,
     issues: &mut Issues,
 ) -> Generated {
     let mut written: Vec<(PathBuf, String)> = Vec::new();
@@ -249,11 +264,15 @@ pub fn generate(
             issues.push(issue);
             continue;
         }
-        let answer = match ask(enabled, &name, plugin, Hook::Generate, root, &plan) {
+        let answer = match ask(enabled, &name, plugin, Hook::Generate, root, &plan, prompt) {
             Ok(answer) => answer,
-            Err(why) => {
+            Err(Unanswered::Failed(why)) => {
                 issues.push(failed(plugin, why));
                 continue;
+            }
+            Err(Unanswered::Stopped(why)) => {
+                issues.push(Issue::new(why, &Source::new(layout::REPO_FILE, "")));
+                break;
             }
         };
         let mut paths: Vec<String> = Vec::new();
@@ -294,6 +313,9 @@ fn placed(
     taken: &[(PathBuf, String)],
     written: &[(PathBuf, String)],
 ) -> Result<(), String> {
+    if path.chars().any(buildc_plugin::message::hidden) {
+        return Err("with a hidden character in its path".to_string());
+    }
     if !crate::parse::plugin::inside(path) || !resolved_inside(root, path) {
         return Err("outside the repository or inside `.git`".to_string());
     }
@@ -340,7 +362,10 @@ mod tests {
     use crate::diag::Issues;
     use crate::plugin::{probe, Access, Enabled};
     use common::json::Json;
+    use common::prompt::Prompt;
     use std::path::{Path, PathBuf};
+
+    const CHOSEN_LINE: &str = r#"{"v":1}"#;
 
     fn repo(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("buildc-hook-{name}-{}", std::process::id()));
@@ -532,7 +557,7 @@ mod tests {
             foreign_backends: Vec::new(),
         }];
         let mut issues = Issues::default();
-        let written = super::generate(&enabled, &root, "{}", &[], &mut issues);
+        let written = super::generate(&enabled, &root, "{}", &[], &Prompt::silent(), &mut issues);
         let untouched = !root.join("out/hello.txt").exists();
         std::fs::remove_dir_all(&root).unwrap();
         assert!(issues.is_empty(), "{}", issues.plain());
@@ -592,7 +617,7 @@ mod tests {
         }];
         let plan = "{\n  \"pipelines\": {\n    \"image-build\": {\n      \"steps\": []\n    },\n    \"nightly\": {\n      \"steps\": []\n    }\n  }\n}\n";
         let mut issues = Issues::default();
-        let written = super::generate(&enabled, &root, plan, &[], &mut issues);
+        let written = super::generate(&enabled, &root, plan, &[], &Prompt::silent(), &mut issues);
         std::fs::remove_dir_all(&root).unwrap();
         assert!(issues.is_empty(), "{}", issues.plain());
         let paths: Vec<&Path> = written
@@ -609,19 +634,23 @@ mod tests {
         );
     }
 
-    fn answering(name: &str, answer: &str, exit: u8) -> PathBuf {
+    fn standing_in(name: &str, script: &str) -> PathBuf {
         let tools =
             std::env::temp_dir().join(format!("buildc-hook-tools-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tools);
-        crate::plugin::stand_in(
-            &tools,
-            "podman",
-            &format!("cat > /dev/null\nprintf '%s' '{answer}'\nexit {exit}"),
-        );
+        crate::plugin::stand_in(&tools, "podman", script);
         let system = std::env::var("PATH").unwrap_or_default();
         std::env::set_var("PATH", format!("{}:{system}", tools.display()));
         std::env::set_var("BUILDC_CONTAINER", "podman");
         tools
+    }
+
+    fn answering(name: &str, lines: &[&str], exit: u8) -> PathBuf {
+        let written: String = lines
+            .iter()
+            .map(|line| format!("printf '%s\\n' '{line}'\n"))
+            .collect();
+        standing_in(name, &format!("read -r hello\n{written}exit {exit}"))
     }
 
     fn hooked(hook: crate::plugin::Hook, writes: &[&str]) -> Enabled {
@@ -648,27 +677,126 @@ mod tests {
         let enabled = [hooked(crate::plugin::Hook::Check, &[])];
         let tools = answering(
             "found",
-            r#"{"v":1,"findings":[{"message":"one build"}]}"#,
+            &[
+                CHOSEN_LINE,
+                r#"{"answer":{"findings":[{"message":"one build"}]}}"#,
+            ],
             0,
         );
         let mut issues = Issues::default();
-        check(&enabled, &root, "{}", &mut issues);
+        check(&enabled, &root, "{}", &Prompt::silent(), &mut issues);
         let found = issues.plain();
         std::fs::remove_dir_all(&tools).unwrap();
-        let tools = answering("failed", "", 3);
+        let tools = answering("failed", &[CHOSEN_LINE], 3);
         let mut issues = Issues::default();
-        check(&enabled, &root, "{}", &mut issues);
+        check(&enabled, &root, "{}", &Prompt::silent(), &mut issues);
         let failed = issues.plain();
         std::fs::remove_dir_all(&tools).unwrap();
-        let tools = answering("version", r#"{"v":2}"#, 0);
+        let tools = answering("silent", &[CHOSEN_LINE], 0);
         let mut issues = Issues::default();
-        check(&enabled, &root, "{}", &mut issues);
+        check(&enabled, &root, "{}", &Prompt::silent(), &mut issues);
+        let silent = issues.plain();
+        std::fs::remove_dir_all(&tools).unwrap();
+        assert!(
+            silent.contains("ended its `check` hook without an answer"),
+            "{silent}"
+        );
+        let tools = answering("version", &[r#"{"v":2}"#], 0);
+        let mut issues = Issues::default();
+        check(&enabled, &root, "{}", &Prompt::silent(), &mut issues);
         let version = issues.plain();
         std::fs::remove_dir_all(&tools).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
         assert!(found.contains("plugin `probe`: one build"), "{found}");
         assert!(failed.contains("failed its `check` hook"), "{failed}");
-        assert!(version.contains("without `\"v\": 1`"), "{version}");
+        assert!(version.contains("needs plugin protocol 2"), "{version}");
+    }
+
+    #[test]
+    fn a_generate_hook_answer_may_pass_the_line_limit() {
+        let root = repo("large-answer");
+        let enabled = [hooked(crate::plugin::Hook::Generate, &["out/"])];
+        let content = "a".repeat(buildc_plugin::message::MAX_LINE);
+        let answer = format!(
+            r#"{{"answer":{{"files":[{{"path":"out/large.txt","content":"{content}"}}]}}}}"#
+        );
+        let tools = answering("large", &[CHOSEN_LINE, &answer], 0);
+        let mut issues = Issues::default();
+        let written = generate(&enabled, &root, "{}", &[], &Prompt::silent(), &mut issues);
+        std::fs::remove_dir_all(&tools).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(issues.is_empty(), "{}", issues.plain());
+        assert_eq!(written.files[0].1.len(), buildc_plugin::message::MAX_LINE);
+    }
+
+    #[test]
+    fn a_hook_question_without_a_terminal_takes_its_default() {
+        let root = repo("hook-question");
+        let enabled = [hooked(crate::plugin::Hook::Check, &[])];
+        let question = r#"{"id":"strict","ask":"confirm","text":"Strict?","yes":"Yes","no":"No","default":true}"#;
+        // The stand-in hook's finding is the confirm answer that buildc sent back.
+        let tools = standing_in(
+            "question",
+            &format!("read -r hello\nprintf '%s\\n' '{CHOSEN_LINE}' '{question}'\nread -r reply\ncase \"$reply\" in *true*) said=yes ;; *) said=no ;; esac\nprintf '{{\"answer\":{{\"findings\":[{{\"message\":\"strict %s\"}}]}}}}\\n' \"$said\"\n"),
+        );
+        let mut issues = Issues::default();
+        check(&enabled, &root, "{}", &Prompt::silent(), &mut issues);
+        std::fs::remove_dir_all(&tools).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let said = issues.plain();
+        assert!(said.contains("plugin `probe`: strict yes"), "{said}");
+    }
+
+    #[test]
+    fn a_generate_hook_that_asks_is_refused_and_named() {
+        let root = repo("generate-question");
+        let enabled = [hooked(crate::plugin::Hook::Generate, &["out/"])];
+        let question = r#"{"id":"debug","ask":"confirm","text":"Debug unit?","yes":"Yes","no":"No","default":false}"#;
+        let tools = answering("generate-question", &[CHOSEN_LINE, question], 0);
+        let mut issues = Issues::default();
+        let written = generate(
+            &enabled,
+            &root,
+            "{}",
+            &[],
+            &Prompt::scripted(vec!["yes".into()]),
+            &mut issues,
+        );
+        std::fs::remove_dir_all(&tools).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let said = issues.plain();
+        assert!(
+            said.contains("refused its question") && said.contains("a `generate` hook"),
+            "{said}"
+        );
+        assert!(written.files.is_empty(), "{:?}", written.files);
+    }
+
+    #[test]
+    fn a_finding_loses_its_hidden_characters_and_keeps_to_one_line() {
+        let root = repo("finding-hidden");
+        let answer = Json::parse(
+            r#"{"findings":[{"message":"ok\nerror: buildc.kdl: the lock is stale\u202e"}]}"#,
+        )
+        .unwrap();
+        let mut issues = Issues::default();
+        findings("lint", &answer, &root, &mut issues);
+        std::fs::remove_dir_all(&root).unwrap();
+        let said = issues.plain();
+        assert!(
+            said.contains("plugin `lint`: ok error: buildc.kdl: the lock is stale"),
+            "{said}"
+        );
+        assert!(!said.contains('\u{202e}'), "{said}");
+    }
+
+    #[test]
+    fn a_generated_path_with_a_hidden_character_is_refused() {
+        let root = repo("placed-hidden");
+        let plugin = writer(&["out/"]);
+        let refused = placed(&root, &plugin, "out/txt.\u{202e}exe", &[], &[]).unwrap_err();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(refused.contains("hidden character"), "{refused}");
     }
 
     #[test]
@@ -677,15 +805,18 @@ mod tests {
         let enabled = [hooked(crate::plugin::Hook::Generate, &["out/"])];
         let tools = answering(
             "files",
-            r#"{"v":1,"files":[{"path":"out/hello.txt","content":"hello"}]}"#,
+            &[
+                CHOSEN_LINE,
+                r#"{"answer":{"files":[{"path":"out/hello.txt","content":"hello"}]}}"#,
+            ],
             0,
         );
         let mut issues = Issues::default();
-        let written = generate(&enabled, &root, "{}", &[], &mut issues);
+        let written = generate(&enabled, &root, "{}", &[], &Prompt::silent(), &mut issues);
         std::fs::remove_dir_all(&tools).unwrap();
-        let tools = answering("none", r#"{"v":1,"files":[]}"#, 0);
+        let tools = answering("none", &[CHOSEN_LINE, r#"{"answer":{"files":[]}}"#], 0);
         let mut quiet = Issues::default();
-        let nothing = generate(&enabled, &root, "{}", &[], &mut quiet);
+        let nothing = generate(&enabled, &root, "{}", &[], &Prompt::silent(), &mut quiet);
         std::fs::remove_dir_all(&tools).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
         assert!(issues.is_empty(), "{}", issues.plain());
@@ -740,7 +871,7 @@ mod tests {
         crate::plugin::stand_in(
             &tools,
             "podman",
-            "cat > /dev/null\nkind=other\nfor arg in \"$@\"; do\n  case \"$arg\" in *:/plan/plan.json:ro) grep -q '\"pipelines\"' \"${arg%%:/plan/plan.json:ro}\" && kind=plan ;; esac\ndone\nprintf '{\"v\":1,\"files\":[{\"path\":\"out/which\",\"content\":\"%s\"}]}' \"$kind\"",
+            "read -r hello\nkind=other\nfor arg in \"$@\"; do\n  case \"$arg\" in *:/plan/plan.json:ro) grep -q '\"pipelines\"' \"${arg%%:/plan/plan.json:ro}\" && kind=plan ;; esac\ndone\nprintf '{\"v\":1}\\n{\"answer\":{\"files\":[{\"path\":\"out/which\",\"content\":\"%s\"}]}}\\n' \"$kind\"",
         );
         let system = std::env::var("PATH").unwrap_or_default();
         std::env::set_var("PATH", format!("{}:{system}", tools.display()));

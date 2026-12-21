@@ -783,6 +783,10 @@ pub fn run(root: &Path, list: &List, found: &Found, prompt: &Prompt) -> Result<E
         false,
     )?
     .filter(|plan| plan.is_file());
+    let (stdin, terminal) = attached(
+        prepared.plugin.access.terminal,
+        std::io::stdin().is_terminal(),
+    );
     let launch = Launch {
         plugin: prepared.plugin,
         env: &prepared.env,
@@ -793,15 +797,32 @@ pub fn run(root: &Path, list: &List, found: &Found, prompt: &Prompt) -> Result<E
         exec: prepared.exec,
         handoff,
         writable: true,
-        stdin: true,
-        terminal: std::io::stdin().is_terminal(),
+        stdin,
+        terminal,
         files: &prepared.files,
         unconfined: prepared.unconfined,
         typed_secrets: &typed_secrets,
     };
-    let (status, _) = call(&launch, None)?;
-    Ok(exit(status))
+    if prepared.plugin.access.terminal {
+        let (status, _) = call(&launch, None)?;
+        return Ok(exit(status));
+    }
+    match crate::plugin::container::talk(&launch, prompt, None)? {
+        crate::plugin::protocol::Ended::Exited { status, .. } => Ok(exit(status)),
+        crate::plugin::protocol::Ended::Cancelled => Ok(ExitCode::SUCCESS),
+        crate::plugin::protocol::Ended::Stopped => Ok(ExitCode::from(INTERRUPTED)),
+    }
 }
+
+/// A protocol plugin reads buildc's messages on its standard input.
+fn attached(terminal_access: bool, in_a_terminal: bool) -> (bool, bool) {
+    match terminal_access {
+        true => (in_a_terminal, in_a_terminal),
+        false => (true, false),
+    }
+}
+
+const INTERRUPTED: u8 = 128 + 2;
 
 struct HandoffPlan {
     image: String,
@@ -1200,6 +1221,14 @@ mod tests {
     use crate::model::options::{OptType, Value};
     use crate::plugin::{probe, Access, Command, Enabled, Param, Selection};
     use common::prompt::Prompt;
+
+    #[test]
+    fn only_a_terminal_plugin_in_a_terminal_gets_a_terminal() {
+        assert_eq!(super::attached(true, true), (true, true));
+        assert_eq!(super::attached(true, false), (false, false));
+        assert_eq!(super::attached(false, true), (true, false));
+        assert_eq!(super::attached(false, false), (true, false));
+    }
 
     #[test]
     fn a_file_argument_takes_a_named_file_or_the_one_file_under_its_folder() {

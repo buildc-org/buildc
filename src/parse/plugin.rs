@@ -249,6 +249,9 @@ const ACCESS: Node = Node::new("access", "What the container of the plugin gets.
         Node::new("image-store", "The local container images.").arg(Arg::None, BARE).once(""),
         Node::new("kvm", "Hardware virtualisation through `/dev/kvm`.").arg(Arg::None, BARE).once(""),
         Node::new("display", "A window on the user's display.").arg(Arg::None, BARE).once(""),
+        Node::new("terminal", "The user's terminal in place of the plugin protocol.")
+            .about("The plugin reads the keyboard and writes to the screen itself. Without a terminal, it gets no standard input.")
+            .arg(Arg::None, BARE).once(""),
         Node::new("root", "Rootful podman.")
             .about("`buildc` asks for root through polkit in a desktop session and through `sudo` otherwise.")
             .arg(Arg::None, BARE).once(""),
@@ -1786,6 +1789,7 @@ fn access(node: &KdlNode, src: &Source, issues: &mut Issues) -> Access {
         image_store: has("image-store"),
         kvm: has("kvm"),
         display: has("display"),
+        terminal: has("terminal"),
         root: has("root"),
         privileged: has("privileged"),
         secrets: secrets(node, src, issues),

@@ -128,6 +128,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 name = "buildc"
 version = "0.2.10"
 dependencies = [
+ "buildc-plugin",
  "clap",
  "common",
  "kdl",
@@ -143,6 +144,15 @@ version = "0.0.0"
 dependencies = [
  "buildc",
  "libfuzzer-sys",
+]
+
+[[package]]
+name = "buildc-plugin"
+version = "0.1.0"
+source = "git+https://github.com/buildc-org/common?rev=e4a1548c97afd8ad22a21a9dce67b5d1b5d580e4#e4a1548c97afd8ad22a21a9dce67b5d1b5d580e4"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -227,7 +237,7 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 [[package]]
 name = "common"
 version = "0.1.0"
-source = "git+https://github.com/buildc-org/common?rev=65cc62e8ac8c9d82108f18a028c6755ed8634195#65cc62e8ac8c9d82108f18a028c6755ed8634195"
+source = "git+https://github.com/buildc-org/common?rev=e4a1548c97afd8ad22a21a9dce67b5d1b5d580e4#e4a1548c97afd8ad22a21a9dce67b5d1b5d580e4"
 dependencies = [
  "libc",
  "ratatui",

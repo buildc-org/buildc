@@ -159,14 +159,14 @@ pub(super) fn reading(verb: Verb, call: Call) -> Result<ExitCode, Error> {
             }
         };
         if known.is_empty() {
-            crate::run_loaded(command, None, &root, loaded)
+            crate::run_loaded(command, None, &root, loaded, prompt)
         } else {
             let options = picker_options(&root, &known, &shown);
             let Some(at) = prompt.choose(question, &options)? else {
                 return Ok(ExitCode::SUCCESS);
             };
             chosen = Some(known[at].clone());
-            crate::run_loaded(command, chosen.as_deref(), &root, loaded)
+            crate::run_loaded(command, chosen.as_deref(), &root, loaded, prompt)
         }
     } else if command == Command::Generate {
         let (list, _, _) = crate::declarations(&root);
@@ -177,9 +177,9 @@ pub(super) fn reading(verb: Verb, call: Call) -> Result<ExitCode, Error> {
                 eprintln!("buildc: {note}");
             }
         }
-        crate::run_loaded(command, arg, &root, loaded)
+        crate::run_loaded(command, arg, &root, loaded, prompt)
     } else {
-        crate::run(command, arg, &root)
+        crate::run_loaded(command, arg, &root, crate::load(&root), prompt)
     };
     let arg = chosen.as_deref().or(arg);
 

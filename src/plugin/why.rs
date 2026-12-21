@@ -66,6 +66,12 @@ impl Why<'_> {
             enabled.origin(),
             plugin.licence.as_deref().unwrap_or("undeclared"),
         )));
+        if !plugin.targets.is_empty() {
+            out.push(Part::Text(format!(
+                "It serves only a target that provides {}.",
+                plugin.targets_listed()
+            )));
+        }
         let images: Vec<(Vec<String>, bool)> = runs(plugin)
             .map(|(name, run)| {
                 (
@@ -169,6 +175,7 @@ impl Why<'_> {
                     ])
                 })),
             ),
+            ("targets", Json::strings(plugin.targets.iter().cloned())),
             ("access", Json::strings(plugin.access_entries())),
             (
                 "unagreed",
@@ -277,5 +284,31 @@ mod tests {
             backends: Vec::new(),
         };
         assert!(!local.markdown().contains("records no agreement"));
+    }
+    #[test]
+    fn a_plugin_names_the_targets_that_it_serves() {
+        let mut plugin = probe(Access::default(), false);
+        plugin.targets = vec!["lineage/fedora".to_string(), "distro/centos".to_string()];
+        let enabled = remote(plugin);
+        let why = Why {
+            enabled: &enabled,
+            root_library: None,
+            host: crate::plugin::Confinement {
+                selinux: true,
+                apparmor: false,
+            },
+            backends: Vec::new(),
+        };
+        let said = why.markdown();
+        assert!(
+            said.contains(
+                "It serves only a target that provides `lineage/fedora` or `distro/centos`."
+            ),
+            "{said}"
+        );
+        assert_eq!(
+            common::json::strings(&why.json(), "targets"),
+            ["lineage/fedora", "distro/centos"]
+        );
     }
 }

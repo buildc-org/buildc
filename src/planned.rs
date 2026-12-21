@@ -119,6 +119,12 @@ impl Target<'_> {
         json::text(self.build, "base")
     }
 
+    pub(crate) fn capabilities(&self) -> Vec<String> {
+        crate::emit::why::image_of(self.json, self.target)
+            .map(|image| json::strings(image, "capabilities"))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn base_signed(&self) -> bool {
         crate::emit::why::image_of(self.json, self.target)
             .and_then(|image| json::field(image, "base"))
@@ -239,7 +245,7 @@ mod tests {
         "backend": "buildx",
         "manifest_label": true,
         "audit": {"enforce": true},
-        "images": [{"id": "box", "base": {"signed": true, "verify": {"key": "keys/base.pub", "key_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}, "targets": [
+        "images": [{"id": "box", "capabilities": ["distro/fedora", "lineage/fedora"], "base": {"signed": true, "verify": {"key": "keys/base.pub", "key_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}, "targets": [
             {"name": "box", "image": "box", "published": "box",
              "datastream": "generated/box/scap/ssg-fedora-ds.xml",
              "components": [{"path": "core/one", "witnessed": ["/usr/bin/one"]}],
@@ -316,6 +322,7 @@ mod tests {
             vec!["`core/one` asset `x` names no `version` to resolve"]
         );
         assert_eq!(target.validate(), vec!["LUKS_INITRAMFS=true"]);
+        assert_eq!(target.capabilities(), ["distro/fedora", "lineage/fedora"]);
         let components = target.components();
         assert_eq!(components.len(), 1);
         assert_eq!(components[0].path, "core/one");

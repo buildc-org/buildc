@@ -295,6 +295,8 @@ An option that a selection node reads lists no `choices`. Its value names a chil
 
 A backend resolves its library as a component path does. If one library holds it, that library serves it. If several do, the default library serves it. Otherwise `library="<name>"` on the setting names the library, as `iso "bootc-anywhere" library="contrib"`.
 
+A plugin that serves only some images declares `targets` with the capabilities that the target image must provide, as `targets "lineage/fedora"`. The target image is the image that a `from="builds"` argument names. Its capabilities come from `plan.json` for a build and from the build record for an image reference. A plugin refuses a target that provides none of its targets. A backend declares `targets` the same way. A selection passes over a backend that refuses the target. If no other node serves the call, then buildc refuses the call and names the backends that serve that target. An image reference with no build record is not checked. The command form offers only the backends that serve the chosen build. `--help`, `why` and `add plugin` name each backend with the targets that it serves.
+
 A selection node with no property serves every call of its command. A node whose option holds no value serves no call. The first node in declaration order that serves a call runs. An optional command option can therefore pick a backend for one call and override the nodes below it. For example, `build qcow2 --builder=image-builder` runs `image-builder`, and `build qcow2` runs what `qcow2` names:
 
 ```kdl

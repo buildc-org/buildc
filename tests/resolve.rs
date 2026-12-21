@@ -8412,6 +8412,28 @@ fn check_refuses_a_private_child_that_nothing_reaches_and_a_private_top_plugin()
 }
 
 #[test]
+fn a_top_plugin_and_a_backend_each_declare_targets() {
+    let (root, said, _) = local_vm(
+        "plugin-vm-targets",
+        "plugins {\n    vm\n}\n",
+        "targets \"lineage/fedora\" \"distro/centos\"\n",
+    );
+    std::fs::write(
+        root.join("plugins/vm/plugin.kdl"),
+        "schema-version 1\ndescription \"VM\"\nversion \"0.1.0\"\nlicence \"MIT\"\ntargets \"lineage/fedora\"\nprovides \"plugin:vm\"\n",
+    )
+    .expect("the test repository is writable");
+    let top = problems(&root);
+    let list = buildc::model::image::List::load(&root).0;
+    let _ = std::fs::remove_dir_all(root);
+    assert!(!said.contains("targets"), "{said}");
+    assert!(!top.contains("targets"), "{top}");
+    let vm = &list.plugins[0].plugin;
+    assert_eq!(vm.targets, ["lineage/fedora"]);
+    assert_eq!(vm.children[0].targets, ["lineage/fedora", "distro/centos"]);
+}
+
+#[test]
 fn add_plugin_enables_a_parent_with_backends_by_its_name_alone() {
     let root = plugin_library_repo("add-plugin-backends");
     let commit = named_plugins_at(&root, 'a');

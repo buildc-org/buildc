@@ -424,6 +424,16 @@ pub const PLUGIN: Node = Node::new("plugin",
             .example("\"plugin:other\"")
             .arg(Arg::Strs, Say::new("`requires` needs a capability name", "nothing named",
                 "`requires \"plugin:other\"`")),
+        Node::new("targets", "The capabilities that the plugin serves in a target image.")
+            .about("The target image is the image that a `from=\"builds\"` argument names. It must provide one of \
+                the capabilities before the plugin runs. A plugin refuses a target that provides \
+                none of them. A selection passes over a backend that refuses the target, and a \
+                call that only such backends serve is refused. A plugin without `targets` serves \
+                every target. A target image that carries no build record, such as a stock base \
+                image, is not checked.")
+            .example("\"lineage/fedora\"")
+            .arg(Arg::Strs, Say::new("`targets` needs a capability name", "nothing named",
+                "`targets \"lineage/fedora\"`, one name for each capability that the plugin serves")),
         Node::new("private", "Marks a child plugin that only its parent reaches.")
             .about("A selection node of the parent runs a private child as a backend. `buildc.kdl` \
                 cannot name it. A child without `private` may be named in `buildc.kdl`.")
@@ -566,6 +576,7 @@ fn read(
     }
 
     let requires = requires_of(nodes("requires"), &src, issues);
+    let targets = targets_of(nodes("targets"), &src, issues);
     let private = private_of(nodes("private").next(), top, &name, &src, issues);
 
     let run = nodes("run").next().and_then(|run| {
@@ -655,6 +666,7 @@ fn read(
         licence: text_of("licence"),
         provides,
         requires,
+        targets,
         private,
         run,
         access,
@@ -786,6 +798,21 @@ fn requires_of<'a>(
         }
     }
     requires
+}
+
+fn targets_of<'a>(
+    nodes: impl Iterator<Item = &'a KdlNode>,
+    src: &Source,
+    issues: &mut Issues,
+) -> Vec<String> {
+    let mut targets = Vec::new();
+    for node in nodes {
+        for capability in string_args(node) {
+            crate::parse::check_capability(capability, node.name().span().into(), src, issues);
+            targets.push(capability.to_string());
+        }
+    }
+    targets
 }
 
 fn private_of(

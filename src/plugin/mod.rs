@@ -20,6 +20,7 @@ pub struct Plugin {
     pub licence: Option<String>,
     pub provides: Vec<String>,
     pub requires: Vec<Requirement>,
+    pub targets: Vec<String>,
     pub private: bool,
     pub run: Option<Run>,
     pub access: Access,
@@ -41,6 +42,25 @@ impl Plugin {
         std::iter::once(&mut self.run)
             .chain(self.children.iter_mut().map(|child| &mut child.run))
             .flatten()
+    }
+
+    pub(crate) fn targets_listed(&self) -> String {
+        self.targets
+            .iter()
+            .map(|target| format!("`{target}`"))
+            .collect::<Vec<_>>()
+            .join(" or ")
+    }
+
+    pub(crate) fn serves_only(&self, target: &str) -> String {
+        let lacks = match self.targets.len() {
+            1 => "does not provide it",
+            _ => "provides none of them",
+        };
+        format!(
+            "serves only a target that provides {}. `{target}` {lacks}",
+            self.targets_listed()
+        )
     }
 
     pub fn images(&self) -> Vec<String> {
@@ -1267,24 +1287,32 @@ pub(crate) fn backends_by_option(
             .children
             .iter()
             .filter(|child| serves(child))
-            .map(
-                |child| match foreign.iter().find(|held| held.name == child.name) {
-                    Some(held) => format!(
-                        "`{}` ({})",
-                        child.name,
-                        held.library.as_deref().unwrap_or(libraries.own_library())
-                    ),
-                    None => format!("`{}`", child.name),
-                },
-            )
+            .map(|child| {
+                let from = foreign
+                    .iter()
+                    .find(|held| held.name == child.name)
+                    .map(|held| held.library.as_deref().unwrap_or(libraries.own_library()));
+                labelled(child, from)
+            })
             .chain(
                 others
                     .iter()
                     .filter(|(_, child)| serves(child))
-                    .map(|(from, child)| format!("`{}` ({from})", child.name)),
+                    .map(|(from, child)| labelled(child, Some(from))),
             )
             .collect();
         out.push((option.to_string(), found));
+    }
+    out
+}
+
+fn labelled(child: &Plugin, library: Option<&str>) -> String {
+    let mut out = format!("`{}`", child.name);
+    if let Some(library) = library {
+        out.push_str(&format!(" ({library})"));
+    }
+    if !child.targets.is_empty() {
+        out.push_str(&format!(" for {}", child.targets_listed()));
     }
     out
 }
@@ -1524,6 +1552,7 @@ pub(crate) fn probe(access: Access, init: bool) -> Plugin {
         licence: None,
         provides: Vec::new(),
         requires: Vec::new(),
+        targets: Vec::new(),
         private: false,
         run: Some(Run {
             image: "registry.fedoraproject.org/fedora:44".into(),
@@ -1543,6 +1572,25 @@ pub(crate) fn probe(access: Access, init: bool) -> Plugin {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_backend_is_named_with_its_library_and_the_targets_it_serves() {
+        let mut child = super::probe(super::Access::default(), false);
+        child.name = "bootc".into();
+        assert_eq!(super::labelled(&child, None), "`bootc`");
+        child.name = "image-builder".into();
+        child.targets = vec!["lineage/fedora".into()];
+        assert_eq!(
+            super::labelled(&child, None),
+            "`image-builder` for `lineage/fedora`"
+        );
+        child.name = "bootc-anywhere".into();
+        child.targets = vec!["lineage/fedora".into(), "lineage/debian".into()];
+        assert_eq!(
+            super::labelled(&child, Some("contrib")),
+            "`bootc-anywhere` (contrib) for `lineage/fedora` or `lineage/debian`"
+        );
+    }
+
     #[test]
     fn a_parent_lock_entry_holds_its_own_images_and_never_a_foreign_backend_image() {
         let with_image = |name: &str, image: &str| {

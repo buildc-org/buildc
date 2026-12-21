@@ -57,10 +57,11 @@ pub(super) fn ask(
     let command = leaf(found);
     let options = call_options(found);
     let targets: Vec<String> = list.targets().iter().map(ToString::to_string).collect();
+    let capabilities = capabilities_of(list);
     let mut rows = rows(found, &options, &targets, root);
     let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
     secret_rows(&rows, &mut fields);
-    refresh(found, &options, &mut rows, &mut fields);
+    refresh(found, &options, &capabilities, &mut rows, &mut fields);
     let header: Vec<HeaderLine> = match command.description.is_empty() {
         true => Vec::new(),
         false => vec![HeaderLine::Section(command.description.clone())],
@@ -95,7 +96,7 @@ pub(super) fn ask(
                 let value = fields[at].value();
                 fields[at] = field(&rows[at], &value);
                 secret_rows(&rows, &mut fields);
-                refresh(found, &options, &mut rows, &mut fields);
+                refresh(found, &options, &capabilities, &mut rows, &mut fields);
                 start = at;
             }
             Filled::Opened(at) => {
@@ -103,7 +104,7 @@ pub(super) fn ask(
                     fields[at] = field(&rows[at], &path);
                 }
                 secret_rows(&rows, &mut fields);
-                refresh(found, &options, &mut rows, &mut fields);
+                refresh(found, &options, &capabilities, &mut rows, &mut fields);
                 start = at;
             }
             Filled::Table { .. } => {}
@@ -133,7 +134,7 @@ fn rows<'a>(
                     Edit::Choices(targets.to_vec())
                 }
                 (None, OptType::String | OptType::List) if picks_backend => {
-                    Edit::Choices(backends(found, &param.name, &[]))
+                    Edit::Choices(backends(found, &param.name, &[], &[]))
                 }
                 (None, OptType::String | OptType::List) if !param.choices.is_empty() => {
                     Edit::Choices(param.choices.clone())
@@ -268,8 +269,35 @@ fn first_serving<'c>(command: &'c Command, given: &[(String, String)]) -> Option
         .map(|selection| selection.option.as_str())
 }
 
-fn backends(found: &Found, option: &str, given: &[(String, String)]) -> Vec<String> {
+type BuildCapabilities = [(String, Vec<String>)];
+
+fn capabilities_of(list: &List) -> Vec<(String, Vec<String>)> {
+    list.targets()
+        .into_iter()
+        .filter_map(|target| {
+            let image = list.images.iter().find(|image| image.id == target.image)?;
+            Some((
+                target.to_string(),
+                image.capabilities().map(str::to_string).collect(),
+            ))
+        })
+        .collect()
+}
+
+fn backends(
+    found: &Found,
+    option: &str,
+    given: &[(String, String)],
+    capabilities: &BuildCapabilities,
+) -> Vec<String> {
     let command = leaf(found);
+    let present = command
+        .params
+        .iter()
+        .find(|param| param.from_builds)
+        .and_then(|param| given.iter().find(|(name, _)| *name == param.name))
+        .and_then(|(_, build)| capabilities.iter().find(|(held, _)| held == build))
+        .map(|(_, present)| present.as_slice());
     found
         .enabled
         .plugin
@@ -282,6 +310,7 @@ fn backends(found: &Found, option: &str, given: &[(String, String)]) -> Vec<Stri
                     .iter()
                     .filter(|selection| selection.option == option && selection.serves(given))
                     .all(|selection| crate::plugin::fits_call(selection, child, given).is_ok())
+                && present.is_none_or(|present| crate::resolve::targets(&child.targets, present))
         })
         .map(|child| child.name.clone())
         .collect()
@@ -290,7 +319,13 @@ fn backends(found: &Found, option: &str, given: &[(String, String)]) -> Vec<Stri
 /// A backend row offers the backends that accept the call's arguments.
 /// It starts at the backend that would serve the call.
 /// An untouched row then adds no flag.
-fn refresh(found: &Found, options: &[(String, String)], rows: &mut [Row], fields: &mut [Field]) {
+fn refresh(
+    found: &Found,
+    options: &[(String, String)],
+    capabilities: &BuildCapabilities,
+    rows: &mut [Row],
+    fields: &mut [Field],
+) {
     let command = leaf(found);
     let given = argument_values(rows, fields);
     let value_of = |name: &str| {
@@ -312,7 +347,7 @@ fn refresh(found: &Found, options: &[(String, String)], rows: &mut [Row], fields
                 .filter(|selection| selection.option != name && selection.serves(&given))
                 .find_map(|selection| value_of(&selection.option))
         });
-        let listed = backends(found, &name, &given);
+        let listed = backends(found, &name, &given, capabilities);
         let shown = fields[at].value();
         if shown != rows[at].written {
             rows[at].chosen = (shown != rows[at].start).then_some(shown);
@@ -760,7 +795,7 @@ mod tests {
             )
         };
 
-        super::refresh(&found, &options, &mut rows, &mut fields);
+        super::refresh(&found, &options, &[], &mut rows, &mut fields);
         let builder_choices = match &rows[builder].edit {
             super::Edit::Choices(listed) => listed.clone(),
             _ => Vec::new(),
@@ -770,7 +805,7 @@ mod tests {
         let qcow2_builder = fields[builder].value();
 
         fields[kind] = field(&rows[kind], "iso");
-        super::refresh(&found, &options, &mut rows, &mut fields);
+        super::refresh(&found, &options, &[], &mut rows, &mut fields);
         let iso_choices = match &rows[builder].edit {
             super::Edit::Choices(listed) => listed.clone(),
             _ => Vec::new(),
@@ -806,7 +841,7 @@ mod tests {
             .collect();
         let mut rows = rows(&found, &options, &[], &root);
         let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
-        super::refresh(&found, &options, &mut rows, &mut fields);
+        super::refresh(&found, &options, &[], &mut rows, &mut fields);
         let kind = rows
             .iter()
             .position(|row| row.param.name == "type")
@@ -817,7 +852,7 @@ mod tests {
             .unwrap();
         let set_type = |rows: &mut Vec<super::Row>, fields: &mut Vec<Field>, value: &str| {
             fields[kind] = field(&rows[kind], value);
-            super::refresh(&found, &options, rows, fields);
+            super::refresh(&found, &options, &[], rows, fields);
             fields[builder].value()
         };
 
@@ -839,6 +874,40 @@ mod tests {
         assert_eq!(back, "image-builder");
         assert_eq!(unoffered, "image-builder");
         assert_eq!(restored, "bootc");
+    }
+
+    #[test]
+    fn a_backend_row_offers_only_the_backends_that_serve_the_chosen_build() {
+        let root = repository();
+        let mut enabled = disk();
+        enabled.plugin.children[1].targets = vec!["lineage/fedora".to_string()];
+        let plugins = [enabled];
+        let said = words_of("disk build");
+        let found = find(&plugins, &said).unwrap();
+        let options: Vec<(String, String)> = Vec::new();
+        let capabilities = [
+            ("fedora".to_string(), vec!["lineage/fedora".to_string()]),
+            ("deb".to_string(), vec!["lineage/debian".to_string()]),
+        ];
+        let builds = ["fedora".to_string(), "deb".to_string()];
+        let mut rows = rows(&found, &options, &builds, &root);
+        let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
+        let at = |name: &str| rows.iter().position(|row| row.param.name == name).unwrap();
+        let (target, builder) = (at("target"), at("builder"));
+        let mut offered = |build: &str| {
+            fields[target] = field(&rows[target], build);
+            super::refresh(&found, &options, &capabilities, &mut rows, &mut fields);
+            match &rows[builder].edit {
+                super::Edit::Choices(listed) => listed.clone(),
+                _ => panic!("the builder row offers choices"),
+            }
+        };
+        let for_fedora = offered("fedora");
+        let for_deb = offered("deb");
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(for_fedora, ["bootc", "image-builder"]);
+        assert_eq!(for_deb, ["bootc"]);
     }
 
     fn options() -> Vec<(String, String)> {
@@ -965,7 +1034,7 @@ mod tests {
             .iter()
             .map(|row| field(row, &row.start))
             .collect();
-        super::refresh(&found, &options(), &mut rows_single, &mut fields);
+        super::refresh(&found, &options(), &[], &mut rows_single, &mut fields);
         let single_boot = rows_single
             .iter()
             .position(|row| row.param.name == "boot")
@@ -1201,5 +1270,20 @@ mod tests {
         let plain = [plain];
         let found: Found = find(&plain, &bare).unwrap();
         assert!(!opens(&found, &drawing));
+    }
+
+    #[test]
+    fn each_build_carries_the_capabilities_of_its_own_image() {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/repos/install-recipe");
+        let list = crate::load(&root).list;
+        let found = super::capabilities_of(&list);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "deb");
+        assert!(
+            found[0].1.contains(&"debian".to_string()),
+            "{:?}",
+            found[0].1
+        );
     }
 }

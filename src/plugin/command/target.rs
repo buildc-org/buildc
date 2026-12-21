@@ -14,6 +14,8 @@ pub(super) struct Resolved {
     /// A disk build tells the user the reason that a target has no published reference.
     pub unpublished: Option<String>,
     pub unbuilt: bool,
+    /// `None` if the target is an image reference whose image records no capability set.
+    pub capabilities: Option<Vec<String>>,
 }
 
 enum Record {
@@ -45,6 +47,7 @@ pub(super) fn resolve(
             pulled: true,
             answers: record.as_ref().map_or_else(Vec::new, answers),
             published: resolve_published(given, record.as_ref()),
+            capabilities: record.as_ref().and_then(recorded_capabilities),
             unpublished: Some(format!(
                 "a system installed from `{given}` fetches no updates because the reference names a digest"
             )),
@@ -91,7 +94,12 @@ pub(super) fn resolve(
         argument: given.to_string(),
         pulled: false,
         unbuilt,
+        capabilities: Some(target.capabilities()),
     })
+}
+
+fn recorded_capabilities(record: &Json) -> Option<Vec<String>> {
+    json::field(record, "capabilities").map(|_| json::strings(record, "capabilities"))
 }
 
 fn repository(reference: &str) -> &str {
@@ -281,8 +289,8 @@ fn stale(target: &str, record: Option<&Json>, current: Option<&str>) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::{
-        accepted_answer, answers, is_reference, name_of, published, pulled, repository, stale,
-        take_answers,
+        accepted_answer, answers, is_reference, name_of, published, pulled, recorded_capabilities,
+        repository, stale, take_answers,
     };
     use crate::model::options::{Opt, OptType, Value};
     use common::json::Json;
@@ -453,5 +461,14 @@ mod tests {
         assert_eq!(same.as_deref(), Some("ghcr.io/me/web:latest"));
         assert_eq!(none.as_deref(), Some("ghcr.io/me/web:1"));
         assert_eq!(digest, None);
+    }
+
+    #[test]
+    fn a_record_gives_its_capabilities_and_a_record_without_them_is_not_checked() {
+        assert_eq!(
+            recorded_capabilities(&record(r#"{"capabilities": ["deb", "debian"]}"#)),
+            Some(vec!["deb".to_string(), "debian".to_string()])
+        );
+        assert_eq!(recorded_capabilities(&record(r#"{"image": "web"}"#)), None);
     }
 }

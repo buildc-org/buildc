@@ -242,7 +242,11 @@ fn talk(
                         continue;
                     }
                 };
-                send(to, &reply.line(), plugin)?;
+                let sent = send(to, &reply.line(), plugin);
+                // A plugin can end without reading a refusal. The refusal then tells the user why the call ended.
+                if !matches!(reply, ToPlugin::Refused { .. }) {
+                    sent?;
+                }
             }
             FromPlugin::Note(note) => eprintln!("{plugin} · {note}"),
             FromPlugin::Progress(progress) => eprintln!("{plugin} · {}", progressed(&progress)),
@@ -982,6 +986,33 @@ mod tests {
         assert!(
             matches!(&replies[..], [ToPlugin::Cancel, ToPlugin::Refused { refused, .. }] if refused.contains("cancelled")),
             "{replies:?}"
+        );
+    }
+
+    struct Gone;
+
+    impl Write for Gone {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    #[test]
+    fn a_plugin_that_ends_before_its_refusal_still_ends_with_the_refusal() {
+        let talked = talk(
+            &mut Gone,
+            &said(plugin(&[LINE])),
+            "disk",
+            &Prompt::silent(),
+            &Mutex::new(()),
+            || 0,
+            None,
+        );
+        assert!(
+            matches!(talked, Ok(Talk::Done { refused: Some(refused), .. }) if refused.contains("no terminal"))
         );
     }
 

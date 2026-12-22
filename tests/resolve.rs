@@ -8013,7 +8013,7 @@ fn a_command_that_picks_a_backend_takes_a_flag_of_its_own() {
 }
 
 #[test]
-fn a_command_whose_run_names_its_args_takes_a_flag_only_for_the_options_it_reads() {
+fn a_terminal_command_whose_run_names_its_args_takes_a_flag_only_for_the_options_it_reads() {
     let (root, said) = local_disk(
         "plugin-read-flags",
         "plugins {\n    disk\n}\n",
@@ -8022,7 +8022,8 @@ fn a_command_whose_run_names_its_args_takes_a_flag_only_for_the_options_it_reads
             "option \"iso\" type=\"string\" {\n    default \"image-builder\"\n}\n\
 option \"level\" type=\"string\" {\n    default \"3\"\n}\n\
 option \"force\" type=\"bool\" {\n    default #false\n}\n\
-run {\n    image \"{target-image}\"\n    args \"build\" \"{level}\"\n}\n",
+run {\n    image \"{target-image}\"\n    args \"build\" \"{level}\"\n}\n\
+access {\n    terminal\n}\n",
         ),
         "",
     );

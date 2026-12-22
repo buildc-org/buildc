@@ -98,9 +98,9 @@ A build's login access names its public SSH key paths, the file names of its pri
 
 ### Options
 
-Each option arrives as an environment variable `OPT_<NAME>`: the name in capitals with `-` as `_`. A child's option is `OPT_<CHILD>_<NAME>`. An option with `env=` arrives under that name instead. A tool that reads its own variable then gets the value unchanged.
+A plugin that speaks the plugin protocol reads its options from buildc's first line, in `options`. Each value has the type that the manifest declares: a string, a bool or a list of strings. An option without a value is left out. An option with `env=` also arrives as that environment variable, for a tool that reads its own variable. buildc sets no other option variable because every tool that the plugin starts inherits the plugin's environment.
 
-An optional option without a value arrives as no variable. The absence lets the script tell an unset option from an empty string.
+A plugin with `terminal` access reads each option as an environment variable `OPT_<NAME>`. `<NAME>` is the option name in capitals with `-` as `_`. A child's option is `OPT_<CHILD>_<NAME>`. An option with `env=` arrives under that name instead. An optional option without a value arrives as no variable. The absence lets the script tell an unset option from an empty string.
 
 An option the user never set arrives with its default. A `bool` arrives as `1` or `0`. A `list` arrives as its values joined by spaces.
 
@@ -154,10 +154,10 @@ A program in another language writes the same JSON lines.
 
 Give every tool the plugin runs `/dev/null` as standard input. A tool that reads the plugin's standard input would take buildc's answers and the cancel.
 
-buildc writes the first line. It names the protocol versions buildc supports and says whether a user can answer:
+buildc writes the first line. It names the protocol versions buildc supports, says whether a user can answer and carries the plugin's options:
 
 ```json
-{"buildc": "0.2.11", "versions": [1], "terminal": true}
+{"buildc": "0.2.11", "versions": [1], "terminal": true, "options": {"image": "out/web/disk.qcow2", "ram": "8G", "tpm": false}}
 ```
 
 Answer with the protocol version before any other line:
@@ -192,7 +192,7 @@ If buildc cannot ask, it answers with a `refused` reason and prints the refusal.
 
 buildc reads a `secret` or a `form` only in a terminal it draws because a typed line would echo.
 
-Put a value a call can give in an option. It reaches the plugin as its `OPT_` variable before the run. The plugin then asks only for what it does not hold.
+Put a value that a call can give in an option. The value reaches the plugin in `options` in buildc's first line, before the plugin asks anything. The plugin then asks only for the values that it does not hold.
 
 ### Cancellation
 
@@ -312,7 +312,7 @@ commands {
 }
 ```
 
-A command reads an option through a selection node that names it, a `{<option>}` placeholder in a selection node's block, an `args` source such as `in="{dir}"`, or the `run` `args`. A command whose `run` names no `args` reads every option because every option reaches the container as an `OPT_` variable.
+A command reads an option through a selection node that names it, a `{<option>}` placeholder in a selection node's block, an `args` source such as `in="{dir}"`, or the `run` `args`. A command whose `run` names no `args` reads every option because every option reaches the plugin. A plugin that speaks the plugin protocol reads each option in buildc's first line. A plugin with `terminal` access reads each option as an `OPT_` variable.
 
 A flag takes its option's type, choices and description. A `bool` option gives `--<name>` and `--no-<name>`. A secret option is never a flag.
 
@@ -386,7 +386,7 @@ A command talks to buildc through the plugin protocol. A command of a plugin tha
 
 If `run` names no `args`, the executable receives the command's words, then each positional argument in `args` order, then each flag as `--<name>=<value>`. A `bool` flag is `--<name>` when true and `--no-<name>` when false.
 
-If `run` names `args`, buildc fills placeholders before the container starts. `{<name>}` is that argument or flag. `{target-image}` is the image `buildc build` made for the build a `from="builds"` argument names. `{filesystem}`, `{bootloader}` and `{composefs}` are the install answers that the image's build record holds. buildc reads the record at `/usr/share/buildc/build.json` from the image without running it. `{composefs}` is `true` or `false`. An unknown placeholder is refused. `{{` and `}}` write a literal brace.
+If `run` names `args`, buildc fills placeholders before the container starts. `{<name>}` is the value of the argument or flag that `<name>` names. `{target-image}` is the image that `buildc build` made for the build that a `from="builds"` argument names. `{filesystem}`, `{bootloader}` and `{composefs}` are the install answers that the image's build record holds. buildc reads the record at `/usr/share/buildc/build.json` from the image without running it. `{composefs}` is `true` or `false`. An unknown placeholder is refused. `{{` and `}}` write a literal brace. Every local user can read a filled value in the host's process list. A secret therefore never belongs in `args`. A plugin that speaks the plugin protocol reads every value from `options` in buildc's first line instead.
 
 `{published-image}` is the reference the record says the image is published under, such as `ghcr.io/owner/fedora:latest`. It is empty for an image that publishes nowhere. A build's record counts only when it names the build's own repository. For a reference, `{published-image}` is the reference as typed unless its image's record names the same repository under another tag. It is empty for a reference that names a digest.
 

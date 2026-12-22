@@ -38,7 +38,7 @@ const CHOICES: Node = Node::new("choices", "The values that the option or the ar
 
 #[rustfmt::skip]
 const VALUE_TYPE: Prop = Prop { name: "type", kind: Kind::One(&["string", "bool", "list", "secret"]),
-    desc: "The type of the value. A `secret` option is masked in the command form. It is never a flag and never fills a `{<name>}` value. It declares `optional=#true`.",
+    desc: "The type of the value. A `secret` option is masked in the command form. It is never a flag, never fills a `{<name>}` value and never travels in `options`. It declares `optional=#true`.",
     say: Say::new("unknown type `{}`", "not a type", "string, bool, list or secret"),
     missing: Say::new("this `{}` declares no `type`", "type= is required",
         "string, bool, list or secret; an untyped value cannot be checked") };
@@ -111,8 +111,10 @@ const PARAM: Node = Node::new("", "One value of the command, named by its node."
 
 #[rustfmt::skip]
 const ARGS: Node = Node::new("args", "The positional arguments of the command, in the order that the user gives them.")
-    .about("If `run` names no `args`, then the executable takes the words of the command, then \
-        each argument in the order of `args`, then each flag as `--<name>=<value>`.")
+    .about("If `run` names no `args`, then a plugin with `terminal` access takes the words of the \
+        command, then each argument in the order of the command's `args`, then each flag as `--<name>=<value>`. \
+        A `bool` flag goes as `--<name>` or `--no-<name>`. A plugin that speaks the plugin protocol \
+        takes only the words of the command and reads every value from `options` in buildc's first line.")
     .arg(Arg::None, Say::new("`args` holds its values in a block", "not a block",
         "write `args { type }`, with one value on each line"))
     .once("")
@@ -198,7 +200,10 @@ const RUN: Node = Node::new("run", "The image that the plugin runs in and the ex
             .once(""),
         Node::new("args", "The arguments that the executable takes.")
             .about("`buildc` fills each `{<argument>}`, each install answer such as `{filesystem}` \
-                and `{target-image}` before it starts the container.")
+                and the `{target-image}` value before it starts the container. Every local user can \
+                read a filled value in the process list. A plugin that speaks the plugin protocol \
+                also gets every value in `options` in buildc's first line. Its `args` then need no \
+                `{<argument>}`.")
             .example("\"--kind\" \"{kind}\" \"{target-image}\"")
             .arg(Arg::Strs, Say::new("`args` needs at least one value", "nothing listed", ""))
             .once(""),
@@ -267,7 +272,8 @@ const ACCESS: Node = Node::new("access", "What the container of the plugin gets.
 #[rustfmt::skip]
 const OPTION_ENV: Prop = Prop { name: "env", kind: Kind::Str,
     desc: "The variable that the container reads the value from, in place of `OPT_<NAME>`. \
-        A tool that reads its own variable then needs no wrapper.",
+        A tool that reads its own variable then needs no wrapper. \
+        A plugin that speaks the plugin protocol gets an option as a variable only through `env=`.",
     say: Say::new("`{}` must be a variable name", "not a string", "`env=\"TIMEOUT\"`"),
     missing: Say::NONE };
 
@@ -283,7 +289,7 @@ const OPTION_FROM: Prop = Prop { name: "from", kind: Kind::One(&["install"]),
 #[rustfmt::skip]
 const COMMAND_OPTION: Node = Node::new("option", "One value that a call of the command sets with its flag.")
     .about("The option is a flag of the command and of the commands nested in it. `buildc.kdl` \
-        cannot set it. The value reaches the container as `OPT_<NAME>`, as a plugin option's does.")
+        cannot set it. The value reaches the container the way a plugin option's value does.")
     .example("\"builder\" type=\"string\"")
     .arg(Arg::Str, Say::new("`option` needs a name", "no name given",
         "`option \"builder\" type=\"string\" optional=#true`"))
@@ -304,9 +310,11 @@ const COMMAND_OPTION: Node = Node::new("option", "One value that a call of the c
 
 #[rustfmt::skip]
 const PLUGIN_OPTION: Node = Node::new("option", "One value that `buildc.kdl` can set on the plugin.")
-    .about("The value reaches the container as `OPT_<NAME>`. `<NAME>` is the option name in upper \
-        case with each dash as an underscore. An option of a child plugin reaches the container as \
-        `OPT_<CHILD>_<NAME>`. Each command that reads the option takes it as a `--<name>` flag for \
+    .about("A hook and a plugin that speaks the plugin protocol read the value from `options` in \
+        buildc's first line. Plugins can also receive option variables with the `env=` property on \
+        the option node. For plugins that expose its own terminal, the plugin will receive each of \
+        its options as `OPT_<NAME>` in its environment. `<NAME>` is the option name in upper case with each dash as an underscore. An option of a \
+        child plugin with `terminal` access reaches the container as `OPT_<CHILD>_<NAME>`. Each command that reads the option takes it as a `--<name>` flag for \
         one call. A `bool` option also gives `--no-<name>`.")
     .example("\"timeout\" type=\"string\"")
     .arg(Arg::Str, Say::new("`option` needs a name", "no name given",
@@ -1152,8 +1160,8 @@ pub(crate) fn placeholders(text: &str) -> Vec<String> {
 }
 
 fn derive_flags(plugin: &mut Plugin, src: &Source, issues: &mut Issues) {
-    // An option reaches the container as an environment variable. The manifest does not say which variables the executable reads. Without `run` arguments, each command therefore counts every plugin option as read.
-    let reads_all = plugin.run.as_ref().is_none_or(|run| run.args.is_empty());
+    let reads_all =
+        !plugin.access.terminal || plugin.run.as_ref().is_none_or(|run| run.args.is_empty());
     let run_args: Vec<String> = plugin.run.as_ref().map_or(Vec::new(), |run| {
         run.args.iter().flat_map(|arg| placeholders(arg)).collect()
     });

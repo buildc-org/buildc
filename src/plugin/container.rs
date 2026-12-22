@@ -762,6 +762,7 @@ pub(crate) fn talk(
     launch: &Launch,
     prompt: &Prompt,
     hook: Option<buildc_plugin::message::HookInput>,
+    options: buildc_plugin::message::Map<String, buildc_plugin::message::Value>,
 ) -> Result<crate::plugin::protocol::Ended, String> {
     let (mut command, secrets_file) = launcher(launch, true)?;
     command
@@ -773,7 +774,8 @@ pub(crate) fn talk(
     let mut child = command
         .spawn()
         .map_err(|err| format!("cannot start plugin `{}`: {err}", launch.plugin.name))?;
-    let ended = crate::plugin::protocol::serve(&mut child, &launch.plugin.name, prompt, hook);
+    let ended =
+        crate::plugin::protocol::serve(&mut child, &launch.plugin.name, prompt, hook, options);
     drop(secrets_file);
     ended
 }

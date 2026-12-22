@@ -33,6 +33,13 @@ pub struct Plugin {
 }
 
 impl Plugin {
+    pub(crate) fn option_type(&self, name: &str) -> Option<OptType> {
+        self.options
+            .iter()
+            .find(|option| option.name == name)
+            .map(|option| option.ty)
+    }
+
     fn runs(&self) -> impl Iterator<Item = &Run> {
         std::iter::once(self)
             .chain(&self.children)
@@ -1567,6 +1574,47 @@ pub(crate) fn variable(plugin: &Plugin, child: Option<&str>, option: &str) -> St
             None => env_name(option),
         },
     }
+}
+
+/// Every tool that a plugin starts inherits the plugin's environment.
+/// Every local user can read podman's `-e` values in the process list.
+pub(crate) fn declared_env<'a>(
+    declared: impl IntoIterator<Item = &'a (String, String)>,
+    env: &[(String, String)],
+) -> Vec<(String, String)> {
+    let variables: Vec<&String> = declared.into_iter().map(|(_, variable)| variable).collect();
+    env.iter()
+        .filter(|(name, _)| variables.contains(&name))
+        .cloned()
+        .collect()
+}
+
+pub(crate) fn typed_options(
+    type_of: impl Fn(&str) -> Option<OptType>,
+    values: &[(String, String)],
+) -> Result<buildc_plugin::message::Map<String, buildc_plugin::message::Value>, String> {
+    use buildc_plugin::message::Value as Json;
+    let mut options = buildc_plugin::message::Map::new();
+    for (name, value) in values {
+        let typed = match type_of(name) {
+            None => continue,
+            // A secret reaches the container only as a podman secret.
+            Some(OptType::Secret) => continue,
+            Some(OptType::String) => Json::from(value.as_str()),
+            Some(OptType::Bool) => match value.as_str() {
+                "true" | "1" => Json::Bool(true),
+                "false" | "0" => Json::Bool(false),
+                other => {
+                    return Err(format!(
+                        "option `{name}` holds `{other}`. That value is no bool"
+                    ))
+                }
+            },
+            Some(OptType::List) => Json::Array(value.split_whitespace().map(Json::from).collect()),
+        };
+        options.insert(name.clone(), typed);
+    }
+    Ok(options)
 }
 
 fn variables(plugin: &Plugin, child: Option<&str>, set: &[Setting]) -> Vec<(String, String)> {

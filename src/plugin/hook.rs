@@ -62,9 +62,21 @@ fn ask(
             .collect(),
         plan: PLAN.to_string(),
     };
+    let own: Vec<(String, String)> = match std::ptr::eq(plugin, &enabled.plugin) {
+        true => enabled.options.clone(),
+        false => enabled
+            .child_options
+            .iter()
+            .filter(|(child, _, _)| *child == plugin.name)
+            .map(|(_, option, value)| (option.clone(), value.clone()))
+            .collect(),
+    };
+    let options = crate::plugin::typed_options(|name| plugin.option_type(name), &own)
+        .map_err(Unanswered::Failed)?;
+    let env = crate::plugin::declared_env(&plugin.env_names, &enabled.env);
     let launch = Launch {
         plugin,
-        env: &enabled.env,
+        env: &env,
         repo: root,
         args: Vec::new(),
         plan: Some(plan),
@@ -80,14 +92,15 @@ fn ask(
         typed_secrets: &[],
     };
     let hook = word(hook);
-    let (status, answer) = match talk(&launch, prompt, Some(input)).map_err(Unanswered::Failed)? {
-        Ended::Exited { status, answer } => (status, answer),
-        Ended::Cancelled | Ended::Stopped => {
-            return Err(Unanswered::Stopped(format!(
+    let (status, answer) =
+        match talk(&launch, prompt, Some(input), options).map_err(Unanswered::Failed)? {
+            Ended::Exited { status, answer } => (status, answer),
+            Ended::Cancelled | Ended::Stopped => {
+                return Err(Unanswered::Stopped(format!(
             "the user stopped the `{hook}` hook of plugin `{name}` and buildc ran no further hook"
         )))
-        }
-    };
+            }
+        };
     if !status.success() {
         return Err(Unanswered::Failed(format!(
             "plugin `{name}` failed its `{hook}` hook with {status}"
@@ -727,6 +740,35 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert!(issues.is_empty(), "{}", issues.plain());
         assert_eq!(written.files[0].1.len(), buildc_plugin::message::MAX_LINE);
+    }
+
+    #[test]
+    fn a_hook_reads_its_options_in_the_first_line_and_gets_no_option_variable() {
+        let root = repo("hook-options");
+        let mut enabled = hooked(crate::plugin::Hook::Check, &[]);
+        enabled.plugin.options = vec![crate::model::options::Opt {
+            name: "level".into(),
+            ty: crate::model::options::OptType::String,
+            description: String::new(),
+            default: Vec::new(),
+            choices: Vec::new(),
+            span: crate::diag::Span::default(),
+            renovate: None,
+            needs: None,
+            group: None,
+        }];
+        enabled.options = vec![("level".into(), "3".into())];
+        enabled.env = vec![("OPT_LEVEL".into(), "3".into())];
+        let tools = standing_in(
+            "options",
+            &format!("case \"$*\" in *OPT_LEVEL*) env=leaked ;; *) env=clean ;; esac\nread -r hello\ncase \"$hello\" in *'\"options\":{{\"level\":\"3\"}}'*) said=yes ;; *) said=no ;; esac\nprintf '%s\\n' '{CHOSEN_LINE}'\nprintf '{{\"answer\":{{\"findings\":[{{\"message\":\"level %s %s\"}}]}}}}\\n' \"$said\" \"$env\"\n"),
+        );
+        let mut issues = Issues::default();
+        check(&[enabled], &root, "{}", &Prompt::silent(), &mut issues);
+        std::fs::remove_dir_all(&tools).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let said = issues.plain();
+        assert!(said.contains("plugin `probe`: level yes clean"), "{said}");
     }
 
     #[test]

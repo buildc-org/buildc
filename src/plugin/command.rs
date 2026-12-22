@@ -3,6 +3,7 @@ use crate::model::image::List;
 use crate::model::options::{env_value, is_null, Opt, OptType, Value};
 use crate::plugin::container::{call, fill, mounted, private_dir, Handoff, Launch};
 use crate::plugin::{Command, Enabled, Files, Param, Plugin};
+use buildc_plugin::message::{Map, Value as Json};
 use common::prompt::Prompt;
 use common::ui::Choice;
 use std::io::IsTerminal;
@@ -807,11 +808,62 @@ pub fn run(root: &Path, list: &List, found: &Found, prompt: &Prompt) -> Result<E
         let (status, _) = call(&launch, None)?;
         return Ok(exit(status));
     }
-    match crate::plugin::container::talk(&launch, prompt, None)? {
+    let options = protocol_options(found, prepared.plugin, &prepared.values)?;
+    let env = declared_env(found, prepared.plugin, &prepared.env);
+    let launch = Launch {
+        env: &env,
+        ..launch
+    };
+    match crate::plugin::container::talk(&launch, prompt, None, options)? {
         crate::plugin::protocol::Ended::Exited { status, .. } => Ok(exit(status)),
         crate::plugin::protocol::Ended::Cancelled => Ok(ExitCode::SUCCESS),
         crate::plugin::protocol::Ended::Stopped => Ok(ExitCode::from(INTERRUPTED)),
     }
+}
+
+fn declared_env(found: &Found, plugin: &Plugin, env: &[(String, String)]) -> Vec<(String, String)> {
+    let declared = found
+        .path
+        .iter()
+        .flat_map(|command| &command.env_names)
+        .chain(&found.owner.env_names)
+        .chain(&plugin.env_names);
+    crate::plugin::declared_env(declared, env)
+}
+
+fn protocol_options(
+    found: &Found,
+    plugin: &Plugin,
+    values: &[(String, String)],
+) -> Result<Map<String, Json>, Error> {
+    let provided = |name: &str| crate::parse::plugin::PROVIDED.contains(&name);
+    let type_of = |name: &str| {
+        plugin
+            .option_type(name)
+            .or_else(|| {
+                found
+                    .path
+                    .iter()
+                    .flat_map(|command| &command.options)
+                    .find(|option| option.name == name)
+                    .map(|option| option.ty)
+            })
+            .or_else(|| {
+                found
+                    .path
+                    .iter()
+                    .flat_map(|command| &command.params)
+                    .find(|param| param.name == name)
+                    .map(|param| param.ty)
+            })
+            .or_else(|| provided(name).then_some(OptType::String))
+    };
+    let held: Vec<(String, String)> = values
+        .iter()
+        .filter(|(name, value)| !(provided(name) && value.is_empty()))
+        .cloned()
+        .collect();
+    crate::plugin::typed_options(type_of, &held).map_err(Error::Operation)
 }
 
 /// A protocol plugin reads buildc's messages on its standard input.
@@ -833,7 +885,6 @@ struct HandoffPlan {
 struct Invocation<'a> {
     plugin: &'a Plugin,
     handoff: Option<HandoffPlan>,
-    #[cfg(test)]
     values: Vec<(String, String)>,
     env: Vec<(String, String)>,
     image: Option<String>,
@@ -1031,7 +1082,7 @@ fn invocation<'a>(
         }
     }
     let run = crate::plugin::container::run_of(plugin).map_err(Error::Operation)?;
-    let unanswered = unanswered(found, &run.args, &values);
+    let unanswered = unanswered(found, &reads(found, plugin, &run.args), &values);
     if !unanswered.is_empty() {
         if let Some(build) = &unbuilt {
             return Err(Error::Invocation(format!(
@@ -1066,37 +1117,10 @@ fn invocation<'a>(
             .or_else(|| run.exec.clone()),
         false => run.exec.clone(),
     };
-    let args = match run.args.is_empty() {
-        false => fill(&run.args, &values)?,
-        true => {
-            let mut args: Vec<String> = found
-                .path
-                .iter()
-                .map(|command| command.name.clone())
-                .collect();
-            for param in &leaf.params {
-                let Some((_, value)) = values.iter().find(|(name, _)| *name == param.name) else {
-                    continue;
-                };
-                match param.flag {
-                    true if param.ty == OptType::Bool => {
-                        let flag = match value.as_str() {
-                            "0" => format!("--no-{}", param.name),
-                            _ => format!("--{}", param.name),
-                        };
-                        args.push(flag);
-                    }
-                    true => args.push(format!("--{}={value}", param.name)),
-                    false => args.push(value.clone()),
-                }
-            }
-            args
-        }
-    };
+    let args = call_args(found, plugin, &run.args, &values)?;
     Ok(Invocation {
         plugin,
         handoff,
-        #[cfg(test)]
         values,
         env,
         image,
@@ -1105,6 +1129,43 @@ fn invocation<'a>(
         files,
         unconfined,
     })
+}
+
+fn call_args(
+    found: &Found,
+    plugin: &Plugin,
+    args: &[String],
+    values: &[(String, String)],
+) -> Result<Vec<String>, Error> {
+    let leaf = found.path[found.path.len() - 1];
+    let mut words: Vec<String> = found
+        .path
+        .iter()
+        .map(|command| command.name.clone())
+        .collect();
+    if !args.is_empty() {
+        return Ok(fill(args, values)?);
+    }
+    if !plugin.access.terminal {
+        return Ok(words);
+    }
+    for param in &leaf.params {
+        let Some((_, value)) = values.iter().find(|(name, _)| *name == param.name) else {
+            continue;
+        };
+        match param.flag {
+            true if param.ty == OptType::Bool => {
+                let flag = match value.as_str() {
+                    "0" => format!("--no-{}", param.name),
+                    _ => format!("--{}", param.name),
+                };
+                words.push(flag);
+            }
+            true => words.push(format!("--{}={value}", param.name)),
+            false => words.push(value.clone()),
+        }
+    }
+    Ok(words)
 }
 
 fn hand_over(
@@ -1141,12 +1202,39 @@ fn hand_over(
     handoff
 }
 
-fn unanswered(found: &Found, args: &[String], values: &[(String, String)]) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for name in args
+fn reads(found: &Found, plugin: &Plugin, args: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = args
         .iter()
         .flat_map(|arg| crate::parse::plugin::placeholders(arg))
-    {
+        .collect();
+    if !plugin.access.terminal {
+        names.extend(
+            plugin
+                .options
+                .iter()
+                .filter(|option| is_required(option))
+                .map(|option| option.name.clone()),
+        );
+        let runs_own_command = std::ptr::eq(plugin, found.owner);
+        if runs_own_command {
+            names.extend(
+                found
+                    .path
+                    .iter()
+                    .flat_map(|command| command.from_install.iter().cloned()),
+            );
+        }
+    }
+    names
+}
+
+fn is_required(option: &Opt) -> bool {
+    !is_null(&option.default)
+}
+
+fn unanswered(found: &Found, reads: &[String], values: &[(String, String)]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in reads.iter().cloned() {
         let missing = found
             .path
             .iter()
@@ -1220,7 +1308,86 @@ mod tests {
     use crate::model::options::{Opt, Setting};
     use crate::model::options::{OptType, Value};
     use crate::plugin::{probe, Access, Command, Enabled, Param, Selection};
+    use buildc_plugin::message::{Map, Value as Json};
     use common::prompt::Prompt;
+
+    fn typed(name: &str, ty: OptType) -> Opt {
+        Opt {
+            ty,
+            ..option(name, &[], &[])
+        }
+    }
+
+    fn pairs(values: &[(&str, &str)]) -> Vec<(String, String)> {
+        values
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_protocol_plugin_receives_each_declared_value_as_its_type() {
+        let declared = |name: &str| match name {
+            "ram" => Some(OptType::String),
+            "tpm" => Some(OptType::Bool),
+            "packages" => Some(OptType::List),
+            "pass" => Some(OptType::Secret),
+            _ => None,
+        };
+        let values = pairs(&[
+            ("ram", "8G"),
+            ("tpm", "1"),
+            ("packages", "a b"),
+            ("pass", "x"),
+            ("target-image", "y"),
+        ]);
+        let options =
+            crate::plugin::typed_options(declared, &values).expect("every value fits its type");
+        let expected = Map::from_iter([
+            ("ram".to_string(), Json::from("8G")),
+            ("tpm".to_string(), Json::Bool(true)),
+            ("packages".to_string(), Json::from(vec!["a", "b"])),
+        ]);
+        assert_eq!(options, expected);
+    }
+
+    #[test]
+    fn a_bool_option_that_holds_no_bool_is_refused() {
+        let declared = |_: &str| Some(OptType::Bool);
+        assert!(crate::plugin::typed_options(declared, &pairs(&[("tpm", "yes")])).is_err());
+    }
+
+    #[test]
+    fn a_command_option_reaches_a_protocol_plugin_and_only_its_named_variable_stays() {
+        let (root, list) = listing("protocol-command-option");
+        let mut alone = disk();
+        alone.plugin.children.clear();
+        let build = &mut alone.plugin.commands[0].commands[0];
+        build.selections.clear();
+        build.exec = Some("/bin/build".into());
+        build.options = vec![option("label", &[], &["x"]), typed("loud", OptType::Bool)];
+        build.env_names = vec![("label".into(), "LABEL".into())];
+        build
+            .params
+            .push(param("label", true, OptType::String, &[]));
+        build.params.push(param("loud", true, OptType::Bool, &[]));
+        let plugins = [alone];
+        let said = words("disk build qcow2 --loud");
+        let found = find(&plugins, &said).unwrap();
+        let called = invocation(&root, &list, &found, &Prompt::silent()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let options =
+            super::protocol_options(&found, called.plugin, &called.values).expect("the values fit");
+        assert_eq!(options.get("label"), Some(&Json::from("x")));
+        assert_eq!(options.get("loud"), Some(&Json::Bool(true)));
+        let env = super::declared_env(&found, called.plugin, &called.env);
+        assert_eq!(
+            env.iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            ["LABEL"]
+        );
+    }
 
     #[test]
     fn only_a_terminal_plugin_in_a_terminal_gets_a_terminal() {
@@ -2147,9 +2314,10 @@ mod tests {
     }
 
     #[test]
-    fn a_call_reaches_its_child_with_its_values_in_manifest_order() {
+    fn a_terminal_call_reaches_its_child_with_its_values_in_manifest_order() {
         let (root, list) = listing("argv");
         let mut enabled = disk();
+        enabled.plugin.children[0].access.terminal = true;
         enabled.plugin.commands[0].commands[0].exec = Some("/bin/build".into());
         enabled.plugin.children[0].run.as_mut().unwrap().exec = Some("/bin/iso".into());
         let plugins = [enabled];
@@ -2161,6 +2329,7 @@ mod tests {
         assert_eq!(child.args, words("disk build iso --size=4G"));
 
         let mut alone = disk();
+        alone.plugin.access.terminal = true;
         alone.plugin.children.clear();
         alone.plugin.commands[0].commands[0].selections.clear();
         alone.plugin.commands[0].commands[0].exec = Some("/bin/build".into());
@@ -2422,10 +2591,11 @@ mod tests {
     }
 
     #[test]
-    fn a_bool_flag_reaches_a_command_without_args_as_its_flag_or_its_negation() {
+    fn a_bool_flag_reaches_a_terminal_command_without_args_as_its_flag_or_its_negation() {
         let root = crate::build::generated_fixture("invocation-bool");
         let (list, _) = List::load(&root);
         let mut alone = disk();
+        alone.plugin.access.terminal = true;
         alone.plugin.children.clear();
         alone.plugin.commands[0].commands[0].selections.clear();
         alone.plugin.commands[0].commands[0].params.push(param(
@@ -2537,6 +2707,126 @@ mod tests {
         assert_eq!(
             taken.unwrap_or_else(|err| panic!("{}", err.message())),
             ["ext4".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_protocol_command_that_takes_an_install_answer_is_refused_without_one() {
+        let root = crate::build::generated_fixture("invocation-install-command");
+        let (list, _) = List::load(&root);
+        let mut alone = disk();
+        alone.plugin.children.clear();
+        let build = &mut alone.plugin.commands[0].commands[0];
+        build.selections.clear();
+        let mut target = param("target", false, OptType::String, &[]);
+        target.from_builds = true;
+        build.params.push(target);
+        build
+            .params
+            .push(param("filesystem", true, OptType::String, &[]));
+        let mut filesystem = option("filesystem", &[], &[]);
+        filesystem.default = vec![Value::Null];
+        build.options.push(filesystem);
+        build.from_install.push("filesystem".into());
+        alone.plugin.run.as_mut().unwrap().args = Vec::new();
+        let plugins = [alone];
+        let bare = words("disk build raw workstation");
+        let refused = invocation(
+            &root,
+            &list,
+            &find(&plugins, &bare).unwrap(),
+            &Prompt::silent(),
+        )
+        .err()
+        .map(|err| err.message().to_string());
+        std::fs::remove_dir_all(&root).unwrap();
+        let refused = refused.expect("the call without the install answer is refused");
+        assert!(refused.contains("give `--filesystem`"), "{refused}");
+    }
+
+    #[test]
+    fn a_protocol_backend_gets_only_the_command_words_of_its_parent() {
+        let (root, list) = listing("protocol-backend-words");
+        let mut enabled = disk();
+        enabled.plugin.children[0].run.as_mut().unwrap().exec = Some("/bin/iso".into());
+        let plugins = [enabled];
+        let said = words("disk build iso --size=4G");
+        let found = find(&plugins, &said).unwrap();
+        let child = invocation(&root, &list, &found, &Prompt::silent()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(child.plugin.name, "iso");
+        assert_eq!(child.args, words("disk build"));
+        let options =
+            super::protocol_options(&found, child.plugin, &child.values).expect("the values fit");
+        assert_eq!(options.get("size"), Some(&Json::from("4G")));
+    }
+
+    #[test]
+    fn a_protocol_command_without_args_gets_only_its_command_words() {
+        let root = crate::build::generated_fixture("invocation-protocol-words");
+        let (list, _) = List::load(&root);
+        let mut alone = disk();
+        alone.plugin.children.clear();
+        let build = &mut alone.plugin.commands[0].commands[0];
+        build.selections.clear();
+        build.params.push(param("pass", true, OptType::String, &[]));
+        let plugins = [alone];
+        let said = words("disk build raw --pass=hunter2");
+        let found = find(&plugins, &said).unwrap();
+        let args = invocation(&root, &list, &found, &Prompt::silent()).map(|call| call.args);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            args.unwrap_or_else(|err| panic!("{}", err.message())),
+            ["disk", "build"]
+        );
+    }
+
+    #[test]
+    fn a_protocol_plugin_with_run_args_still_reads_every_option() {
+        let manifest = "schema-version 1\ndescription \"Says hello\"\nversion \"0.1.0\"\nlicence \"Apache-2.0\"\noption \"greeting\" type=\"string\" {\n    default \"hi\"\n}\ncommands {\n    command \"hello\" {\n        description \"say hello\"\n    }\n}\nrun {\n    image \"ghcr.io/example/hello:1\"\n    args \"/usr/bin/hello\"\n}\n";
+        let dir = std::env::temp_dir().join(format!("buildc-protocol-args-{}", std::process::id()));
+        crate::init::put(&dir.join("plugin.kdl"), manifest).unwrap();
+        let mut issues = crate::diag::Issues::default();
+        let src = crate::diag::Source::new("buildc.kdl", "");
+        let plugin = crate::parse::plugin::load(&dir, Some(1), &src, &mut issues);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(issues.is_empty(), "{}", issues.plain());
+        let plugin = plugin.expect("the manifest parses");
+        assert!(plugin.commands[0]
+            .params
+            .iter()
+            .any(|param| param.name == "greeting" && param.flag));
+    }
+
+    #[test]
+    fn a_protocol_plugin_that_declares_an_install_answer_is_refused_without_one() {
+        let root = crate::build::generated_fixture("invocation-install-protocol");
+        let (list, _) = List::load(&root);
+        let mut alone = disk();
+        alone.plugin.children.clear();
+        alone.plugin.options.push(option("filesystem", &[], &[]));
+        let build = &mut alone.plugin.commands[0].commands[0];
+        build.selections.clear();
+        let mut target = param("target", false, OptType::String, &[]);
+        target.from_builds = true;
+        build.params.push(target);
+        build.from_install.push("filesystem".into());
+        alone.plugin.run.as_mut().unwrap().args = Vec::new();
+        let plugins = [alone];
+        let bare = words("disk build raw workstation");
+        let refused = invocation(
+            &root,
+            &list,
+            &find(&plugins, &bare).unwrap(),
+            &Prompt::silent(),
+        )
+        .err()
+        .map(|err| err.message().to_string());
+        std::fs::remove_dir_all(&root).unwrap();
+        let refused = refused.expect("the call without the install answer is refused");
+        assert!(
+            refused.contains("records no usable install answer for `filesystem`"),
+            "{refused}"
         );
     }
 

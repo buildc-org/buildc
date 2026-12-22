@@ -59,6 +59,7 @@ pub(crate) fn serve(
     plugin: &str,
     prompt: &Prompt,
     hook: Option<HookInput>,
+    options: Map<String, Value>,
 ) -> Result<Ended, String> {
     let signals = crate::sys::Signals::caught()?;
     let interrupts = || signals.interrupts();
@@ -89,7 +90,7 @@ pub(crate) fn serve(
     let name = plugin.to_string();
     let kind = hook.as_ref().map(|input| input.hook);
     std::thread::spawn(move || read_lines(BufReader::new(from), &said_to, &name, limit));
-    send(&mut to, &hello(prompt, hook).line(), plugin)?;
+    send(&mut to, &hello(prompt, hook, options).line(), plugin)?;
     let talked = talk(&mut to, &said, plugin, prompt, &turn, interrupts, kind);
     drop(to);
     let ended = match talked {
@@ -140,13 +141,14 @@ pub(crate) fn serve(
     Ok(ended)
 }
 
-fn hello(prompt: &Prompt, hook: Option<HookInput>) -> Hello {
+fn hello(prompt: &Prompt, hook: Option<HookInput>, options: Map<String, Value>) -> Hello {
     let kind = hook.as_ref().map(|input| input.hook);
     Hello {
         buildc: env!("CARGO_PKG_VERSION").to_string(),
         versions: vec![VERSION],
         terminal: prompt.asks() && refusal(kind).is_none(),
         hook,
+        options,
     }
 }
 
@@ -1312,10 +1314,10 @@ mod tests {
             plan: "/plan/plan.json".into(),
         };
         let asking = Prompt::scripted(Vec::new());
-        assert!(!hello(&asking, Some(input(Hook::Generate))).terminal);
-        assert!(hello(&asking, Some(input(Hook::Check))).terminal);
-        assert!(hello(&asking, None).terminal);
-        assert!(!hello(&Prompt::silent(), None).terminal);
+        assert!(!hello(&asking, Some(input(Hook::Generate)), Map::new()).terminal);
+        assert!(hello(&asking, Some(input(Hook::Check)), Map::new()).terminal);
+        assert!(hello(&asking, None, Map::new()).terminal);
+        assert!(!hello(&Prompt::silent(), None, Map::new()).terminal);
     }
 
     #[test]

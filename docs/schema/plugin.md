@@ -133,7 +133,7 @@ private
 
 ## `option` (optional, unique)
 
-The value reaches the container as `OPT_<NAME>`. `<NAME>` is the option name in upper case with each dash as an underscore. An option of a child plugin reaches the container as `OPT_<CHILD>_<NAME>`. Each command that reads the option takes it as a `--<name>` flag for one call. A `bool` option also gives `--no-<name>`.
+A hook and a plugin that speaks the plugin protocol read the value from `options` in buildc's first line. Plugins can also receive option variables with the `env=` property on the option node. For plugins that expose its own terminal, the plugin will receive each of its options as `OPT_<NAME>` in its environment. `<NAME>` is the option name in upper case with each dash as an underscore. An option of a child plugin with `terminal` access reaches the container as `OPT_<CHILD>_<NAME>`. Each command that reads the option takes it as a `--<name>` flag for one call. A `bool` option also gives `--no-<name>`.
 
 ```kdl
 option "timeout" type="string" {
@@ -145,8 +145,8 @@ Accepts: *string*, then optionally {&nbsp;[fields](#option-fields)&nbsp;}
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `type=` (required) | `string` or `bool` or `list` or `secret` | The type of the value. A `secret` option is masked in the command form. It is never a flag and never fills a `{<name>}` value. It declares `optional=#true`. |
-| `env=` (optional) | *string* | The variable that the container reads the value from, in place of `OPT_<NAME>`. A tool that reads its own variable then needs no wrapper. |
+| `type=` (required) | `string` or `bool` or `list` or `secret` | The type of the value. A `secret` option is masked in the command form. It is never a flag, never fills a `{<name>}` value and never travels in `options`. It declares `optional=#true`. |
+| `env=` (optional) | *string* | The variable that the container reads the value from, in place of `OPT_<NAME>`. A tool that reads its own variable then needs no wrapper. A plugin that speaks the plugin protocol gets an option as a variable only through `env=`. |
 | `optional=` (optional) | *boolean* | The option holds no value unless a setting or a flag gives one. An optional option declares no `default`. A `bool` option is never optional. |
 
 <a id="option-fields"></a>
@@ -288,7 +288,7 @@ Accepts: *string*
 
 ### `args` (optional)
 
-`buildc` fills each `{<argument>}`, each install answer such as `{filesystem}` and `{target-image}` before it starts the container.
+`buildc` fills each `{<argument>}`, each install answer such as `{filesystem}` and the `{target-image}` value before it starts the container. Every local user can read a filled value in the process list. A plugin that speaks the plugin protocol also gets every value in `options` in buildc's first line. Its `args` then need no `{<argument>}`.
 
 ```kdl
 run {
@@ -577,7 +577,7 @@ Accepts: *string*
 
 #### `args` (optional)
 
-If `run` names no `args`, then the executable takes the words of the command, then each argument in the order of `args`, then each flag as `--<name>=<value>`.
+If `run` names no `args`, then a plugin with `terminal` access takes the words of the command, then each argument in the order of the command's `args`, then each flag as `--<name>=<value>`. A `bool` flag goes as `--<name>` or `--no-<name>`. A plugin that speaks the plugin protocol takes only the words of the command and reads every value from `options` in buildc's first line.
 
 ```kdl
 commands {
@@ -675,7 +675,7 @@ Accepts: *list of strings*
 
 #### `option` (optional, unique)
 
-The option is a flag of the command and of the commands nested in it. `buildc.kdl` cannot set it. The value reaches the container as `OPT_<NAME>`, as a plugin option's does.
+The option is a flag of the command and of the commands nested in it. `buildc.kdl` cannot set it. The value reaches the container the way a plugin option's value does.
 
 ```kdl
 commands {
@@ -691,8 +691,8 @@ Accepts: *string*, then optionally {&nbsp;[fields](#commands-command-option-fiel
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `type=` (required) | `string` or `bool` or `list` or `secret` | The type of the value. A `secret` option is masked in the command form. It is never a flag and never fills a `{<name>}` value. It declares `optional=#true`. |
-| `env=` (optional) | *string* | The variable that the container reads the value from, in place of `OPT_<NAME>`. A tool that reads its own variable then needs no wrapper. |
+| `type=` (required) | `string` or `bool` or `list` or `secret` | The type of the value. A `secret` option is masked in the command form. It is never a flag, never fills a `{<name>}` value and never travels in `options`. It declares `optional=#true`. |
+| `env=` (optional) | *string* | The variable that the container reads the value from, in place of `OPT_<NAME>`. A tool that reads its own variable then needs no wrapper. A plugin that speaks the plugin protocol gets an option as a variable only through `env=`. |
 | `optional=` (optional) | *boolean* | The option holds no value unless a setting or a flag gives one. An optional option declares no `default`. A `bool` option is never optional. |
 | `from=` (optional) | `install` | Where the option gets its value when a call gives no flag. `install` reads the install answer of the same name from the build record of the target image. A recorded answer outside the option's `choices` counts as missing. The option is a `string` named `filesystem`, `bootloader` or `composefs`. It declares no `default` and no `optional`. Its command takes a `from="builds"` value. |
 

@@ -1,7 +1,9 @@
 use crate::init::Scratch;
 use crate::plugin::{Access, Plugin, Run};
+use common::prompt::Prompt;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -733,30 +735,7 @@ pub fn call(
     launch: &Launch,
     input: Option<&[u8]>,
 ) -> Result<(std::process::ExitStatus, Vec<u8>), String> {
-    let tool = tool()?;
-    let secrets_file = secrets(launch.plugin, launch.typed_secrets)?;
-    let host = Host::of(
-        tool,
-        &launch.plugin.access,
-        secrets_file.as_ref().map(|dir| dir.0.join("env")),
-    )?;
-    let script = script(tool, launch, &host)?;
-    let mut command = match launch.plugin.access.root {
-        true => {
-            // pkexec asks through a desktop dialog because a TUI or an agent holds the terminal that sudo asks in.
-            let mut command = Command::new(match host.desktop {
-                true => "pkexec",
-                false => "sudo",
-            });
-            command.args(["sh", "-c", &script]);
-            command
-        }
-        false => {
-            let mut command = Command::new("sh");
-            command.args(["-c", &script]);
-            command
-        }
-    };
+    let (mut command, secrets_file) = launcher(launch, false)?;
     command.stdin(match input {
         Some(_) => Stdio::piped(),
         None => Stdio::inherit(),
@@ -777,6 +756,96 @@ pub fn call(
         .map_err(|err| format!("plugin `{}` did not finish: {err}", launch.plugin.name))?;
     drop(secrets_file);
     Ok((out.status, out.stdout))
+}
+
+pub(crate) fn talk(
+    launch: &Launch,
+    prompt: &Prompt,
+    hook: Option<buildc_plugin::message::HookInput>,
+) -> Result<crate::plugin::protocol::Ended, String> {
+    let (mut command, secrets_file) = launcher(launch, true)?;
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // The launcher leaves the terminal's foreground process group. Only buildc then receives the user's Ctrl-C and turns it into a cancel message.
+    command.process_group(0);
+    let mut child = command
+        .spawn()
+        .map_err(|err| format!("cannot start plugin `{}`: {err}", launch.plugin.name))?;
+    let ended = crate::plugin::protocol::serve(&mut child, &launch.plugin.name, prompt, hook);
+    drop(secrets_file);
+    ended
+}
+
+fn launcher(launch: &Launch, background: bool) -> Result<(Command, Option<Scratch>), String> {
+    let tool = tool()?;
+    let secrets_file = secrets(launch.plugin, launch.typed_secrets)?;
+    let host = Host::of(
+        tool,
+        &launch.plugin.access,
+        secrets_file.as_ref().map(|dir| dir.0.join("env")),
+    )?;
+    let script = script(tool, launch, &host)?;
+    let elevated = launch
+        .plugin
+        .access
+        .root
+        .then(|| elevation(host.desktop, background));
+    if elevated == Some(Elevation::CachedSudo) {
+        cache_sudo(&launch.plugin.name)?;
+    }
+    let mut command = match elevated {
+        None => Command::new("sh"),
+        Some(Elevation::Pkexec) => {
+            let mut command = Command::new("pkexec");
+            // A background process that reads the terminal stops on SIGTTIN.
+            // If no polkit agent runs, then this flag makes pkexec fail at once instead of stopping on its text prompt.
+            if background {
+                command.arg("--disable-internal-agent");
+            }
+            command
+        }
+        Some(Elevation::Sudo) => Command::new("sudo"),
+        Some(Elevation::CachedSudo) => {
+            let mut command = Command::new("sudo");
+            command.arg("-n");
+            command
+        }
+    };
+    if elevated.is_some() {
+        command.arg("sh");
+    }
+    command.args(["-c", &script]);
+    Ok((command, secrets_file))
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Elevation {
+    Pkexec,
+    Sudo,
+    /// sudo cannot ask for a password from a background process group. buildc runs "sudo -v" in the foreground first and then "sudo -n".
+    CachedSudo,
+}
+
+/// pkexec asks through a desktop dialog because a TUI or an agent holds the terminal that sudo asks in.
+fn elevation(desktop: bool, background: bool) -> Elevation {
+    match (desktop, background) {
+        (true, _) => Elevation::Pkexec,
+        (false, false) => Elevation::Sudo,
+        (false, true) => Elevation::CachedSudo,
+    }
+}
+
+fn cache_sudo(plugin: &str) -> Result<(), String> {
+    let status = Command::new("sudo")
+        .arg("-v")
+        .status()
+        .map_err(|err| format!("cannot start sudo for plugin `{plugin}`: {err}"))?;
+    match status.success() {
+        true => Ok(()),
+        false => Err(format!("sudo did not grant root to plugin `{plugin}`")),
+    }
 }
 
 pub(crate) fn separated(plugin: &Plugin) -> bool {
@@ -811,8 +880,8 @@ pub fn fill(args: &[String], values: &[(String, String)]) -> Result<Vec<String>,
 #[cfg(test)]
 mod tests {
     use super::{
-        fill, run_argv, script, secrets, submodules, tool, user_auth_file, Handoff, Host, Launch,
-        Tool, REPO,
+        elevation, fill, run_argv, script, secrets, submodules, tool, user_auth_file, Elevation,
+        Handoff, Host, Launch, Tool, REPO,
     };
     use crate::plugin::{probe as plugin, stand_in, Access, Plugin, Secret};
     use std::path::{Path, PathBuf};
@@ -860,6 +929,14 @@ mod tests {
             .filter(|pair| pair[0] == "-v")
             .map(|pair| pair[1].as_str())
             .collect()
+    }
+
+    #[test]
+    fn a_background_launcher_without_a_desktop_asks_sudo_first() {
+        assert_eq!(elevation(true, true), Elevation::Pkexec);
+        assert_eq!(elevation(true, false), Elevation::Pkexec);
+        assert_eq!(elevation(false, false), Elevation::Sudo);
+        assert_eq!(elevation(false, true), Elevation::CachedSudo);
     }
 
     #[test]

@@ -133,6 +133,7 @@ pub fn replace(holder: &str) -> String {
 }
 
 pub const CANCEL: &str = "Cancel";
+pub const CONTINUE: &str = "Continue";
 pub const RUN: &str = "Run";
 pub const NOT_SET: &str = "not set";
 pub const MASKED: &str = "*****";

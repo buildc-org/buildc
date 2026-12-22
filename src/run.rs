@@ -59,7 +59,13 @@ pub struct Reading {
 }
 
 pub fn run(command: Command, arg: Option<&str>, root: &Path) -> Run {
-    run_loaded(command, arg, root, crate::load(root))
+    run_loaded(
+        command,
+        arg,
+        root,
+        crate::load(root),
+        &common::prompt::Prompt::silent(),
+    )
 }
 
 pub(crate) fn run_loaded(
@@ -67,6 +73,7 @@ pub(crate) fn run_loaded(
     arg: Option<&str>,
     root: &Path,
     loaded: crate::Loaded,
+    prompt: &common::prompt::Prompt,
 ) -> Run {
     let (target_arg, image_arg, component_arg) = match command.arg() {
         Some(Arg::Target) => (arg, None, None),
@@ -99,7 +106,7 @@ pub(crate) fn run_loaded(
             // `check` drops the issues from deriving the content because `generate` reports them.
             derive_content(&list, &mut resolved, root, &mut Issues::default());
             let plan = emit::plan::build(root, &list, &resolved, &workflows).render();
-            crate::plugin::hook::check(&list.plugins, root, &plan, &mut issues);
+            crate::plugin::hook::check(&list.plugins, root, &plan, prompt, &mut issues);
         }
     }
 
@@ -139,8 +146,14 @@ pub(crate) fn run_loaded(
             .expect("generated_files writes plan.json for every repository");
         let mut record = Vec::new();
         if hooks_run {
-            let written =
-                crate::plugin::hook::generate(&list.plugins, root, &plan, &files, &mut issues);
+            let written = crate::plugin::hook::generate(
+                &list.plugins,
+                root,
+                &plan,
+                &files,
+                prompt,
+                &mut issues,
+            );
             files.extend(written.files);
             record = written.record;
         }

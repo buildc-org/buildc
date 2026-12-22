@@ -131,6 +131,7 @@ checksum = "b588b76d00fde79687d7646a9b5bdf3cc0f655e0bbd080335a95d7e96f3587da"
 name = "buildc"
 version = "0.2.10"
 dependencies = [
+ "buildc-plugin",
  "clap",
  "clap-markdown",
  "common",
@@ -140,6 +141,15 @@ dependencies = [
  "miette",
  "quick-xml",
  "tempfile",
+]
+
+[[package]]
+name = "buildc-plugin"
+version = "0.1.0"
+source = "git+https://github.com/buildc-org/common?rev=e4a1548c97afd8ad22a21a9dce67b5d1b5d580e4#e4a1548c97afd8ad22a21a9dce67b5d1b5d580e4"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -221,7 +231,7 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 [[package]]
 name = "common"
 version = "0.1.0"
-source = "git+https://github.com/buildc-org/common?rev=65cc62e8ac8c9d82108f18a028c6755ed8634195#65cc62e8ac8c9d82108f18a028c6755ed8634195"
+source = "git+https://github.com/buildc-org/common?rev=e4a1548c97afd8ad22a21a9dce67b5d1b5d580e4#e4a1548c97afd8ad22a21a9dce67b5d1b5d580e4"
 dependencies = [
  "libc",
  "ratatui",

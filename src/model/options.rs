@@ -41,6 +41,7 @@ pub enum OptType {
     Bool,
     List,
     Secret,
+    Password,
 }
 
 impl OptType {
@@ -50,6 +51,7 @@ impl OptType {
             "bool" => Some(Self::Bool),
             "list" => Some(Self::List),
             "secret" => Some(Self::Secret),
+            "password" => Some(Self::Password),
             _ => None,
         }
     }
@@ -136,7 +138,7 @@ pub(crate) fn env_value(ty: OptType, values: &[Value]) -> String {
             Some(true) => "1".into(),
             _ => "0".into(),
         },
-        OptType::String => values
+        OptType::String | OptType::Password => values
             .first()
             .and_then(|v| v.as_string())
             .unwrap_or_default()
@@ -197,7 +199,7 @@ pub(crate) fn check_values(
                 ok = false;
             }
         }
-        OptType::String => {
+        OptType::String | OptType::Password => {
             if values.len() != 1 || values[0].as_string().is_none() {
                 bad(
                     format!("option `{name}` is a string, so it takes exactly one"),
@@ -257,6 +259,11 @@ pub(crate) fn check_values(
 #[cfg(test)]
 mod tests {
     use super::Value;
+
+    #[test]
+    fn a_password_type_reads_as_its_own_type() {
+        assert!(super::OptType::parse("password") == Some(super::OptType::Password));
+    }
 
     #[test]
     fn a_value_is_written_as_kdl_spells_it() {

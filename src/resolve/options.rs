@@ -309,7 +309,7 @@ fn layered(
                         changes.push(change(verb, &values));
                     }
                 }
-                OptType::String | OptType::Bool | OptType::Secret => {
+                OptType::String | OptType::Bool | OptType::Secret | OptType::Password => {
                     let verb = match replaced.contains(&name) {
                         true => Verb::Replaces,
                         false => Verb::Sets,

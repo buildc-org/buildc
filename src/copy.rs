@@ -239,6 +239,14 @@ pub const ROW_SCRIPTS: &str = "scripts kept";
 pub const REMOTE_MADE: &str = "created on push";
 pub const REMOTE_NOT: &str = "not created";
 
+pub fn pulling_plugin_image(plugin: &str) -> String {
+    format!("Plugin image `{plugin}` is missing. Pulling now...")
+}
+
+pub fn again(label: &str) -> String {
+    format!("{label} again")
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

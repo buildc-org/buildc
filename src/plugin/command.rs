@@ -258,16 +258,17 @@ fn parsed(found: &Found, called: &str) -> Result<Vec<(String, String)>, Error> {
                 param.name
             )));
         }
-        let value =
-            match (inline, param.ty, negated) {
-                (Some(value), _, _) => value.to_string(),
-                (None, OptType::Bool, true) => "false".to_string(),
-                (None, OptType::Bool, false) => "true".to_string(),
-                (None, OptType::String | OptType::List | OptType::Secret, _) => words
+        let value = match (inline, param.ty, negated) {
+            (Some(value), _, _) => value.to_string(),
+            (None, OptType::Bool, true) => "false".to_string(),
+            (None, OptType::Bool, false) => "true".to_string(),
+            (None, OptType::String | OptType::List | OptType::Secret | OptType::Password, _) => {
+                words
                     .next()
                     .cloned()
-                    .ok_or_else(|| Error::Invocation(format!("`--{name}` needs a value")))?,
-            };
+                    .ok_or_else(|| Error::Invocation(format!("`--{name}` needs a value")))?
+            }
+        };
         given.push((param.name.clone(), value));
     }
     Ok(given)
@@ -478,7 +479,7 @@ fn checked(param: &Param, value: &str, list: &List) -> Result<(), Error> {
         OptType::List => value
             .split(' ')
             .all(|one| options.is_empty() || options.iter().any(|option| option == one)),
-        OptType::String | OptType::Secret => {
+        OptType::String | OptType::Secret | OptType::Password => {
             options.is_empty() || options.iter().any(|option| option == value)
         }
     };
@@ -745,9 +746,9 @@ pub fn run(root: &Path, list: &List, found: &Found, prompt: &Prompt) -> Result<E
     let asked;
     let answered;
     let mut typed_secrets = Vec::new();
-    let found = match form::opens(found, prompt) {
-        true => {
-            let form::Asked { words, secrets } = form::ask(root, list, found, prompt)?;
+    let found = match form::opens(found, list, prompt) {
+        Some(given) => {
+            let form::Asked { words, secrets } = form::ask(root, list, found, &given, prompt)?;
             asked = words;
             typed_secrets = secrets;
             answered = Found {
@@ -758,7 +759,7 @@ pub fn run(root: &Path, list: &List, found: &Found, prompt: &Prompt) -> Result<E
             };
             &answered
         }
-        false => found,
+        None => found,
     };
     let prepared = invocation(root, list, found, prompt)?;
     let held = match &prepared.handoff {

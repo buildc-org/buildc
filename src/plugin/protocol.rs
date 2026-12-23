@@ -5,13 +5,14 @@ use buildc_plugin::message::{
 use common::prompt::Prompt;
 use common::ui::{Choice, Field, Filled, Kind};
 use common::Error as PromptError;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::process::{Child, ExitStatus};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// A plugin that overruns its cleanup ends by its own limit before buildc tells the user or stops the launcher.
-const STOPPING: Duration = buildc_plugin::CLEANUP.saturating_add(Duration::from_secs(1));
+/// buildc waits only this long for a plugin that broke the protocol because such a plugin may ignore the cancel.
+const AFTER_ERROR: Duration = Duration::from_secs(6);
 
 const QUEUED_LINES: usize = 16;
 
@@ -34,7 +35,6 @@ enum Answered {
 struct Cancel {
     at: Instant,
     interrupts: usize,
-    overdue_shown: bool,
 }
 
 enum Talk {
@@ -79,8 +79,10 @@ pub(crate) fn serve(
     let turn = Arc::new(Mutex::new(()));
     let held = Arc::clone(&turn);
     let name = plugin.to_string();
-    let relay =
-        std::thread::spawn(move || relay_errors(errors, &mut std::io::stderr(), &held, &name));
+    let draws = prompt.draws();
+    let relay = std::thread::spawn(move || {
+        relay_errors(errors, &mut std::io::stderr(), &held, &name, draws)
+    });
     // A hook's answer line may reach MAX_ANSWER. A queue of one line bounds the memory that a hook's output holds.
     let (queued, limit) = match hook {
         Some(_) => (1, MAX_ANSWER),
@@ -117,10 +119,9 @@ pub(crate) fn serve(
             let cancel = Cancel {
                 at: Instant::now(),
                 interrupts: interrupts(),
-                overdue_shown: true,
             };
             if !matches!(
-                waited(child, plugin, cancel, &interrupts, Some(STOPPING))?,
+                waited(child, plugin, cancel, &interrupts, Some(AFTER_ERROR))?,
                 Waited::Exited(_)
             ) {
                 stopped(child, plugin);
@@ -235,11 +236,10 @@ fn talk(
                         }
                     }
                     Answered::Cancelled => {
-                        stop(to, plugin);
+                        cancel_by_user(to, plugin);
                         cancel = Some(Cancel {
                             at: Instant::now(),
                             interrupts: interrupts(),
-                            overdue_shown: false,
                         });
                         continue;
                     }
@@ -296,22 +296,21 @@ fn next(
     loop {
         let count = interrupts();
         match cancel {
-            None if count > 1 => return Ok(Next::Stopped),
+            None if count > 1 => {
+                below_ctrl_c();
+                return Ok(Next::Stopped);
+            }
             None if count > 0 => {
-                stop(to, plugin);
+                below_ctrl_c();
+                cancel_by_user(to, plugin);
                 *cancel = Some(Cancel {
                     at: Instant::now(),
                     interrupts: count,
-                    overdue_shown: false,
                 });
             }
-            Some(sent) if count > sent.interrupts => return Ok(Next::Stopped),
-            Some(sent) if !sent.overdue_shown && sent.at.elapsed() >= STOPPING => {
-                eprintln!(
-                    "plugin `{plugin}` still runs {} seconds after the cancel; press Ctrl-C again to stop it now",
-                    STOPPING.as_secs()
-                );
-                sent.overdue_shown = true;
+            Some(sent) if count > sent.interrupts => {
+                below_ctrl_c();
+                return Ok(Next::Stopped);
             }
             None | Some(_) => {}
         }
@@ -347,6 +346,18 @@ fn send(to: &mut impl Write, said: &str, plugin: &str) -> Result<(), String> {
     writeln!(to, "{said}")
         .and_then(|()| to.flush())
         .map_err(|err| format!("the stdin of plugin `{plugin}`: {err}"))
+}
+
+/// The terminal echoes `^C` with no line end. buildc starts its next line below the echo.
+fn below_ctrl_c() {
+    if std::io::stderr().is_terminal() {
+        eprintln!();
+    }
+}
+
+fn cancel_by_user(to: &mut impl Write, plugin: &str) {
+    eprintln!("{plugin} has been cancelled and is cleaning up before terminating. To terminate the operation before it finishes, press Ctrl + C now.");
+    send(to, &ToPlugin::Cancel.line(), plugin).ok();
 }
 
 fn stop(to: &mut impl Write, plugin: &str) {
@@ -385,6 +396,7 @@ fn waited(
             return Ok(Waited::Exited(status));
         }
         if interrupts() > cancel.interrupts {
+            below_ctrl_c();
             return Ok(Waited::Interrupted);
         }
         if limit.is_some_and(|limit| cancel.at.elapsed() >= limit) {
@@ -460,11 +472,11 @@ fn answered(prompt: &Prompt, plugin: &str, ask: &Ask) -> Result<Answered, String
             None => prompt.text(None, &question, "", default.as_deref()),
         }
         .map(Value::String),
-        Ask::Secret { text } => {
+        Ask::Secret { text, twice } => {
             let field = Asked {
                 id: String::new(),
                 label: text.clone(),
-                kind: FieldKind::Secret,
+                kind: FieldKind::Secret { twice: *twice },
                 about: None,
                 optional: false,
             };
@@ -500,13 +512,14 @@ fn unasked(plugin: &str, ask: &Ask) -> Answered {
         Ask::Secret { .. } => None,
         Ask::Form { fields, .. } => fields
             .iter()
+            .filter(|field| !matches!(field.kind, FieldKind::Fixed { .. }))
             .filter_map(|field| {
                 let default = match &field.kind {
                     FieldKind::Line { default } | FieldKind::Choose { default, .. } => {
                         default.clone().map(Value::String)
                     }
                     FieldKind::Confirm { default } => Some(Value::Bool(*default)),
-                    FieldKind::Secret => None,
+                    FieldKind::Secret { .. } | FieldKind::Fixed { .. } => None,
                 };
                 match (default, field.optional) {
                     (Some(value), _) => Some(Some((field.id.clone(), value))),
@@ -537,7 +550,8 @@ fn form(prompt: &Prompt, title: &str, asked: &[Asked]) -> Result<Answered, Strin
             "buildc reads a form or a secret only in a terminal that it draws".to_string(),
         ));
     }
-    let mut fields: Vec<Field> = asked.iter().map(field).collect();
+    let rows = rows_of(asked);
+    let mut fields: Vec<Field> = asked.iter().flat_map(fields_of).collect();
     let header = [common::ui::HeaderLine::Section(title.to_string())];
     let mut visited = Vec::new();
     let mut start = 0;
@@ -545,7 +559,7 @@ fn form(prompt: &Prompt, title: &str, asked: &[Asked]) -> Result<Answered, Strin
         let filled = common::ui::form(
             &mut fields,
             &[crate::copy::CONTINUE, crate::copy::CANCEL],
-            |fields| missing(asked, fields),
+            |fields| missing(asked, &rows, fields),
             |_| Vec::new(),
             |fields| (0..fields.len()).collect(),
             crate::copy::FORM_KEYS,
@@ -556,11 +570,34 @@ fn form(prompt: &Prompt, title: &str, asked: &[Asked]) -> Result<Answered, Strin
         )
         .map_err(|err| err.to_string())?;
         match filled {
-            Filled::Took(0) => return Ok(Answered::Value(Value::Object(values(asked, &fields)))),
+            Filled::Took(0) => {
+                return Ok(Answered::Value(Value::Object(values(
+                    asked, &rows, &fields,
+                ))))
+            }
             Filled::Changed(at) | Filled::Opened(at) => start = at,
             Filled::Table { .. } => {}
             Filled::Took(_) | Filled::Left => return Ok(Answered::Cancelled),
         }
+    }
+}
+
+fn rows_of(asked: &[Asked]) -> Vec<usize> {
+    asked
+        .iter()
+        .enumerate()
+        .flat_map(|(at, asked)| std::iter::repeat_n(at, fields_of(asked).len()))
+        .collect()
+}
+
+fn fields_of(asked: &Asked) -> Vec<Field> {
+    let first = field(asked);
+    match asked.kind {
+        FieldKind::Secret { twice: true } => {
+            let again = Field::secret(&crate::copy::again(&asked.label), "").again();
+            vec![first, again]
+        }
+        _ => vec![first],
     }
 }
 
@@ -569,7 +606,8 @@ fn field(asked: &Asked) -> Field {
         FieldKind::Line { default } => {
             Field::text(&asked.label, default.as_deref().unwrap_or_default())
         }
-        FieldKind::Secret => Field::secret(&asked.label, ""),
+        FieldKind::Secret { .. } => Field::secret(&asked.label, ""),
+        FieldKind::Fixed { value } => Field::fixed(&asked.label, value),
         FieldKind::Choose { choices, default } => {
             let at = default
                 .as_deref()
@@ -585,7 +623,7 @@ fn field(asked: &Asked) -> Field {
         }
     };
     let field = match &asked.about {
-        Some(about) => field.about(about),
+        Some(about) => field.columns(vec![common::ui::Cell::new(about)]),
         None => field,
     };
     match asked.optional {
@@ -594,32 +632,40 @@ fn field(asked: &Asked) -> Field {
     }
 }
 
-fn missing(asked: &[Asked], fields: &[Field]) -> Option<String> {
-    asked
-        .iter()
+fn missing(asked: &[Asked], rows: &[usize], fields: &[Field]) -> Option<String> {
+    rows.iter()
         .zip(fields)
-        .find(|(asked, field)| !asked.optional && field.value().is_empty())
-        .map(|(asked, _)| format!("{} needs a value", asked.label))
+        .find(|(at, field)| {
+            !asked[**at].optional
+                && !matches!(asked[**at].kind, FieldKind::Fixed { .. })
+                && field.value().is_empty()
+        })
+        .map(|(at, _)| format!("{} needs a value", asked[*at].label))
 }
 
-fn values(asked: &[Asked], fields: &[Field]) -> Map<String, Value> {
+fn values(asked: &[Asked], rows: &[usize], fields: &[Field]) -> Map<String, Value> {
+    let firsts = asked
+        .iter()
+        .enumerate()
+        .filter_map(|(at, _)| rows.iter().position(|row| *row == at));
     asked
         .iter()
-        .zip(fields)
+        .zip(firsts.map(|row| &fields[row]))
         .filter_map(|(asked, field)| {
             let value = match (&asked.kind, &field.kind) {
                 (FieldKind::Confirm { .. }, Kind::Pick { at, .. }) => Value::Bool(*at == Some(0)),
                 (FieldKind::Choose { choices, .. }, Kind::Pick { at, .. }) => {
                     Value::String(choices.get((*at)?)?.value.clone())
                 }
-                (FieldKind::Line { .. } | FieldKind::Secret, _)
+                (FieldKind::Fixed { .. }, _) => return None,
+                (FieldKind::Line { .. } | FieldKind::Secret { .. }, _)
                     if field.value().is_empty() && asked.optional =>
                 {
                     return None
                 }
                 (
                     FieldKind::Line { .. }
-                    | FieldKind::Secret
+                    | FieldKind::Secret { .. }
                     | FieldKind::Confirm { .. }
                     | FieldKind::Choose { .. },
                     _,
@@ -655,24 +701,114 @@ fn progressed(progress: &Progress) -> String {
     }
 }
 
-fn relay_errors(errors: impl Read, out: &mut impl Write, turn: &Mutex<()>, plugin: &str) {
+enum Pull {
+    Idle,
+    Running {
+        bar: Option<Box<common::ui::Progress>>,
+        held: VecDeque<String>,
+    },
+}
+
+const HELD_LINES: usize = 200;
+
+fn relay_errors(
+    errors: impl Read,
+    out: &mut impl Write,
+    turn: &Mutex<()>,
+    plugin: &str,
+    draws: bool,
+) {
     let mut errors = BufReader::new(errors);
     let limit = u64::try_from(MAX_LINE).expect("the line limit fits in 64 bits");
     let mut said = Vec::new();
+    let mut pull = Pull::Idle;
+    let mut first = true;
     loop {
         said.clear();
         match errors.by_ref().take(limit).read_until(b'\n', &mut said) {
-            Ok(0) => return,
+            Ok(0) => break,
             Ok(_) => {}
             Err(err) => {
                 eprintln!("buildc stopped reading the stderr of plugin `{plugin}`: {err}");
-                return;
+                break;
             }
         }
         let text = String::from_utf8_lossy(&said);
+        let line = cleaned(text.trim_end_matches(['\n', '\r']));
         let _turn = turn.lock();
-        writeln!(out, "{}", cleaned(text.trim_end_matches(['\n', '\r']))).ok();
+        // Only the first stderr line can start an image pull because the launch script prints the marker before the plugin program runs. A marker on a later line is plugin output and shows as the plugin wrote it.
+        let opens = std::mem::replace(&mut first, false);
+        let starts = line
+            .strip_prefix(crate::plugin::container::PULL_STARTS)
+            .filter(|_| opens);
+        pull = match (pull, starts) {
+            (Pull::Idle, Some(image)) => {
+                writeln!(out, "{}", crate::copy::pulling_plugin_image(plugin)).ok();
+                Pull::Running {
+                    bar: progress(image, draws),
+                    held: VecDeque::new(),
+                }
+            }
+            (Pull::Running { bar, .. }, _) if line == crate::plugin::container::PULL_ENDS => {
+                if let Some(bar) = bar {
+                    bar.close();
+                }
+                Pull::Idle
+            }
+            (
+                Pull::Running {
+                    bar: Some(mut bar),
+                    mut held,
+                },
+                _,
+            ) => {
+                if held.len() == HELD_LINES {
+                    held.pop_front();
+                }
+                held.push_back(line);
+                match bar.advance() {
+                    Ok(()) => Pull::Running {
+                        bar: Some(bar),
+                        held,
+                    },
+                    Err(_) => {
+                        bar.close();
+                        for line in held.drain(..) {
+                            writeln!(out, "{line}").ok();
+                        }
+                        Pull::Running { bar: None, held }
+                    }
+                }
+            }
+            (Pull::Running { bar: None, held }, _) => {
+                writeln!(out, "{line}").ok();
+                Pull::Running { bar: None, held }
+            }
+            (Pull::Idle, None) => {
+                writeln!(out, "{line}").ok();
+                Pull::Idle
+            }
+        };
     }
+    // A failed pull exits the launch script before the end marker. The held pull lines then carry the container tool's error to the user.
+    if let Pull::Running { bar, held } = pull {
+        if let Some(bar) = bar {
+            bar.close();
+        }
+        let _turn = turn.lock();
+        for line in held {
+            writeln!(out, "{line}").ok();
+        }
+    }
+}
+
+fn progress(image: &str, draws: bool) -> Option<Box<common::ui::Progress>> {
+    if !draws || !std::io::stdout().is_terminal() || !std::io::stderr().is_terminal() {
+        return None;
+    }
+    let mut bar = common::ui::Progress::open("").ok()?;
+    bar.step(0, 95, image).ok()?;
+    Some(Box::new(bar))
 }
 
 fn cleaned(said: &str) -> String {
@@ -1133,11 +1269,7 @@ mod tests {
     }
 
     fn cancel_at(at: Instant, interrupts: usize) -> Cancel {
-        Cancel {
-            at,
-            interrupts,
-            overdue_shown: false,
-        }
+        Cancel { at, interrupts }
     }
 
     #[test]
@@ -1146,11 +1278,17 @@ mod tests {
             .spawn()
             .expect("the test starts true");
         let late = Instant::now()
-            .checked_sub(STOPPING)
+            .checked_sub(AFTER_ERROR)
             .expect("the clock reaches back past the limit");
         std::thread::sleep(Duration::from_millis(200));
-        let exited = waited(&mut done, "disk", cancel_at(late, 0), &|| 0, Some(STOPPING))
-            .expect("the wait reads the child");
+        let exited = waited(
+            &mut done,
+            "disk",
+            cancel_at(late, 0),
+            &|| 0,
+            Some(AFTER_ERROR),
+        )
+        .expect("the wait reads the child");
         assert!(matches!(exited, Waited::Exited(status) if status.success()));
         let mut busy = std::process::Command::new("sleep")
             .arg("10")
@@ -1159,14 +1297,14 @@ mod tests {
         let pressed = waited(&mut busy, "disk", cancel_at(Instant::now(), 1), &|| 2, None)
             .expect("the wait reads the child");
         let nearly = Instant::now()
-            .checked_sub(STOPPING - Duration::from_millis(200))
+            .checked_sub(AFTER_ERROR - Duration::from_millis(200))
             .expect("the clock reaches back nearly to the limit");
         let quiet = waited(
             &mut busy,
             "disk",
             cancel_at(nearly, 1),
             &|| 1,
-            Some(STOPPING),
+            Some(AFTER_ERROR),
         );
         busy.kill().expect("the test ends its own sleep");
         busy.wait().expect("the test waits for its own sleep");
@@ -1211,6 +1349,25 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_asked_twice_takes_two_rows_and_answers_once() {
+        let asked = [
+            asked_field("user", FieldKind::Fixed { value: "x".into() }, false),
+            asked_field("password", FieldKind::Secret { twice: true }, false),
+        ];
+        let rows = rows_of(&asked);
+        assert_eq!(rows, [0, 1, 1]);
+        let fields: Vec<Field> = asked.iter().flat_map(fields_of).collect();
+        assert_eq!(fields.len(), 3);
+        assert_eq!(fields[2].label, "PASSWORD again");
+        let mut typed = fields;
+        typed[1] = Field::secret("PASSWORD", "pw");
+        typed[2] = Field::secret("PASSWORD again", "pw").again();
+        let mut expected = Map::new();
+        expected.insert("password".into(), Value::String("pw".into()));
+        assert_eq!(values(&asked, &rows, &typed), expected);
+    }
+
+    #[test]
     fn a_form_answer_holds_each_field_as_its_kind_reads() {
         let choices = || {
             vec![
@@ -1251,15 +1408,18 @@ mod tests {
         expected.insert("admin".into(), Value::Bool(false));
         expected.insert("type".into(), Value::String("raw".into()));
         expected.insert("user".into(), Value::String("core".into()));
-        assert_eq!(values(&asked, &fields), expected);
-        assert_eq!(missing(&asked, &fields), None);
+        assert_eq!(values(&asked, &rows_of(&asked), &fields), expected);
+        assert_eq!(missing(&asked, &rows_of(&asked), &fields), None);
         let required = [asked_field("user", line(), false)];
         assert_eq!(
-            missing(&required, &[Field::text("USER", "")]),
+            missing(&required, &rows_of(&required), &[Field::text("USER", "")]),
             Some("USER needs a value".into())
         );
         let optional = [asked_field("note", line(), true)];
-        assert_eq!(missing(&optional, &[Field::text("NOTE", "")]), None);
+        assert_eq!(
+            missing(&optional, &rows_of(&optional), &[Field::text("NOTE", "")]),
+            None
+        );
         let kept = [
             asked_field("note", line(), true),
             asked_field("user", line(), false),
@@ -1268,7 +1428,11 @@ mod tests {
         filled.insert("note".into(), Value::String("hi".into()));
         filled.insert("user".into(), Value::String(String::new()));
         assert_eq!(
-            values(&kept, &[Field::text("NOTE", "hi"), Field::text("USER", "")]),
+            values(
+                &kept,
+                &rows_of(&kept),
+                &[Field::text("NOTE", "hi"), Field::text("USER", "")]
+            ),
             filled
         );
     }
@@ -1388,7 +1552,7 @@ mod tests {
                 },
                 false,
             ),
-            asked_field("password", FieldKind::Secret, false),
+            asked_field("password", FieldKind::Secret { twice: false }, false),
             asked_field("admin", FieldKind::Confirm { default: false }, true),
             asked_field(
                 "type",
@@ -1402,7 +1566,7 @@ mod tests {
         let fields: Vec<Field> = asked.iter().map(field).collect();
         let visible: Vec<usize> = (0..fields.len()).collect();
         let header = [common::ui::HeaderLine::Section(framed("vm", "Login"))];
-        let blocked = missing(&asked, &fields);
+        let blocked = missing(&asked, &rows_of(&asked), &fields);
         let frame = FormFrame {
             fields: &fields,
             visible: &visible,
@@ -1482,10 +1646,76 @@ mod tests {
         let mut errors = b"first \xff line\n".to_vec();
         errors.extend(b"second line\n");
         let mut shown = Vec::new();
-        relay_errors(Cursor::new(errors), &mut shown, &Mutex::new(()), "disk");
+        relay_errors(
+            Cursor::new(errors),
+            &mut shown,
+            &Mutex::new(()),
+            "disk",
+            false,
+        );
         assert_eq!(
             String::from_utf8_lossy(&shown),
             "first \u{fffd} line\nsecond line\n"
+        );
+    }
+
+    #[test]
+    fn a_plugin_image_pull_without_a_bar_says_one_line_and_then_the_pull_output() {
+        let errors = format!(
+            "{}ghcr.io/acme/qemu:3\nTrying to pull ghcr.io/acme/qemu:3...\nCopying blob sha256:aa\n{}\nplugin line\n",
+            crate::plugin::container::PULL_STARTS,
+            crate::plugin::container::PULL_ENDS
+        );
+        let mut shown = Vec::new();
+        relay_errors(
+            Cursor::new(errors),
+            &mut shown,
+            &Mutex::new(()),
+            "qemu",
+            false,
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&shown),
+            "Plugin image `qemu` is missing. Pulling now...\nTrying to pull ghcr.io/acme/qemu:3...\nCopying blob sha256:aa\nplugin line\n"
+        );
+    }
+
+    #[test]
+    fn a_pull_without_a_bar_shows_its_output_and_its_error() {
+        let errors = format!(
+            "{}ghcr.io/acme/qemu:3\nError: unauthorized\n",
+            crate::plugin::container::PULL_STARTS
+        );
+        let mut shown = Vec::new();
+        relay_errors(
+            Cursor::new(errors),
+            &mut shown,
+            &Mutex::new(()),
+            "qemu",
+            false,
+        );
+        assert!(String::from_utf8_lossy(&shown).ends_with("Error: unauthorized\n"));
+    }
+
+    #[test]
+    fn a_pull_marker_after_the_first_line_is_plugin_output() {
+        let errors = format!(
+            "plugin line\n{}ghcr.io/acme/qemu:3\n",
+            crate::plugin::container::PULL_STARTS
+        );
+        let mut shown = Vec::new();
+        relay_errors(
+            Cursor::new(errors),
+            &mut shown,
+            &Mutex::new(()),
+            "qemu",
+            false,
+        );
+        let shown = String::from_utf8_lossy(&shown);
+        assert!(!shown.contains("is missing. Pulling now"), "{shown}");
+        assert!(
+            shown.contains(crate::plugin::container::PULL_STARTS),
+            "{shown}"
         );
     }
 

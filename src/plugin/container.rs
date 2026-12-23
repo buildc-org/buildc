@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::init::Scratch;
 use crate::plugin::{Access, Plugin, Run};
 use common::prompt::Prompt;
@@ -166,6 +167,9 @@ fn graph_root(tool: Tool) -> Result<PathBuf, String> {
         )),
     }
 }
+
+pub(crate) const PULL_STARTS: &str = "buildc-plugin-image-pull ";
+pub(crate) const PULL_ENDS: &str = "buildc-plugin-image-pulled";
 
 pub(crate) fn run_of(plugin: &Plugin) -> Result<&Run, String> {
     plugin.run.as_ref().ok_or_else(|| {
@@ -512,6 +516,20 @@ fn user_auth_file(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<Pa
     .find(|file| file.is_file())
 }
 
+fn pull_argv(program: &str, image: &str, root: bool, quiet: bool) -> Vec<String> {
+    let mut pull = vec![program.to_string(), "pull".into()];
+    if quiet {
+        pull.push("-q".into());
+    }
+    if root {
+        if let Some(auth) = user_auth_file(|name| std::env::var_os(name)) {
+            pull.extend(["--authfile".into(), auth.display().to_string()]);
+        }
+    }
+    pull.push(image.to_string());
+    pull
+}
+
 pub fn script(tool: Tool, launch: &Launch, host: &Host) -> Result<String, String> {
     let plugin = launch.plugin;
     let run = run_of(plugin)?;
@@ -528,19 +546,39 @@ pub fn script(tool: Tool, launch: &Launch, host: &Host) -> Result<String, String
     // Each used image is therefore pulled before a root call borrows the published tag.
     for used in &run.uses {
         let pinned = used.locked(&plugin.name)?;
-        let mut pull = vec![program.clone(), "pull".into(), "-q".into()];
-        if plugin.access.root {
-            if let Some(auth) = user_auth_file(|name| std::env::var_os(name)) {
-                pull.extend(["--authfile".into(), auth.display().to_string()]);
-            }
-        }
-        pull.push(pinned.clone());
+        let pull = pull_argv(&program, &pinned, plugin.access.root, true);
         let held = [program.clone(), "image".into(), "inspect".into(), pinned];
         // The image inspect fails quietly if the image store does not hold the digest. The pull then fetches it.
         lines.push(format!(
             "{} > /dev/null 2>&1 || {} > /dev/null || exit $?",
             line(&held),
             line(&pull)
+        ));
+    }
+    // The plugin image pull runs before the target image borrows a published tag because an exit after the borrow skips the tag's restore.
+    if let (None, Some(image)) = (&launch.image, run.pinned()) {
+        let pull = pull_argv(&program, &image, plugin.access.root, false);
+        let held = [
+            program.clone(),
+            "image".into(),
+            "inspect".into(),
+            image.clone(),
+        ];
+        // The pull markers need buildc's stderr relay. A plugin that holds the terminal writes its stderr to the terminal directly.
+        let (starts, ends) = match plugin.access.terminal {
+            true => (copy::pulling_plugin_image(&plugin.name), String::new()),
+            false => (format!("{PULL_STARTS}{image}"), PULL_ENDS.to_string()),
+        };
+        let said = |text: &str| match text.is_empty() {
+            true => String::new(),
+            false => format!("printf '%s\\n' {} >&2; ", quote(text)),
+        };
+        lines.push(format!(
+            "{} < /dev/null > /dev/null 2>&1 || {{ {}{} < /dev/null >&2 || exit $?; {}}}",
+            line(&held),
+            said(&starts),
+            line(&pull),
+            said(&ends)
         ));
     }
     // The target image sits in the store of the user. Rootful podman reads only the root store.
@@ -562,13 +600,7 @@ pub fn script(tool: Tool, launch: &Launch, host: &Host) -> Result<String, String
                 *tag,
             ),
             Handoff::Pull { reference, tag } => {
-                // Podman as root reads the registry logins of root. The pull names the login file of the user so that the root store pulls with the logins of the user.
-                let mut pull = vec![program.clone(), "pull".into(), "-q".into()];
-                if let Some(auth) = user_auth_file(|name| std::env::var_os(name)) {
-                    pull.extend(["--authfile".into(), auth.display().to_string()]);
-                }
-                pull.push((*reference).to_string());
-                (pull, *reference, *tag)
+                (pull_argv(&program, reference, true, true), *reference, *tag)
             }
         };
         lines.push(format!("{} > /dev/null || exit $?", line(&fetch)));
@@ -1292,11 +1324,51 @@ mod tests {
         let said = script(Tool::Podman, &call, &host()).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
         let lines: Vec<&str> = said.lines().collect();
+        assert!(lines[1].contains("'image' 'inspect'"), "{said}");
         assert_eq!(
-            lines[1],
+            lines[2],
             "'podman' 'load' '-q' '-i' '/tmp/buildc-image-1/target.tar' > /dev/null || exit $?"
         );
-        assert!(lines[2].starts_with("'podman' 'run'"), "{said}");
+        assert!(lines[3].starts_with("'podman' 'run'"), "{said}");
+    }
+
+    #[test]
+    fn a_missing_plugin_image_is_pulled_between_the_markers_before_the_run() {
+        let root = repo("plugin-pull");
+        let plugin = plugin(Access::default(), false);
+        let call = launch(&plugin, &root, &[]);
+        let said = script(Tool::Podman, &call, &host()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let checked = said
+            .lines()
+            .position(|line| line.contains("'image' 'inspect'"))
+            .expect("the script checks the plugin image");
+        let check = said.lines().nth(checked).unwrap();
+        assert!(check.contains(super::PULL_STARTS), "{check}");
+        assert!(check.contains(super::PULL_ENDS), "{check}");
+        assert!(check.contains("'pull'"), "{check}");
+        let run = said
+            .lines()
+            .position(|line| line.starts_with("'podman' 'run'"))
+            .expect("the script runs the plugin");
+        assert!(checked < run, "{said}");
+    }
+
+    #[test]
+    fn a_terminal_plugin_script_says_the_pull_message_itself() {
+        let root = repo("terminal-pull");
+        let plugin = plugin(
+            Access {
+                terminal: true,
+                ..Access::default()
+            },
+            false,
+        );
+        let call = launch(&plugin, &root, &[]);
+        let said = script(Tool::Podman, &call, &host()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(said.contains("Plugin image `probe` is missing."), "{said}");
+        assert!(!said.contains(super::PULL_STARTS), "{said}");
     }
 
     #[test]
@@ -1315,9 +1387,9 @@ mod tests {
         let said = script(Tool::Podman, &call, &host()).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
         let lines: Vec<&str> = said.lines().collect();
-        assert!(lines[1].starts_with("'podman' 'pull' '-q' "), "{said}");
+        assert!(lines[2].starts_with("'podman' 'pull' '-q' "), "{said}");
         assert!(
-            lines[1].ends_with("'quay.io/fedora/fedora-bootc@sha256:abc' > /dev/null || exit $?"),
+            lines[2].ends_with("'quay.io/fedora/fedora-bootc@sha256:abc' > /dev/null || exit $?"),
             "{said}"
         );
         assert!(
@@ -1983,11 +2055,11 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         let lines: Vec<&str> = said.lines().collect();
         assert_eq!(
-            lines[2],
+            lines[3],
             "prior=\"$('podman' image inspect --format '{{.Id}}' 'ghcr.io/me/web:latest' 2> /dev/null || true)\""
         );
         assert_eq!(
-            lines[3],
+            lines[4],
             "'podman' 'tag' 'localhost/web:latest' 'ghcr.io/me/web:latest' > /dev/null || exit $?"
         );
         let restore = lines.len() - 2;

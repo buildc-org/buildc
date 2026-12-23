@@ -963,7 +963,7 @@ fn check_references(top: &[KdlNode], options: &[Opt], src: &Source, issues: &mut
                 .find(|opt| opt.name == name)
                 .map(|opt| opt.ty)
             {
-                Some(OptType::String) => continue,
+                Some(OptType::String | OptType::Password) => continue,
                 None if resolve_options::BUILD_VALUES.contains(&name.as_str()) => continue,
                 Some(OptType::Bool) => format!("`{{{name}}}` reads a bool option"),
                 Some(OptType::List) => format!("`{{{name}}}` reads a list option"),

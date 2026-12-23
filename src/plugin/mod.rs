@@ -1600,7 +1600,7 @@ pub(crate) fn typed_options(
             None => continue,
             // A secret reaches the container only as a podman secret.
             Some(OptType::Secret) => continue,
-            Some(OptType::String) => Json::from(value.as_str()),
+            Some(OptType::String | OptType::Password) => Json::from(value.as_str()),
             Some(OptType::Bool) => match value.as_str() {
                 "true" | "1" => Json::Bool(true),
                 "false" | "0" => Json::Bool(false),

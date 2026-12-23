@@ -14,7 +14,7 @@ use crate::parse::schema::{check_doc, Arg, Kind, Node, Prop, Say, FILE_SCHEMA_VE
 use crate::parse::tree::{is_explicit_path, Props};
 use crate::parse::{asset, boolean, check_capability, check_path, child, flag, int_prop, kids};
 use crate::parse::{bool_arg, string_arg, string_args, syntax_issue};
-use crate::parse::{names, options, prop, text};
+use crate::parse::{names, options, prop, text, variable};
 use crate::resolve::options as resolve_options;
 use crate::runtime::{class_names, VERIFY_CLASSES};
 use kdl::{KdlDocument, KdlNode};
@@ -22,6 +22,31 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 const TOKEN_HELP: &str = "package names and repo IDs are emitted straight into the RUN line, so they are limited to letters, digits and . _ + : -, and a package name takes one = before its version; anything else belongs in component.sh, where it can be quoted deliberately";
+
+/// A component secret reaches the image build as the file `/run/secrets/<id>` and never as an environment variable.
+/// Its id may hold `.` and `-` because no process reads it as a variable name.
+/// A leading `.` is refused because an id of `.` or `..` would turn `/run/secrets/<id>` into `/run/secrets` or `/run` itself.
+fn secret_id(name: &str, node: &KdlNode, src: &Source, issues: &mut Issues) -> bool {
+    let valid = !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !valid {
+        issues.push(
+            Issue::new(format!("`{name}` is not a secret id"), src)
+                .at(node.name().span(), "not a secret id")
+                .help("a secret id holds letters, digits and `. _ -` and does not start with `.`"),
+        );
+    }
+    valid
+}
+
+/// A plain path holds no character that a shell or a `--mount` option reads as syntax.
+fn plain_path(path: &str) -> bool {
+    path.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '+'))
+}
 
 fn bad_token(value: &str) -> Option<&'static str> {
     if value.is_empty() {
@@ -1814,16 +1839,23 @@ impl Component {
                 }
                 "overrides" => component.parse_overrides(node, src, issues),
                 "mode" => component.parse_mode(node, src, issues),
-                kind @ ("secret" | "arg") => {
+                "secret" => {
                     for name in string_args(node) {
-                        let decl = Decl {
-                            name: name.to_string(),
-                            span: node.name().span().into(),
-                        };
-                        if kind == "secret" {
-                            component.secrets.push(decl);
-                        } else {
-                            component.args.push(decl);
+                        if secret_id(name, node, src, issues) {
+                            component.secrets.push(Decl {
+                                name: name.to_string(),
+                                span: node.name().span().into(),
+                            });
+                        }
+                    }
+                }
+                "arg" => {
+                    for name in string_args(node) {
+                        if variable(name, node, src, issues) {
+                            component.args.push(Decl {
+                                name: name.to_string(),
+                                span: node.name().span().into(),
+                            });
                         }
                     }
                 }
@@ -2882,11 +2914,7 @@ impl Component {
             return;
         };
         let span: Span = node.name().span().into();
-        // A declared path reaches the generated layer script and the Containerfile unquoted.
-        if !declared
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '+'))
-        {
+        if !plain_path(declared) {
             issues.push(
                 Issue::new(
                     format!("`{declared}` has a character that a declared path cannot hold"),
@@ -2948,7 +2976,16 @@ impl Component {
     fn parse_helpers(&mut self, node: &KdlNode, dir: &Path, src: &Source, issues: &mut Issues) {
         for helper in string_args(node) {
             let path = Path::new(helper);
-            if path.is_absolute()
+            if !plain_path(helper) {
+                issues.push(
+                    Issue::new(
+                        format!("`{helper}` has a character that a helper path cannot hold"),
+                        src,
+                    )
+                    .at(node.name().span(), "not a plain path")
+                    .help("a helper path holds letters, digits and `. _ - + /`"),
+                );
+            } else if path.is_absolute()
                 || path
                     .components()
                     .any(|part| !matches!(part, std::path::Component::Normal(_)))

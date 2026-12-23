@@ -94,6 +94,24 @@ pub(crate) fn check_capability(name: &str, span: Span, src: &Source, issues: &mu
     );
 }
 
+pub(crate) fn variable(name: &str, node: &KdlNode, src: &Source, issues: &mut Issues) -> bool {
+    let valid = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid {
+        issues.push(
+            Issue::new(format!("`{name}` is not a variable name"), src)
+                .at(node.name().span(), "not a variable")
+                .help(
+                    "a variable name starts with a letter or `_` and holds letters, digits and `_`",
+                ),
+        );
+    }
+    valid
+}
+
 pub(crate) fn check_path(path: &str, span: Span, src: &Source, issues: &mut Issues) {
     if path.starts_with('/') {
         return;

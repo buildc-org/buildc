@@ -4,7 +4,7 @@ use crate::model::image::is_name;
 use crate::model::options::{check_values, is_null, Opt, OptType, Value};
 use crate::parse::options::{args, is_setting, parse_option, setting, OPTIONAL as OPTION_OPTIONAL};
 use crate::parse::schema::{check_doc, Arg, Kind, Node, Prop, Say, FILE_SCHEMA_VERSION};
-use crate::parse::{child, kids, prop, string_arg, string_args, syntax_issue};
+use crate::parse::{child, kids, prop, string_arg, string_args, syntax_issue, variable};
 use crate::plugin::{
     is_capability, Access, Command, Files, Hook, Param, Plugin, Requirement, Run, Secret,
     Selection, Wanted,
@@ -1850,24 +1850,6 @@ fn secrets(node: &KdlNode, src: &Source, issues: &mut Issues) -> Vec<Secret> {
         }
     }
     secrets
-}
-
-fn variable(name: &str, node: &KdlNode, src: &Source, issues: &mut Issues) -> bool {
-    let valid = name
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !valid {
-        issues.push(
-            Issue::new(format!("`{name}` is not a variable name"), src)
-                .at(node.name().span(), "not a variable")
-                .help(
-                    "a variable name starts with a letter or `_` and holds letters, digits and `_`",
-                ),
-        );
-    }
-    valid
 }
 
 fn child_dirs(dir: &Path, src: &Source, issues: &mut Issues) -> Vec<PathBuf> {

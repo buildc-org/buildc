@@ -17,6 +17,9 @@ enum Edit {
         variable: String,
         needs: Option<String>,
     },
+    Password {
+        needs: Option<String>,
+    },
 }
 
 struct Row<'a> {
@@ -29,14 +32,136 @@ struct Row<'a> {
     chosen: Option<String>,
     /// A shown value that differs from the value that `refresh` wrote is the user's pick.
     written: String,
+    again: bool,
+    /// The value that the row starts from before a target's build record fills it.
+    configured: String,
+    /// The run reads the row's value from the target's build record when the call gives none.
+    install: bool,
 }
 
-pub(super) fn opens(found: &Found, prompt: &Prompt) -> bool {
+pub(super) fn opens(found: &Found, list: &List, prompt: &Prompt) -> Option<Vec<(String, String)>> {
+    if !prompt.draws() {
+        return None;
+    }
+    leaves_a_row(found, |param, value| {
+        super::checked(param, value, list).is_ok()
+    })
+}
+
+fn leaves_a_row(
+    found: &Found,
+    accepts: impl Fn(&Param, &str) -> bool,
+) -> Option<Vec<(String, String)>> {
     let command = leaf(found);
-    found.rest.is_empty()
-        && command.commands.is_empty()
-        && !command.params.is_empty()
-        && prompt.draws()
+    if !command.commands.is_empty() || command.params.is_empty() {
+        return None;
+    }
+    // If the call does not parse or gives a value that buildc refuses, then the command runs without the form. The user then reads the error.
+    let given = super::parsed(found, &super::words(&found.path)).ok()?;
+    let refused = given.iter().any(|(name, value)| {
+        command
+            .params
+            .iter()
+            .find(|param| param.name == *name)
+            .is_some_and(|param| !accepts(param, value))
+    });
+    if refused {
+        return None;
+    }
+    let arguments: Vec<(String, String)> = given
+        .iter()
+        .filter(|(name, _)| {
+            command
+                .params
+                .iter()
+                .any(|param| !param.flag && param.name == *name)
+        })
+        .cloned()
+        .collect();
+    let leaves = command
+        .params
+        .iter()
+        .filter(|param| !fills_file_folder(command, param))
+        .filter(|param| {
+            !picks_backend(command, param)
+                || first_serving(command, &arguments) == Some(param.name.as_str())
+        })
+        .any(|param| {
+            let held = match param.ty {
+                OptType::Secret => {
+                    std::env::var_os(super::variable_of(found, &param.name)).is_some()
+                }
+                _ => given.iter().any(|(name, _)| *name == param.name),
+            };
+            !held
+        });
+    leaves.then_some(given)
+}
+
+fn flags_of(command: &Command, given: &[(String, String)]) -> Vec<(String, String)> {
+    given
+        .iter()
+        .filter(|(name, _)| {
+            command
+                .params
+                .iter()
+                .any(|param| param.flag && param.name == *name)
+        })
+        .cloned()
+        .collect()
+}
+
+fn with_flags(options: &[(String, String)], flags: &[(String, String)]) -> Vec<(String, String)> {
+    let mut merged: Vec<(String, String)> = options
+        .iter()
+        .filter(|(name, _)| !flags.iter().any(|(given, _)| given == name))
+        .cloned()
+        .collect();
+    merged.extend(flags.iter().cloned());
+    merged
+}
+
+/// The run reads a build's install answers from its image's build record. The form shows them before the user presses Run.
+/// A value that the user changed stays. The row of an answer that the record lacks goes back to its configured value.
+fn fill_install(root: &Path, found: &Found, rows: &mut [Row], fields: &mut [Field]) {
+    let installs = super::from_install(found);
+    let Some(at) = rows.iter().position(|row| row.param.from_builds) else {
+        return;
+    };
+    let target = fields[at].value();
+    if installs.is_empty() || target.is_empty() || super::target::is_reference(&target) {
+        return;
+    }
+    // If buildc cannot read the plan or run podman, then the rows keep their values. The run reports the failure.
+    let Ok(resolved) = super::target::resolve(root, &target, false, false) else {
+        return;
+    };
+    let (mut recorded, mut values) = (Vec::new(), Vec::new());
+    super::target::take_answers(&installs, resolved.answers, &mut recorded, &mut values);
+    for row in 0..rows.len() {
+        let name = rows[row].param.name.clone();
+        if rows[row].again || !rows[row].install || !untouched(&rows[row], &fields[row]) {
+            continue;
+        }
+        let value = recorded
+            .iter()
+            .find(|(held, _)| *held == name)
+            .map_or_else(|| rows[row].configured.clone(), |(_, value)| value.clone());
+        rows[row].start = shown_value(&rows[row].edit, &value);
+        fields[row] = field(&rows[row], &rows[row].start);
+    }
+}
+
+fn untouched(row: &Row, field_at: &Field) -> bool {
+    field_at.value() == field(row, &row.start).value()
+}
+
+fn fill_given(rows: &[Row], fields: &mut [Field], given: &[(String, String)]) {
+    for (name, value) in given {
+        for at in (0..rows.len()).filter(|at| rows[*at].param.name == *name) {
+            fields[at] = field(&rows[at], &shown_value(&rows[at].edit, value));
+        }
+    }
 }
 
 fn leaf<'a>(found: &Found<'a>) -> &'a Command {
@@ -52,16 +177,21 @@ pub(super) fn ask(
     root: &Path,
     list: &List,
     found: &Found,
+    given: &[(String, String)],
     prompt: &Prompt,
 ) -> Result<Asked, Error> {
     let command = leaf(found);
     let options = call_options(found);
+    let flags_given = flags_of(command, given);
+    let options_with_flags = with_flags(&options, &flags_given);
     let targets: Vec<String> = list.targets().iter().map(ToString::to_string).collect();
     let capabilities = capabilities_of(list);
-    let mut rows = rows(found, &options, &targets, root);
+    let mut rows = rows(found, &options, &options_with_flags, &targets, root);
     let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
-    secret_rows(&rows, &mut fields);
+    fill_given(&rows, &mut fields, given);
+    masked_rows(&rows, &mut fields);
     refresh(found, &options, &capabilities, &mut rows, &mut fields);
+    fill_install(root, found, &mut rows, &mut fields);
     let header: Vec<HeaderLine> = match command.description.is_empty() {
         true => Vec::new(),
         false => vec![HeaderLine::Section(command.description.clone())],
@@ -87,23 +217,29 @@ pub(super) fn ask(
             &mut visited,
         )? {
             Filled::Took(0) => {
+                let visible = visible_rows(command, &rows, &fields);
+                let mut words = words(&rows, &fields, &visible);
+                words.extend(unshown(&rows, &visible, &flags_given));
                 return Ok(Asked {
-                    words: words(&rows, &fields, &visible_rows(command, &rows, &fields)),
+                    words,
                     secrets: typed(&rows, &fields),
-                })
+                });
             }
             Filled::Changed(at) => {
                 let value = fields[at].value();
                 fields[at] = field(&rows[at], &value);
-                secret_rows(&rows, &mut fields);
+                masked_rows(&rows, &mut fields);
                 refresh(found, &options, &capabilities, &mut rows, &mut fields);
-                start = at;
+                if rows[at].param.from_builds {
+                    fill_install(root, found, &mut rows, &mut fields);
+                }
+                start = common::ui::reopen_at(at);
             }
             Filled::Opened(at) => {
-                if let Some(path) = picked(root, &rows, &options, at, prompt)? {
+                if let Some(path) = picked(root, &rows, &options_with_flags, at, prompt)? {
                     fields[at] = field(&rows[at], &path);
                 }
-                secret_rows(&rows, &mut fields);
+                masked_rows(&rows, &mut fields);
                 refresh(found, &options, &capabilities, &mut rows, &mut fields);
                 start = at;
             }
@@ -116,6 +252,7 @@ pub(super) fn ask(
 fn rows<'a>(
     found: &Found<'a>,
     options: &[(String, String)],
+    options_with_flags: &[(String, String)],
     targets: &[String],
     root: &Path,
 ) -> Vec<Row<'a>> {
@@ -128,6 +265,9 @@ fn rows<'a>(
             let picks_backend = picks_backend(command, param);
             let edit = match (&param.files, param.ty) {
                 (_, OptType::Secret) => secret_edit(found, &param.name),
+                (_, OptType::Password) => Edit::Password {
+                    needs: needs_of(found, &param.name),
+                },
                 (Some(_), _) => Edit::Files,
                 (None, OptType::Bool) => Edit::Toggle,
                 (None, OptType::String | OptType::List) if param.from_builds => {
@@ -142,12 +282,13 @@ fn rows<'a>(
                 (None, OptType::String | OptType::List) => Edit::Text,
             };
             let start = match (param.flag, &param.files) {
+                // A flag row starts from the value that `buildc.kdl` or the option's default gives. The call's own flag then reads as a change and reaches the command.
                 (true, _) => options
                     .iter()
                     .find(|(name, _)| *name == param.name)
                     .map(|(_, value)| shown_value(&edit, value))
                     .unwrap_or_default(),
-                (false, Some(files)) => only_file(root, files, options),
+                (false, Some(files)) => only_file(root, files, options_with_flags),
                 (false, None) if param.default.is_empty() && param.ty != OptType::Bool => {
                     String::new()
                 }
@@ -160,16 +301,37 @@ fn rows<'a>(
                 param,
                 edit,
                 written: start.clone(),
+                configured: start.clone(),
                 start,
                 drives: !param.flag,
                 chosen: None,
+                again: false,
+                install: super::from_install(found)
+                    .iter()
+                    .any(|option| option.name == param.name),
             }
+        })
+        .flat_map(|row| {
+            let again = matches!(row.edit, Edit::Password { .. }).then(|| Row {
+                param: row.param,
+                edit: Edit::Password {
+                    needs: needs_of(found, &row.param.name),
+                },
+                start: String::new(),
+                drives: false,
+                chosen: None,
+                written: String::new(),
+                again: true,
+                configured: String::new(),
+                install: false,
+            });
+            std::iter::once(row).chain(again)
         })
         .collect();
     let needed: Vec<String> = rows
         .iter()
         .filter_map(|row| match &row.edit {
-            Edit::Secret { needs, .. } => needs.clone(),
+            Edit::Secret { needs, .. } | Edit::Password { needs } => needs.clone(),
             Edit::Text | Edit::Choices(_) | Edit::Toggle | Edit::Files => None,
         })
         .collect();
@@ -192,29 +354,46 @@ fn headings(rows: &[Row], visible: &[usize]) -> Vec<(usize, String)> {
     out
 }
 
-fn secret_edit(found: &Found, name: &str) -> Edit {
-    let declared = found
+fn needs_of(found: &Found, name: &str) -> Option<String> {
+    found
         .path
         .iter()
         .flat_map(|command| &command.options)
         .chain(&found.owner.options)
-        .find(|option| option.name == name);
+        .find(|option| option.name == name)
+        .and_then(|option| option.needs.clone())
+}
+
+fn secret_edit(found: &Found, name: &str) -> Edit {
     Edit::Secret {
         variable: super::variable_of(found, name),
-        needs: declared.and_then(|option| option.needs.clone()),
+        needs: needs_of(found, name),
     }
 }
 
-fn secret_rows(rows: &[Row], fields: &mut [Field]) {
+fn waiting(needs: Option<&String>, rows: &[Row], fields: &[Field]) -> bool {
+    needs.is_some_and(|needed| {
+        rows.iter()
+            .zip(fields)
+            .any(|(row, field)| row.param.name == *needed && field.value().is_empty())
+    })
+}
+
+fn masked_rows(rows: &[Row], fields: &mut [Field]) {
     for at in 0..rows.len() {
+        if let Edit::Password { needs } = &rows[at].edit {
+            let waiting = waiting(needs.as_ref(), rows, fields);
+            let held = field(&rows[at], &fields[at].value()).placeholder(copy::NOT_SET);
+            fields[at] = match waiting {
+                true => held.disabled(),
+                false => held,
+            };
+            continue;
+        }
         let Edit::Secret { variable, needs } = &rows[at].edit else {
             continue;
         };
-        let waiting = needs.as_ref().is_some_and(|needed| {
-            rows.iter()
-                .zip(fields.iter())
-                .any(|(row, field)| row.param.name == *needed && field.value().is_empty())
-        });
+        let waiting = waiting(needs.as_ref(), rows, fields);
         let name = rows[at].param.name.as_str();
         let typed = fields[at].value();
         let held = match (std::env::var_os(variable).is_some(), waiting) {
@@ -238,7 +417,9 @@ fn typed(rows: &[Row], fields: &[Field]) -> Vec<(String, String)> {
             Edit::Secret { variable, .. } => {
                 Some((variable.clone(), field.value())).filter(|(_, value)| !value.is_empty())
             }
-            Edit::Text | Edit::Choices(_) | Edit::Toggle | Edit::Files => None,
+            Edit::Text | Edit::Choices(_) | Edit::Toggle | Edit::Files | Edit::Password { .. } => {
+                None
+            }
         })
         .collect()
 }
@@ -372,7 +553,11 @@ fn shown_value(edit: &Edit, value: &str) -> String {
             true => copy::ON.to_string(),
             false => copy::OFF.to_string(),
         },
-        Edit::Text | Edit::Choices(_) | Edit::Files | Edit::Secret { .. } => value.to_string(),
+        Edit::Text
+        | Edit::Choices(_)
+        | Edit::Files
+        | Edit::Secret { .. }
+        | Edit::Password { .. } => value.to_string(),
     }
 }
 
@@ -406,6 +591,11 @@ fn field(row: &Row, value: &str) -> Field {
         Edit::Text => text(name, value).placeholder(copy::NOT_SET),
         Edit::Files => Field::action(name, value).placeholder(copy::NOT_SET),
         Edit::Secret { .. } => Field::secret(name, value),
+        Edit::Password { .. } if row.again => {
+            let again = Field::secret(&copy::again(name), value).again();
+            return again.optional();
+        }
+        Edit::Password { .. } => Field::secret(name, value),
         Edit::Toggle => pick(
             name,
             vec![Choice::new(copy::ON, ""), Choice::new(copy::OFF, "")],
@@ -463,7 +653,11 @@ fn visible_rows(command: &Command, rows: &[Row], fields: &[Field]) -> Vec<usize>
 fn word(row: &Row, value: &str) -> String {
     match row.edit {
         Edit::Toggle => (value == copy::ON).to_string(),
-        Edit::Text | Edit::Choices(_) | Edit::Files | Edit::Secret { .. } => value.to_string(),
+        Edit::Text
+        | Edit::Choices(_)
+        | Edit::Files
+        | Edit::Secret { .. }
+        | Edit::Password { .. } => value.to_string(),
     }
 }
 
@@ -474,15 +668,35 @@ fn words(rows: &[Row], fields: &[Field], visible: &[usize]) -> Vec<String> {
         let name = &row.param.name;
         match (row.param.flag, &row.edit) {
             (_, Edit::Secret { .. }) => {}
+            _ if row.again => {}
             (false, _) => out.push(word(row, &value)),
             // An untouched flag adds no word. An option left unset then stays unset and takes no empty value.
-            (true, _) if value == field(row, &row.start).value() => {}
+            (true, _) if untouched(row, &fields[*at]) => {}
+            // A cleared install row leaves the answer to the target's build record.
+            (true, _) if row.install && value.is_empty() => {}
             (true, Edit::Toggle) if value == copy::ON => out.push(format!("--{name}")),
             (true, Edit::Toggle) => out.push(format!("--no-{name}")),
             (true, _) => out.push(format!("--{name}={value}")),
         }
     }
     out
+}
+
+fn unshown(rows: &[Row], visible: &[usize], given: &[(String, String)]) -> Vec<String> {
+    given
+        .iter()
+        .filter(|(name, _)| !visible.iter().any(|at| rows[*at].param.name == *name))
+        .map(|(name, value)| match value.as_str() {
+            "true" if is_bool(rows, name) => format!("--{name}"),
+            "false" if is_bool(rows, name) => format!("--no-{name}"),
+            _ => format!("--{name}={value}"),
+        })
+        .collect()
+}
+
+fn is_bool(rows: &[Row], name: &str) -> bool {
+    rows.iter()
+        .any(|row| row.param.name == name && row.param.ty == OptType::Bool)
 }
 
 fn picked(
@@ -507,7 +721,7 @@ fn picked(
 
 #[cfg(test)]
 mod tests {
-    use super::{field, opens, rows, visible_rows, words};
+    use super::{field, rows, visible_rows, words};
     use crate::model::options::OptType;
     use crate::plugin::command::{find, Found};
     use crate::plugin::{probe, Access, Command, Enabled, Files, Param, Selection};
@@ -756,7 +970,7 @@ mod tests {
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .collect();
         let targets = ["deb".to_string(), "fedora".to_string()];
-        let mut rows = rows(&found, &options, &targets, &root);
+        let mut rows = rows(&found, &options, &options, &targets, &root);
         let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
         let kind = rows
             .iter()
@@ -839,7 +1053,7 @@ mod tests {
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .collect();
-        let mut rows = rows(&found, &options, &[], &root);
+        let mut rows = rows(&found, &options, &options, &[], &root);
         let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
         super::refresh(&found, &options, &[], &mut rows, &mut fields);
         let kind = rows
@@ -890,7 +1104,7 @@ mod tests {
             ("deb".to_string(), vec!["lineage/debian".to_string()]),
         ];
         let builds = ["fedora".to_string(), "deb".to_string()];
-        let mut rows = rows(&found, &options, &builds, &root);
+        let mut rows = rows(&found, &options, &options, &builds, &root);
         let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
         let at = |name: &str| rows.iter().position(|row| row.param.name == name).unwrap();
         let (target, builder) = (at("target"), at("builder"));
@@ -942,9 +1156,9 @@ mod tests {
         let plugins = [vm()];
         let said = words_of("vm run");
         let found = find(&plugins, &said).unwrap();
-        let rows = rows(&found, &options(), &[], &root);
+        let rows = rows(&found, &options(), &options(), &[], &root);
         let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
-        super::secret_rows(&rows, &mut fields);
+        super::masked_rows(&rows, &mut fields);
         let visible = visible_rows(found.path[1], &rows, &fields);
         let header = [common::ui::HeaderLine::Section(
             found.path[1].description.clone(),
@@ -994,7 +1208,7 @@ mod tests {
             .into_iter()
             .filter(|(name, _)| name != "boot")
             .collect();
-        let rows_unset = rows(&found, &unset, &[], &root);
+        let rows_unset = rows(&found, &unset, &unset, &[], &root);
         let fields: Vec<Field> = rows_unset
             .iter()
             .map(|row| field(row, &row.start))
@@ -1018,7 +1232,7 @@ mod tests {
                 _ => (name, value),
             })
             .collect();
-        let rows_escaped = rows(&found, &escaped, &[], &root);
+        let rows_escaped = rows(&found, &escaped, &escaped, &[], &root);
         let image = rows_escaped
             .iter()
             .find(|row| row.param.name == "image")
@@ -1029,7 +1243,7 @@ mod tests {
             .children
             .retain(|child| child.name == "qemu");
         let found = find(&plugins, &said).unwrap();
-        let mut rows_single = rows(&found, &options(), &[], &root);
+        let mut rows_single = rows(&found, &options(), &options(), &[], &root);
         let mut fields: Vec<Field> = rows_single
             .iter()
             .map(|row| field(row, &row.start))
@@ -1078,10 +1292,10 @@ mod tests {
         let said = words_of("vm run");
         let found = find(&plugins, &said).unwrap();
         let targets = ["web".to_string(), "db".to_string()];
-        let rows = rows(&found, &options(), &targets, &root);
+        let rows = rows(&found, &options(), &options(), &targets, &root);
         let at = |name: &str| rows.iter().position(|row| row.param.name == name).unwrap();
         let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
-        super::secret_rows(&rows, &mut fields);
+        super::masked_rows(&rows, &mut fields);
 
         let image_edit = matches!(rows[at("image")].edit, super::Edit::Files);
         let target_edit =
@@ -1118,7 +1332,7 @@ mod tests {
         let mut on = options();
         on.retain(|(name, _)| name != "gpu");
         on.push(("gpu".into(), "1".into()));
-        let rows_on = super::rows(&found, &on, &targets, &root);
+        let rows_on = super::rows(&found, &on, &on, &targets, &root);
         let mut fields_on: Vec<Field> = rows_on.iter().map(|row| field(row, &row.start)).collect();
         let gpu_on = rows_on
             .iter()
@@ -1162,10 +1376,10 @@ mod tests {
         let plugins = [vm()];
         let said = words_of("vm run");
         let found = find(&plugins, &said).unwrap();
-        let rows = rows(&found, &options(), &[], &root);
+        let rows = rows(&found, &options(), &options(), &[], &root);
         std::fs::remove_dir_all(&root).unwrap();
         let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
-        super::secret_rows(&rows, &mut fields);
+        super::masked_rows(&rows, &mut fields);
         let user = rows
             .iter()
             .position(|row| row.param.name == "user")
@@ -1177,7 +1391,7 @@ mod tests {
         assert!(fields[password].is_disabled());
         assert!(fields[password].value().is_empty());
         fields[user] = field(&rows[user], "ada");
-        super::secret_rows(&rows, &mut fields);
+        super::masked_rows(&rows, &mut fields);
         assert!(!fields[password].is_disabled());
         let common::ui::Kind::Secret { value, .. } = &mut fields[password].kind else {
             panic!("the password row takes no input once user holds a value");
@@ -1201,7 +1415,7 @@ mod tests {
         let plugins = [vm()];
         let said = words_of("vm run");
         let found = find(&plugins, &said).unwrap();
-        let rows = rows(&found, &options(), &[], &root);
+        let rows = rows(&found, &options(), &options(), &[], &root);
         let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
         std::fs::remove_dir_all(&root).unwrap();
         let visible = visible_rows(found.path[1], &rows, &fields);
@@ -1222,7 +1436,7 @@ mod tests {
         let plugins = [vm()];
         let said = words_of("vm run");
         let found = find(&plugins, &said).unwrap();
-        let rows = rows(&found, &options(), &[], &root);
+        let rows = rows(&found, &options(), &options(), &[], &root);
         std::fs::remove_dir_all(&root).unwrap();
         let order: Vec<&str> = rows.iter().map(|row| row.param.name.as_str()).collect();
         assert_eq!(order, ["image", "boot", "ram", "gpu", "user", "password"]);
@@ -1255,21 +1469,239 @@ mod tests {
     }
 
     #[test]
-    fn a_call_that_gives_a_flag_runs_without_the_form() {
+    fn a_call_opens_the_form_unless_it_gives_every_row() {
         let plugins = [vm()];
-        let bare = words_of("vm run");
-        let flagged = words_of("vm run --ram=32G");
-        let drawing = Prompt::new(false);
-        let given: Found = find(&plugins, &flagged).unwrap();
-        assert!(!opens(&given, &drawing));
-        let found: Found = find(&plugins, &bare).unwrap();
-        assert_eq!(opens(&found, &drawing), drawing.draws());
-        assert!(!opens(&found, &Prompt::new(true)));
+        for call in ["vm run", "vm run out/web/disk.qcow2", "vm run --ram=32G"] {
+            let said = words_of(call);
+            let found: Found = find(&plugins, &said).unwrap();
+            assert!(super::leaves_a_row(&found, |_, _| true).is_some(), "{call}");
+        }
+        let bare_words = words_of("vm run");
+        let every = words_of("vm run out/web/disk.qcow2 --boot=qemu --ram=8G --no-gpu --user=core");
+        let found: Found = find(&plugins, &every).unwrap();
+        assert!(
+            std::env::var_os("BUILDC_TEST_VM_PASSWORD").is_none(),
+            "the case needs the fixture's secret unset"
+        );
+        assert!(super::leaves_a_row(&found, |_, _| true).is_some());
+        let typo = words_of("vm run --ram=32G");
+        let found: Found = find(&plugins, &typo).unwrap();
+        assert!(super::leaves_a_row(&found, |param, _| param.name != "ram").is_none());
+        let mut unsecret = vm();
+        unsecret.plugin.commands[0].commands[0]
+            .params
+            .retain(|param| param.name != "password");
+        let unsecret = [unsecret];
+        let found: Found = find(&unsecret, &every).unwrap();
+        assert!(super::leaves_a_row(&found, |_, _| true).is_none());
         let mut plain = vm();
         plain.plugin.commands[0].commands[0].params.clear();
         let plain = [plain];
-        let found: Found = find(&plain, &bare).unwrap();
-        assert!(!opens(&found, &drawing));
+        let found: Found = find(&plain, &bare_words).unwrap();
+        assert!(super::leaves_a_row(&found, |_, _| true).is_none());
+    }
+
+    #[test]
+    fn a_password_takes_two_rows_and_reaches_the_call_as_one_flag() {
+        let mut plugin = vm();
+        plugin.plugin.commands[0].commands[0].params.push(param(
+            "temp-pass",
+            true,
+            OptType::Password,
+            "The temporary account's password",
+        ));
+        let plugins = [plugin];
+        let said = words_of("vm run");
+        let found: Found = find(&plugins, &said).unwrap();
+        let rows = rows(&found, &options(), &options(), &[], &repository());
+        let held: Vec<usize> = (0..rows.len())
+            .filter(|at| rows[*at].param.name == "temp-pass")
+            .collect();
+        assert_eq!(held.len(), 2);
+        assert!(!rows[held[0]].again && rows[held[1]].again);
+        assert_eq!(field(&rows[held[1]], "").label, "temp-pass again");
+        let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
+        fields[held[0]] = field(&rows[held[0]], "hunter2");
+        fields[held[1]] = field(&rows[held[1]], "hunter2");
+        let visible: Vec<usize> = (0..rows.len()).collect();
+        let passed: Vec<String> = words(&rows, &fields, &visible)
+            .into_iter()
+            .filter(|word| word.contains("temp-pass"))
+            .collect();
+        assert_eq!(passed, ["--temp-pass=hunter2"]);
+    }
+
+    #[test]
+    fn a_chosen_build_fills_its_install_answers_and_keeps_a_changed_value() {
+        let root = crate::build::generated_fixture("form-install");
+        let mut plugin = vm();
+        let run = &mut plugin.plugin.commands[0].commands[0];
+        let mut target = param("target", false, OptType::String, "The build");
+        target.from_builds = true;
+        run.params.push(target);
+        for name in ["filesystem", "bootloader"] {
+            run.params.push(param(name, true, OptType::String, ""));
+            run.options.push(crate::model::options::Opt {
+                name: name.into(),
+                ty: OptType::String,
+                description: String::new(),
+                default: vec![crate::model::options::Value::Null],
+                choices: Vec::new(),
+                span: crate::diag::Span::default(),
+                renovate: None,
+                needs: None,
+                group: None,
+            });
+            run.from_install.push(name.into());
+        }
+        let plugins = [plugin];
+        let said = words_of("vm run");
+        let found: Found = find(&plugins, &said).unwrap();
+        let mut rows = rows(
+            &found,
+            &options(),
+            &options(),
+            &["workstation".to_string()],
+            &root,
+        );
+        let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
+        let at = |name: &str| rows.iter().position(|row| row.param.name == name).unwrap();
+        let (target, filesystem, bootloader) = (at("target"), at("filesystem"), at("bootloader"));
+        fields[target] = field(&rows[target], "workstation");
+        fields[bootloader] = field(&rows[bootloader], "systemd");
+        crate::plugin::command::target::RECORD.set(Some(
+            r#"{"install": {"filesystem": "ext4", "bootloader": "grub2"}}"#,
+        ));
+        super::fill_install(&root, &found, &mut rows, &mut fields);
+        assert_eq!(fields[filesystem].value(), "ext4");
+        assert_eq!(
+            fields[bootloader].value(),
+            "systemd",
+            "the user's value stays"
+        );
+        let visible: Vec<usize> = (0..rows.len()).collect();
+        let passed = words(&rows, &fields, &visible);
+        assert!(
+            !passed.iter().any(|word| word.starts_with("--filesystem")),
+            "{passed:?}"
+        );
+        fields[filesystem] = field(&rows[filesystem], "");
+        let cleared = words(&rows, &fields, &visible);
+        assert!(
+            !cleared.iter().any(|word| word.starts_with("--filesystem")),
+            "{cleared:?}"
+        );
+        fields[filesystem] = field(&rows[filesystem], "ext4");
+        crate::plugin::command::target::RECORD.set(Some(r#"{"install": {}}"#));
+        super::fill_install(&root, &found, &mut rows, &mut fields);
+        crate::plugin::command::target::RECORD.set(None);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            fields[filesystem].value(),
+            "",
+            "a record without the answer resets the row"
+        );
+    }
+
+    #[test]
+    fn a_call_that_leaves_only_the_backend_still_opens_the_form() {
+        let mut unsecret = vm();
+        unsecret.plugin.commands[0].commands[0]
+            .params
+            .retain(|param| param.name != "password");
+        let plugins = [unsecret];
+        let said = words_of("vm run out/web/disk.qcow2 --ram=8G --no-gpu --user=core");
+        let found: Found = find(&plugins, &said).unwrap();
+        assert!(super::leaves_a_row(&found, |_, _| true).is_some());
+    }
+
+    #[test]
+    fn a_secret_that_the_environment_sets_counts_as_given() {
+        let mut plugin = vm();
+        // HOME stands in for a secret that the user set because every test run sets it.
+        plugin.plugin.env_names = vec![("password".into(), "HOME".into())];
+        let plugins = [plugin];
+        let said = words_of("vm run out/web/disk.qcow2 --boot=qemu --ram=8G --no-gpu --user=core");
+        let found: Found = find(&plugins, &said).unwrap();
+        assert!(std::env::var_os("HOME").is_some());
+        assert!(super::leaves_a_row(&found, |_, _| true).is_none());
+    }
+
+    #[test]
+    fn the_call_flags_replace_the_configured_values_and_fill_their_rows() {
+        let plugins = [vm()];
+        let said = words_of("vm run --ram=32G");
+        let found: Found = find(&plugins, &said).unwrap();
+        let given = vec![
+            ("image".to_string(), "out/web/disk.qcow2".to_string()),
+            ("ram".to_string(), "32G".to_string()),
+        ];
+        let flags = super::flags_of(found.path[1], &given);
+        assert_eq!(flags, [("ram".to_string(), "32G".to_string())]);
+        let configured = vec![
+            ("ram".to_string(), "8G".to_string()),
+            ("dir".to_string(), "out/".to_string()),
+        ];
+        assert_eq!(
+            super::with_flags(&configured, &flags),
+            [
+                ("dir".to_string(), "out/".to_string()),
+                ("ram".to_string(), "32G".to_string())
+            ]
+        );
+        let rows = rows(&found, &options(), &options(), &[], &repository());
+        let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
+        super::fill_given(&rows, &mut fields, &given);
+        let at = |name: &str| rows.iter().position(|row| row.param.name == name).unwrap();
+        assert_eq!(fields[at("ram")].value(), "32G");
+        assert_eq!(fields[at("image")].value(), "out/web/disk.qcow2");
+    }
+
+    #[test]
+    fn a_hidden_bool_flag_reaches_the_call_as_its_flag_or_its_negation() {
+        let plugins = [vm()];
+        let said = words_of("vm run");
+        let found: Found = find(&plugins, &said).unwrap();
+        let rows = rows(&found, &options(), &options(), &[], &repository());
+        let shown: Vec<usize> = (0..rows.len())
+            .filter(|at| rows[*at].param.name != "gpu")
+            .collect();
+        let on = vec![("gpu".to_string(), "true".to_string())];
+        let off = vec![("gpu".to_string(), "false".to_string())];
+        assert_eq!(super::unshown(&rows, &shown, &on), ["--gpu"]);
+        assert_eq!(super::unshown(&rows, &shown, &off), ["--no-gpu"]);
+    }
+
+    #[test]
+    fn a_row_waits_while_the_option_it_needs_is_empty() {
+        let plugins = [vm()];
+        let said = words_of("vm run");
+        let found: Found = find(&plugins, &said).unwrap();
+        let rows = rows(&found, &options(), &options(), &[], &repository());
+        let mut fields: Vec<Field> = rows.iter().map(|row| field(row, &row.start)).collect();
+        let user = rows
+            .iter()
+            .position(|row| row.param.name == "user")
+            .unwrap();
+        let needed = "user".to_string();
+        assert!(super::waiting(Some(&needed), &rows, &fields));
+        fields[user] = field(&rows[user], "core");
+        assert!(!super::waiting(Some(&needed), &rows, &fields));
+        assert!(!super::waiting(None, &rows, &fields));
+    }
+
+    #[test]
+    fn a_given_value_fills_its_row_and_a_given_flag_without_a_row_reaches_the_call() {
+        let plugins = [vm()];
+        let said = words_of("vm run --dir=images/ --ram=32G");
+        let found: Found = find(&plugins, &said).unwrap();
+        let rows = rows(&found, &options(), &options(), &[], &repository());
+        let visible: Vec<usize> = (0..rows.len()).collect();
+        let given = vec![
+            ("dir".to_string(), "images/".to_string()),
+            ("ram".to_string(), "32G".to_string()),
+        ];
+        assert_eq!(super::unshown(&rows, &visible, &given), ["--dir=images/"]);
     }
 
     #[test]

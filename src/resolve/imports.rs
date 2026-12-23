@@ -813,7 +813,7 @@ fn clash(
             "neither lists the other, so the order of their values is unsettled; set the values \
              in one of them",
         ),
-        OptType::String | OptType::Bool | OptType::Secret => {
+        OptType::String | OptType::Bool | OptType::Secret | OptType::Password => {
             let nearest_setters = nearest(&setters, near);
             (
                 nearest_setters

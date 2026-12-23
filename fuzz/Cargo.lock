@@ -149,7 +149,7 @@ dependencies = [
 [[package]]
 name = "buildc-plugin"
 version = "0.1.0"
-source = "git+https://github.com/buildc-org/common?rev=7c082fe707cd23d667a426882ab793c1914d750f#7c082fe707cd23d667a426882ab793c1914d750f"
+source = "git+https://github.com/buildc-org/common?rev=a4543c1f8651b7fda33d4d0fb30657f45d1ecc9a#a4543c1f8651b7fda33d4d0fb30657f45d1ecc9a"
 dependencies = [
  "libc",
  "serde",
@@ -238,7 +238,7 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 [[package]]
 name = "common"
 version = "0.1.0"
-source = "git+https://github.com/buildc-org/common?rev=7c082fe707cd23d667a426882ab793c1914d750f#7c082fe707cd23d667a426882ab793c1914d750f"
+source = "git+https://github.com/buildc-org/common?rev=a4543c1f8651b7fda33d4d0fb30657f45d1ecc9a#a4543c1f8651b7fda33d4d0fb30657f45d1ecc9a"
 dependencies = [
  "libc",
  "ratatui",

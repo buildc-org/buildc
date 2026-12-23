@@ -122,7 +122,7 @@ buildc shows the plugin's standard error on the terminal without escape sequence
 
 A running command or hook talks to buildc over its standard input and output, one JSON object per line. buildc draws each question with its own widgets. Every plugin looks alike and a change to buildc's interface reaches every plugin without a rebuild of the plugin's image.
 
-In Rust, link the `buildc-plugin` crate from the `buildc-org/common` repository. `Ui::connect` starts the protocol. `Ui` asks with `confirm`, `choose`, `multi`, `line`, `secret` and `form`, and sends `note` and `progress`:
+In Rust, link the `buildc-plugin` crate from the `buildc-org/common` repository. `Ui::connect` starts the protocol. `Ui` asks with `confirm`, `choose`, `multi`, `line`, `secret`, `secret_twice` and `form`, and sends `note` and `progress`:
 
 ```rust
 use buildc_plugin::{Error, Ui};
@@ -179,8 +179,8 @@ The kinds and their fields:
 - `choose` (`text`, `choices` each with `value`, `label`, `about`, and `default`) answers the chosen `value`.
 - `multi` (`text`, `choices`, `default` as a list) answers a list of values.
 - `line` (`text`, `default`, `placeholder`) answers a string.
-- `secret` (`text`) answers a string.
-- `form` (`title`, `fields` each with `id`, `label`, `kind` of `line`, `secret`, `choose` or `confirm`, `choices`, `default`, `about`, `optional`) answers an object of field `id` to value.
+- `secret` (`text`, `twice`) answers a string. With `"twice": true`, buildc asks the secret on two rows and answers only when both rows match.
+- `form` (`title`, `fields` each with `id`, `label`, `kind` of `line`, `secret`, `fixed`, `choose` or `confirm`, `choices`, `default`, `value`, `about`, `optional`) answers an object of field `id` to value. A `secret` field also takes `twice`. A `fixed` field shows its `value`, takes no input and has no entry in the answer.
 
 `{"note": "..."}` shows a line under the plugin's name. `{"progress": "copy", "text": "copying the image", "done": 3, "total": 10}` reports progress, and `{"progress": "copy", "finished": true}` ends it. Neither takes an answer.
 
@@ -196,15 +196,15 @@ Put a value that a call can give in an option. The value reaches the plugin in `
 
 ### Cancellation
 
-The user cancels with Escape at a question or with Ctrl-C at any point. buildc sends `{"cancel": true}` and prints "stopping plugin `<plugin>`".
+The user cancels with Escape at a question or with Ctrl-C at any point. buildc sends `{"cancel": true}` and prints "<plugin> has been cancelled and is cleaning up before terminating. To terminate the operation before it finishes, press Ctrl + C now."
 
 Register a cleanup with `on_cancel`. The crate runs the cleanup on its own thread while the program's other threads keep running. Make the cleanup stop the program's tool before it removes what the tool wrote. The program exits 0 once the cleanup returns.
 
 A program with no cleanup learns of the cancel from its next question, note or progress. Each of them returns `Cancelled`.
 
-The crate ends a program that still runs 5 seconds after the cancel, with status 124. The end of standard input counts as a cancel too.
+The crate ends a program that still runs 60 seconds after the cancel, with status 124. The end of standard input counts as a cancel too.
 
-After a cancel, buildc refuses any further question and keeps showing the plugin's notes until it ends. It says so if the call still runs 6 seconds after the cancel. It never stops the plugin on its own clock because buildc's own teardown follows the plugin.
+After a cancel, buildc refuses any further question and keeps showing the plugin's notes until it ends. It never stops the plugin on its own clock because buildc's own teardown follows the plugin.
 
 A cancel whose cleanup succeeds exits 0. A second Ctrl-C returns at once with status 130.
 
@@ -330,7 +330,7 @@ buildc checks every value the user gives against its type and `choices`. A value
 
 ### The command form
 
-In a terminal, a bare call with no argument and no flag opens a form before the command runs. A call with any argument or flag runs at once. A script therefore never stops at it. `--no-tui` never opens the form and the form adds no manifest node.
+In a terminal, a call opens a form of the command's arguments and options before the command runs. Each value that the call gives fills its row. Every other row starts at its default or reads `not set`. A call that gives every row runs at once. `--no-tui` and a call without a terminal never open the form. A script therefore never stops at it. The form adds no manifest node.
 
 The form lists the arguments first, then the options outside a group, then each group in the order the manifest declares it.
 
@@ -354,6 +354,8 @@ option "password" type="secret" env="VM_PASSWORD" optional=#true {
 ```
 
 If buildc's environment already sets that variable, the form shows it masked and takes no input.
+
+`type="password"` holds a masked value. The form asks it on two rows and takes it only when both rows match. It is a flag and a protocol plugin reads it from `options` as a string.
 
 Gather options under a heading with `group "<heading>"`. It applies in the form and `--help`. A grouped option is otherwise the same option and `buildc.kdl` sets it by its name alone.
 

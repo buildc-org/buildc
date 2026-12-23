@@ -37,11 +37,11 @@ const CHOICES: Node = Node::new("choices", "The values that the option or the ar
     .once("");
 
 #[rustfmt::skip]
-const VALUE_TYPE: Prop = Prop { name: "type", kind: Kind::One(&["string", "bool", "list", "secret"]),
-    desc: "The type of the value. A `secret` option is masked in the command form. It is never a flag, never fills a `{<name>}` value and never travels in `options`. It declares `optional=#true`.",
-    say: Say::new("unknown type `{}`", "not a type", "string, bool, list or secret"),
+const VALUE_TYPE: Prop = Prop { name: "type", kind: Kind::One(&["string", "bool", "list", "secret", "password"]),
+    desc: "The type of the value. A `secret` option is masked in the command form. It is never a flag, never fills a `{<name>}` value and never travels in `options`. It declares `optional=#true`. A `password` option is a string that the command form asks on two masked rows.",
+    say: Say::new("unknown type `{}`", "not a type", "string, bool, list, secret or password"),
     missing: Say::new("this `{}` declares no `type`", "type= is required",
-        "string, bool, list or secret; an untyped value cannot be checked") };
+        "string, bool, list, secret or password; an untyped value cannot be checked") };
 
 #[rustfmt::skip]
 const NEEDS: Node = Node::new("needs", "The option that must hold a value before the command form takes this one.")

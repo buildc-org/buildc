@@ -145,7 +145,7 @@ Accepts: *string*, then optionally {&nbsp;[fields](#option-fields)&nbsp;}
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `type=` (required) | `string` or `bool` or `list` or `secret` | The type of the value. A `secret` option is masked in the command form. It is never a flag, never fills a `{<name>}` value and never travels in `options`. It declares `optional=#true`. |
+| `type=` (required) | `string` or `bool` or `list` or `secret` or `password` | The type of the value. A `secret` option is masked in the command form. It is never a flag, never fills a `{<name>}` value and never travels in `options`. It declares `optional=#true`. A `password` option is a string that the command form asks on two masked rows. |
 | `env=` (optional) | *string* | The variable that the container reads the value from, in place of `OPT_<NAME>`. A tool that reads its own variable then needs no wrapper. A plugin that speaks the plugin protocol gets an option as a variable only through `env=`. |
 | `optional=` (optional) | *boolean* | The option holds no value unless a setting or a flag gives one. An optional option declares no `default`. A `bool` option is never optional. |
 
@@ -691,7 +691,7 @@ Accepts: *string*, then optionally {&nbsp;[fields](#commands-command-option-fiel
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `type=` (required) | `string` or `bool` or `list` or `secret` | The type of the value. A `secret` option is masked in the command form. It is never a flag, never fills a `{<name>}` value and never travels in `options`. It declares `optional=#true`. |
+| `type=` (required) | `string` or `bool` or `list` or `secret` or `password` | The type of the value. A `secret` option is masked in the command form. It is never a flag, never fills a `{<name>}` value and never travels in `options`. It declares `optional=#true`. A `password` option is a string that the command form asks on two masked rows. |
 | `env=` (optional) | *string* | The variable that the container reads the value from, in place of `OPT_<NAME>`. A tool that reads its own variable then needs no wrapper. A plugin that speaks the plugin protocol gets an option as a variable only through `env=`. |
 | `optional=` (optional) | *boolean* | The option holds no value unless a setting or a flag gives one. An optional option declares no `default`. A `bool` option is never optional. |
 | `from=` (optional) | `install` | Where the option gets its value when a call gives no flag. `install` reads the install answer of the same name from the build record of the target image. A recorded answer outside the option's `choices` counts as missing. The option is a `string` named `filesystem`, `bootloader` or `composefs`. It declares no `default` and no `optional`. Its command takes a `from="builds"` value. |

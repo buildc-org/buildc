@@ -123,7 +123,7 @@ impl Host {
         // A root plugin runs under rootful podman and its fixed root store.
         // `podman info` run by the user names the store of the user.
         let image_store = match access.image_store && !access.root && tool == Tool::Podman {
-            true => Some(graph_root(tool)?),
+            true => Some(image_store()?.root),
             false => None,
         };
         let wayland = std::env::var_os("XDG_RUNTIME_DIR")
@@ -152,17 +152,29 @@ fn free_port() -> Result<u16, String> {
         .map_err(|err| format!("cannot find a free port on 127.0.0.1: {err}"))
 }
 
-fn graph_root(tool: Tool) -> Result<PathBuf, String> {
-    let out = Command::new(tool.program())
-        .args(["info", "--format", "{{.Store.GraphRoot}}"])
+pub(crate) struct ImageStore {
+    pub(crate) driver: String,
+    pub(crate) root: PathBuf,
+}
+
+pub(crate) fn image_store() -> Result<ImageStore, String> {
+    let out = Command::new("podman")
+        .args([
+            "info",
+            "--format",
+            // The driver comes first because a driver name holds no space and the root path can.
+            "{{.Store.GraphDriverName}} {{.Store.GraphRoot}}",
+        ])
         .output()
-        .map_err(|err| format!("cannot run `{} info`: {err}", tool.program()))?;
-    let root = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    match out.status.success() && !root.is_empty() {
-        true => Ok(PathBuf::from(root)),
-        false => Err(format!(
-            "`{} info` named no image store: {}",
-            tool.program(),
+        .map_err(|err| format!("cannot run `podman info`: {err}"))?;
+    let store = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    match store.split_once(' ') {
+        Some((driver, root)) if out.status.success() => Ok(ImageStore {
+            driver: driver.to_string(),
+            root: PathBuf::from(root),
+        }),
+        _ => Err(format!(
+            "`podman info` named no image store: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         )),
     }
@@ -914,8 +926,8 @@ pub fn fill(args: &[String], values: &[(String, String)]) -> Result<Vec<String>,
 #[cfg(test)]
 mod tests {
     use super::{
-        elevation, fill, run_argv, script, secrets, submodules, tool, user_auth_file, Elevation,
-        Handoff, Host, Launch, Tool, REPO,
+        elevation, fill, image_store, run_argv, script, secrets, submodules, tool, user_auth_file,
+        Elevation, Handoff, Host, Launch, Tool, REPO,
     };
     use crate::plugin::{probe as plugin, stand_in, Access, Plugin, Secret};
     use std::path::{Path, PathBuf};
@@ -1803,9 +1815,16 @@ mod tests {
     #[test]
     fn the_host_names_the_image_store_and_the_desktop_that_a_plugin_needs() {
         let dir = repo("host");
-        stand_in(&dir.join("bin"), "podman", "printf /fake/store");
+        stand_in(&dir.join("bin"), "podman", "printf 'vfs /fake/store'");
         stand_in(&dir.join("silent"), "podman", "true");
+        // The failing podman prints a valid store so that only its exit status can refuse the printed store.
+        stand_in(
+            &dir.join("failing"),
+            "podman",
+            "printf 'vfs /fake/store'; exit 1",
+        );
         std::env::set_var("PATH", dir.join("bin"));
+        assert_eq!(image_store().unwrap().driver, "vfs");
         std::env::remove_var("WAYLAND_DISPLAY");
         std::env::set_var("DISPLAY", ":0");
         let store = Access {
@@ -1838,8 +1857,11 @@ mod tests {
             },
             None,
         );
+        std::env::set_var("PATH", dir.join("failing"));
+        let failed = image_store();
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(refused.is_err());
+        assert!(failed.is_err());
     }
 
     #[test]

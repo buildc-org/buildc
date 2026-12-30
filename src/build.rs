@@ -1,6 +1,7 @@
 use crate::layout;
 use crate::model::image::Backend;
 use crate::planned::Planned;
+use crate::plugin::container::{self, ImageStore};
 use crate::provenance::build as record;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -464,6 +465,7 @@ fn build_uki(root: &Path, invocation: &Invocation, secrets: &[Secret]) -> Result
             containerfile.display()
         )
     })?;
+    let store = container::image_store()?;
     let seal_file = root
         .join(layout::OUT)
         .join(format!("uki-seal-{}.Containerfile", std::process::id()));
@@ -490,7 +492,6 @@ fn build_uki(root: &Path, invocation: &Invocation, secrets: &[Secret]) -> Result
             &split,
             &format!("building the split image {split_tag}"),
         )?;
-        let store = graph_root()?;
         let digest = composefs_digest(&store, &split_tag)?;
         let prefix = build_prefix(Backend::Buildah, &seal_file, build_args, secrets);
         let argv = build_argv(
@@ -526,7 +527,6 @@ fn build_uki(root: &Path, invocation: &Invocation, secrets: &[Secret]) -> Result
     };
 
     let checked = (|| -> Result<(), String> {
-        let store = graph_root()?;
         let published = composefs_digest(&store, &sealed_tag)?;
         if published != digest {
             return Err(format!(
@@ -539,9 +539,18 @@ fn build_uki(root: &Path, invocation: &Invocation, secrets: &[Secret]) -> Result
             .output()
             .map_err(|err| format!("{program}: {err}"))?;
         let cmdline = String::from_utf8_lossy(&out.stdout);
-        if !(out.status.success() && carries_digest(&cmdline, &digest)) {
+        if !out.status.success() {
             return Err(format!(
-                "{sealed_tag} does not carry composefs={digest} on its UKI cmdline"
+                "reading the UKI cmdline of {sealed_tag}: {program} exited {}: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        if !carries_digest(&cmdline, &digest) {
+            return Err(format!(
+                "`bootc install` would refuse {sealed_tag} because its UKI cmdline does not name the \
+                 composefs digest {digest} in every composefs argument: `{}`",
+                cmdline.trim()
             ));
         }
         validate_sealed(root, &sealed_tag, validate)
@@ -647,29 +656,24 @@ fn run_build(program: &str, root: &Path, argv: &[String], step: &str) -> Result<
     }
 }
 
-fn graph_root() -> Result<String, String> {
-    let out = Command::new("podman")
-        .args(["info", "--format", "{{.Store.GraphRoot}}"])
-        .output()
-        .map_err(|err| format!("podman info: {err}"))?;
-    let store = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    match out.status.success() && !store.is_empty() {
-        true => Ok(store),
-        false => Err("`podman info --format '{{.Store.GraphRoot}}'` named no store".into()),
-    }
-}
-
-fn digest_argv(store: &str, image: &str) -> Vec<String> {
+fn digest_argv(store: &ImageStore, image: &str) -> Vec<String> {
     vec![
         "run".to_string(),
         "--rm".to_string(),
         "--privileged".to_string(),
         "--security-opt".to_string(),
         "label=disable".to_string(),
-        "--tmpfs".to_string(),
-        "/var/tmp:size=8g".to_string(),
+        // bootc copies every file of the image to /var/tmp while it computes the digest.
+        // An anonymous volume keeps that copy on the host disk because the copy can be larger than the host memory.
+        // `--rm` removes the anonymous volume with the container even after a failure.
         "-v".to_string(),
-        format!("{store}:/var/lib/containers/storage"),
+        "/var/tmp".to_string(),
+        "-v".to_string(),
+        format!("{}:/var/lib/containers/storage", store.root.display()),
+        // The bootc in the image opens the mounted store with the driver that the image configures.
+        // STORAGE_DRIVER makes that bootc use the driver of the host store.
+        "-e".to_string(),
+        format!("STORAGE_DRIVER={}", store.driver),
         image.to_string(),
         "bootc".to_string(),
         "container".to_string(),
@@ -678,7 +682,7 @@ fn digest_argv(store: &str, image: &str) -> Vec<String> {
     ]
 }
 
-fn composefs_digest(store: &str, image: &str) -> Result<String, String> {
+fn composefs_digest(store: &ImageStore, image: &str) -> Result<String, String> {
     let argv = digest_argv(store, image);
     let out = Command::new("podman")
         .args(&argv)
@@ -688,8 +692,9 @@ fn composefs_digest(store: &str, image: &str) -> Result<String, String> {
     match out.status.success() && digest.len() == 128 && digest.bytes().all(lower_hex) {
         true => Ok(digest),
         false => Err(format!(
-            "`podman {}` did not print a composefs digest: `{digest}`",
-            argv.join(" ")
+            "`podman {}` did not print a composefs digest: `{digest}`\n{}",
+            argv.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
         )),
     }
 }
@@ -718,8 +723,19 @@ fn image_exists(program: &str, tag: &str) -> bool {
         .is_ok_and(|out| out.status.success())
 }
 
+/// `bootc install` refuses the image if any composefs argument names another digest.
+/// Older bootc writes only the `composefs=` argument.
 fn carries_digest(cmdline: &str, digest: &str) -> bool {
-    cmdline.contains(&format!("composefs={digest}"))
+    let names_digest = |argument: &str| match argument.split_once('=')? {
+        ("composefs", value) => Some(value == digest),
+        ("composefs.digest", value) => Some(value.strip_prefix("v1-sha512-12:") == Some(digest)),
+        _ => None,
+    };
+    let matches: Vec<bool> = cmdline
+        .split_whitespace()
+        .filter_map(names_digest)
+        .collect();
+    !matches.is_empty() && matches.iter().all(|matched| *matched)
 }
 
 fn verify_argv(tag: &str) -> Vec<String> {
@@ -1112,7 +1128,10 @@ mod tests {
     fn the_digest_command_is_the_measured_shape() {
         assert_eq!(
             digest_argv(
-                "/var/lib/containers/storage",
+                &ImageStore {
+                    driver: "vfs".to_string(),
+                    root: "/var/lib/containers/storage".into(),
+                },
                 "localhost/buildc-uki-split:next44"
             ),
             vec![
@@ -1121,10 +1140,12 @@ mod tests {
                 "--privileged",
                 "--security-opt",
                 "label=disable",
-                "--tmpfs",
-                "/var/tmp:size=8g",
+                "-v",
+                "/var/tmp",
                 "-v",
                 "/var/lib/containers/storage:/var/lib/containers/storage",
+                "-e",
+                "STORAGE_DRIVER=vfs",
                 "localhost/buildc-uki-split:next44",
                 "bootc",
                 "container",
@@ -1187,10 +1208,27 @@ mod tests {
         assert!(args.contains(&sealed));
         assert!(!args.contains(&"example/next44:latest".to_string()));
         assert!(!args.iter().any(|arg| arg == "--target"));
+    }
+
+    #[test]
+    fn every_composefs_argument_of_the_uki_cmdline_names_the_digest() {
+        let digest = "a1".repeat(64);
         assert!(carries_digest(
             &format!("rw composefs={digest} quiet"),
             &digest
         ));
         assert!(!carries_digest("rw composefs=deadbeef quiet", &digest));
+        assert!(!carries_digest("rw quiet", &digest));
+        assert!(carries_digest(
+            &format!("rw composefs.digest=v1-sha512-12:{digest} composefs={digest}"),
+            &digest
+        ));
+        for cmdline in [
+            format!("rw composefs.digest=v1-sha512-12:deadbeef composefs={digest}"),
+            format!("rw composefs.digest=v1-sha512-12:{digest} composefs=deadbeef"),
+            format!("rw composefs.digest=v1-sha256-12:deadbeef composefs={digest}"),
+        ] {
+            assert!(!carries_digest(&cmdline, &digest), "{cmdline}");
+        }
     }
 }

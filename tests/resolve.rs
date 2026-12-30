@@ -3745,6 +3745,35 @@ fn a_declared_path_that_leaves_the_component_is_refused() {
 }
 
 #[test]
+fn an_arg_secret_or_helper_name_outside_its_allowed_characters_is_refused() {
+    let root = bare_component("containerfile-names", &["component.sh", "lib/a,b.sh"]);
+    std::fs::write(
+        root.join("components/bare/component.kdl"),
+        "schema-version 1\n\narg \"A\\nRUN curl x\" \"1A\"\nsecret \"key,src=/etc/shadow\" \"..\"\nhelpers \"lib/a,b.sh\"\n",
+    )
+    .unwrap();
+    let issues = buildc::run(Command::Check, None, &root)
+        .problems
+        .issues
+        .plain();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        issues.contains("RUN curl x` is not a variable name"),
+        "{issues}"
+    );
+    assert!(
+        issues.contains("`key,src=/etc/shadow` is not a secret id"),
+        "{issues}"
+    );
+    assert!(issues.contains("`1A` is not a variable name"), "{issues}");
+    assert!(issues.contains("`..` is not a secret id"), "{issues}");
+    assert!(
+        issues.contains("`lib/a,b.sh` has a character that a helper path cannot hold"),
+        "{issues}"
+    );
+}
+
+#[test]
 fn a_declared_path_that_the_component_does_not_ship_is_refused() {
     let root = bare_component("declared-missing", &["component.sh"]);
     std::fs::write(

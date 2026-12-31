@@ -6,7 +6,9 @@ use kdl::KdlNode;
 
 #[rustfmt::skip]
 const LIBRARY: Prop = Prop { name: "library", kind: Kind::Str,
-    desc: "The library that holds this path and every path below it.",
+    desc: "The library that holds this path and every path below it. The value is a library \
+        name or the library's `https://` source. The library must be one that this repository's \
+        `buildc.kdl` declares.",
     say: Say::NONE, missing: Say::NONE };
 
 #[rustfmt::skip]
@@ -86,9 +88,23 @@ pub(crate) const SEGMENT: Node = Node::new("", "A node whose name is a component
     .props(PROPS, Say::NONE)
     .notes(&[
         "In a manifest, a node inside an `on` block builds only where the gate applies.",
-        "A node resolves in the directory of the component that writes it, then at the default \
-         library root, then at the other library roots. An undotted name that none of them holds \
-         is an inline component. A dotted name that none of them holds is refused.",
+        "A node resolves in the directory of the component that writes it, then at the root of \
+         the library that holds the file. An image file at the repository root is in no library \
+         and reads the default library. buildc searches no other library. A component of \
+         another library needs `library=`. A node with `library=` reads the path as the \
+         file writes it, from the root of that library.",
+        "An undotted name that no library holds is an inline component. If only another library \
+         holds the name, then a node with a component body is an inline component and `buildc \
+         check` refuses any other node. A dotted name that the library does not hold is refused.",
+        "A file in a library uses the library names that the library's own `buildc.kdl` declares. \
+         buildc matches the source of that library to a library that this repository declares. A \
+         checkout whose `buildc.kdl` has that source as its `base-url` matches if no declared \
+         source does. \
+         `buildc check` refuses a library that this repository does not declare.",
+        "If two components list one path from different libraries, then the listing nearer \
+         the build chooses the library. A listing is nearer if its component lists the other \
+         component directly or through other components. `buildc check` refuses the two listings \
+         if neither component lists the other.",
         "A build component's body tree starts at the library root. A library component's tree \
          starts at its own path. An inline component has no library path and its key is the node \
          path from the containing body.",
@@ -133,6 +149,18 @@ pub(crate) fn join(parent: &str, name: &str) -> String {
         true => name.to_string(),
         false => format!("{parent}/{name}"),
     }
+}
+
+pub(crate) fn below<'a>(top: &str, path: &'a str) -> Option<&'a str> {
+    match top {
+        "" => Some(path),
+        top => path.strip_prefix(top)?.strip_prefix('/'),
+    }
+}
+
+pub(crate) fn as_written(own: &str, parent: &str, name: &str) -> String {
+    let path = join(parent, name);
+    below(own, &path).map_or(path.clone(), str::to_string)
 }
 
 pub(crate) fn is_explicit_path(name: &str) -> bool {
@@ -231,12 +259,12 @@ impl Props {
                     }
                     None => "`variant=\"<name>\"` names one variant the component declares",
                 },
-                "library" => match text.filter(|text| is_name(text)) {
+                "library" => match text.filter(|text| is_name(text) || crate::resolve::library::is_address(text)) {
                     Some(text) => {
                         out.library = Some(text);
                         continue;
                     }
-                    None => "`library=\"<name>\"` names a library that `buildc.kdl` declares",
+                    None => "`library=` takes the name of a library that `buildc.kdl` declares, or its `https://` source",
                 },
                 "pin" => match text.filter(|text| !text.is_empty()) {
                     Some(text) => {

@@ -13,7 +13,7 @@ schema-version 1
 schema-version 1
 
 base-image {
-    fedora signed=#false {
+    fedora library="buildc" signed=#false {
         version "44"
     }
 }
@@ -22,7 +22,7 @@ my-editor
 schema-version 1
 
 base-image {
-    fedora signed=#false {
+    fedora library="buildc" signed=#false {
         version "44"
     }
 }

@@ -46,8 +46,6 @@ pub struct Import {
     /// The segment only holds further segments.
     /// It lists the component at its path only if one exists.
     pub organises: bool,
-    /// The path was written from a library root.
-    pub rooted: bool,
     pub root_file: Option<String>,
     pub digest: Option<(String, Span)>,
     pub signed: Option<(bool, Span)>,

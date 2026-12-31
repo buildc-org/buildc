@@ -429,7 +429,7 @@ commands {
 
 An option that a selection node reads lists no `choices`. Its value names a child. buildc looks for that child in the plugin's own folder, then in the other libraries the repository enables under the same path. Another library can offer a backend this way, as `plugins/disk/bootc-anywhere` in a community library does for `disk`.
 
-A backend resolves its library as a component path does. If one library holds it, that library serves it. If several do, the default library serves it. Otherwise `library="<name>"` on the setting names the library, as `iso "bootc-anywhere" library="contrib"`.
+If one library holds a backend, that library serves it. If several do, the default library serves it. `library="<name>"` on the setting names another library, as `iso "bootc-anywhere" library="contrib"`.
 
 Declare `targets` with the capabilities a target image must provide when the plugin serves only some images, as `targets "lineage/fedora"`. A backend declares `targets` the same way.
 

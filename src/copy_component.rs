@@ -743,20 +743,24 @@ fn rewrites(
                 continue;
             };
             let mut edits: Vec<(&Setter, PathBuf)> = Vec::new();
-            let mut stays: Option<&Setter> = None;
+            let mut stays: Vec<&Setter> = Vec::new();
             for setter in &entry.setters {
                 let file = PathBuf::from(setter.src.name());
                 match moved(&file, pieces, dest)
                     .or_else(|| local.holds(&file).then(|| file.clone()))
                 {
                     Some(placed) => edits.push((setter, placed)),
-                    None => stays = stays.or(Some(setter)),
+                    None => stays.push(setter),
                 }
             }
             if edits.is_empty() {
                 continue;
             }
-            if let Some(setter) = stays {
+            let own = || edits.iter().map(|(setter, _)| *setter);
+            if let Some(setter) = stays
+                .into_iter()
+                .find(|far| !crate::resolve::imports::replaced(&image.entries, own(), far))
+            {
                 let by = setter.by.as_deref().unwrap_or(&image.component);
                 return Err(Error::Operation(format!(
                     "`{by}` lists `{}` and stays in `{}`, so `{}` would read `{}` from two libraries; copy `{by}` as well",

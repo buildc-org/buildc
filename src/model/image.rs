@@ -261,6 +261,7 @@ pub struct Layer {
 pub struct Setter {
     /// The component that lists the entry. `None` means the build's own component lists it.
     pub by: Option<String>,
+    pub library: Option<String>,
     pub variant: Option<String>,
     pub pin: Option<String>,
     pub settings: Vec<Setting>,

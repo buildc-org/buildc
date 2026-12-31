@@ -1,3 +1,4 @@
+use crate::diag::Span;
 use crate::layout;
 use crate::model::image::{Entry, Held, Revision};
 use crate::model::remote::{At, Collection};
@@ -16,6 +17,7 @@ pub struct Libraries {
     default: Option<Option<String>>,
     root_files: Vec<(String, PathBuf)>,
     pub collectors: BTreeMap<String, Collector>,
+    pub unfetched: Vec<(Span, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,12 +56,60 @@ pub struct Collector {
     pub home: PathBuf,
 }
 
+#[derive(Clone, Default)]
+pub struct Reader {
+    /// The own library of the repository reads as None.
+    pub library: Option<String>,
+    /// The folder whose `buildc.kdl` declares the library names that the file uses.
+    /// If it is absent, then the file uses the library names of this repository.
+    names_from: Option<PathBuf>,
+}
+
 struct Shelf {
     name: String,
+    source: Option<String>,
+    base_url: Option<String>,
+    main: Option<PathBuf>,
     components: Option<Reach>,
     plugins: Option<Reach>,
     pipelines: Option<Reach>,
     pinned: bool,
+}
+
+impl Shelf {
+    fn of(root: &Path, library: &Collection, lock: &Lock) -> Result<Self, String> {
+        let Some(tree) = tree(root, library, lock)? else {
+            return Ok(Self::empty(library));
+        };
+        let reach = |kind| Reach::of(root, library, &tree, kind, lock);
+        let empty = Self::empty(library);
+        let https_source = empty.source.as_deref().is_some_and(is_address);
+        Ok(Self {
+            // A library fetched from an `https://` source can be a fork that keeps the `base-url` of the library it copies.
+            base_url: base_url(&tree).filter(|_| !https_source),
+            components: reach(Kind::Components)?,
+            plugins: reach(Kind::Plugins)?,
+            pipelines: reach(Kind::Pipelines)?,
+            main: Some(tree.clone()),
+            ..empty
+        })
+    }
+
+    fn empty(library: &Collection) -> Self {
+        Self {
+            name: library.name.clone(),
+            source: match &library.at {
+                At::Git(remote) => remote.url.clone(),
+                At::Dir(_) => None,
+            },
+            base_url: None,
+            main: None,
+            components: None,
+            plugins: None,
+            pipelines: None,
+            pinned: library.pin().is_some(),
+        }
+    }
 }
 
 struct Item {
@@ -109,7 +159,13 @@ struct Reach {
 }
 
 impl Reach {
-    fn of(root: &Path, library: &Collection, tree: &Path, kind: Kind) -> Option<Self> {
+    fn of(
+        root: &Path,
+        library: &Collection,
+        tree: &Path,
+        kind: Kind,
+        lock: &Lock,
+    ) -> Result<Option<Self>, String> {
         let selector = crate::collection::selector(library);
         let remote = library.pin().and_then(|pin| {
             Some(Remote {
@@ -118,10 +174,16 @@ impl Reach {
             })
         });
         let Some(url) = layout::named_repository(tree, kind.name()) else {
-            return Some(Self::at(kind, false, tree.to_path_buf(), remote));
+            return Ok(Some(Self::at(kind, false, tree.to_path_buf(), remote)));
         };
-        let named = crate::collection::cached_tree(root, &url, selector)?;
-        Some(Self::at(
+        let named = match crate::collection::cached_tree(root, &url, selector) {
+            Some(named) => named,
+            None => match lock.most_recorded_commit(&library.name, &url) {
+                Some(commit) => crate::collection::at_commit(root, &url, commit)?,
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(Self::at(
             kind,
             true,
             named,
@@ -129,7 +191,7 @@ impl Reach {
                 url,
                 selector: selector.to_string(),
             }),
-        ))
+        )))
     }
 
     fn at(kind: Kind, own_repository: bool, tree: PathBuf, remote: Option<Remote>) -> Self {
@@ -162,9 +224,13 @@ struct Remote {
 }
 
 pub enum Unresolved {
-    Undeclared(String),
+    Undeclared {
+        library: String,
+        within: Option<String>,
+    },
     Absent {
         library: Option<String>,
+        elsewhere: Vec<Option<String>>,
         /// The libraries that were not searched because this machine holds no folder or cached tree of them.
         unread: Vec<String>,
     },
@@ -180,12 +246,14 @@ impl Unresolved {
         own: Option<&'a str>,
     ) -> (String, &'static str, String) {
         match self {
-            Self::Undeclared(library) => (
+            Self::Undeclared { library, .. } => (
                 format!("{kind} `{name}` reads from `{library}` and `libraries` declares no such library"),
                 "no such library",
                 format!("declare `{library}` in `libraries` in buildc.kdl or drop `library=\"{library}\"`"),
             ),
-            Self::Absent { library, unread } => {
+            Self::Absent {
+                library, unread, ..
+            } => {
                 let problem = match library {
                     Some(library) => format!("library `{library}` holds no {kind} `{name}`"),
                     None => format!("no library holds {kind} `{name}`"),
@@ -252,18 +320,18 @@ impl Libraries {
             None if locals.is_empty() => Some(None),
             None => None,
         };
+        let lock = Lock::read(root);
+        let mut unfetched = Vec::new();
         let declared: Vec<Shelf> = libraries
             .iter()
             .map(|library| {
-                let tree = tree(root, library);
-                let reach = |kind| Reach::of(root, library, tree.as_deref()?, kind);
-                Shelf {
-                    name: library.name.clone(),
-                    components: reach(Kind::Components),
-                    plugins: reach(Kind::Plugins),
-                    pipelines: reach(Kind::Pipelines),
-                    pinned: library.pin().is_some(),
-                }
+                Shelf::of(root, library, &lock).unwrap_or_else(|why| {
+                    unfetched.push((
+                        library.span,
+                        format!("library `{}` cannot be fetched: {why}", library.name),
+                    ));
+                    Shelf::empty(library)
+                })
             })
             .collect();
         let mut collectors = BTreeMap::new();
@@ -282,13 +350,14 @@ impl Libraries {
         Self {
             root: root.to_path_buf(),
             local,
-            lock: Lock::read(root),
+            lock,
             follow: Follow::Nothing,
             declared,
             default,
             root_library,
             root_files,
             collectors,
+            unfetched,
         }
     }
 
@@ -372,27 +441,233 @@ impl Libraries {
         }
     }
 
+    pub fn reader(&self, entry: &Entry) -> Reader {
+        match &entry.held {
+            Some(held) => self.reader_in(&held.library, &held.tree),
+            None if entry.home.is_some() => self.outside(),
+            None => self.own(),
+        }
+    }
+
+    fn reader_in(&self, library: &str, tree: &Path) -> Reader {
+        let main = self
+            .declared
+            .iter()
+            .find(|shelf| shelf.name == library)
+            .and_then(|shelf| shelf.main.as_deref());
+        Reader {
+            library: Some(library.to_string()),
+            names_from: [Some(tree), main]
+                .into_iter()
+                .flatten()
+                .find(|tree| tree.join(layout::REPO_FILE).is_file())
+                .map(Path::to_path_buf),
+        }
+    }
+
+    pub fn outside(&self) -> Reader {
+        match &self.default {
+            Some(library) => Reader {
+                library: library.clone(),
+                names_from: None,
+            },
+            None => Reader::default(),
+        }
+    }
+
+    fn own(&self) -> Reader {
+        match self.local {
+            Some(_) => Reader::default(),
+            None => self.outside(),
+        }
+    }
+
+    pub fn reader_of(&self, file: &Path) -> Reader {
+        let shelf = self
+            .declared
+            .iter()
+            .filter(|shelf| !shelf.pinned)
+            .filter_map(|shelf| Some((&shelf.name, shelf.components.as_ref()?)))
+            .find(|(_, reach)| file.starts_with(&reach.folder));
+        match shelf {
+            Some((name, reach)) => self.reader_in(name, &reach.tree),
+            None if file.starts_with(layout::components(&self.root)) => self.own(),
+            None => self.outside(),
+        }
+    }
+
     pub fn resolve(
         &self,
         path: &str,
         written: Option<&str>,
-        rooted: bool,
-        referrer: Option<&str>,
+        reader: &Reader,
     ) -> Result<Option<Held>, Unresolved> {
-        if let Some(name) = written {
-            // This repository's own library has no shelf.
-            // Its name reads the local components folder.
-            let own = Some(name) == self.root_library.as_deref();
-            return self.within((!own).then_some(name), path);
+        let library = match written {
+            Some(name) => self.meant(name, reader)?,
+            None => reader.library.clone(),
+        };
+        let library = library.as_deref();
+        self.within(library, path).or_else(|why| match why {
+            Unresolved::Absent {
+                library: absent,
+                unread,
+                ..
+            } => match library.and_then(|library| self.held_at_locked_commit(path, library)) {
+                Some(held) => Ok(Some(held)),
+                None if written.is_some() => Err(Unresolved::Absent {
+                    library: absent,
+                    elsewhere: Vec::new(),
+                    unread,
+                }),
+                None => Err(Unresolved::Absent {
+                    library: absent,
+                    elsewhere: self.elsewhere(path, library),
+                    unread: match unread.is_empty() {
+                        true => self.unread(),
+                        false => unread,
+                    },
+                }),
+            },
+            Unresolved::Undeclared { .. } | Unresolved::Ambiguous(_) => Err(why),
+        })
+    }
+
+    fn meant(&self, written: &str, reader: &Reader) -> Result<Option<String>, Unresolved> {
+        if is_address(written) {
+            return self.at_address(written);
         }
-        if !rooted {
-            return self.within(referrer, path);
+        let Some(tree) = &reader.names_from else {
+            return Ok(self.written(written).map(str::to_string));
+        };
+        let named = std::fs::read_to_string(tree.join(layout::REPO_FILE))
+            .ok()
+            .and_then(|text| crate::parse::repo::library_source(&text, written));
+        match named {
+            Some(source) if is_address(&source) => self.at_address(&source),
+            Some(source) if source == "." => Ok(reader.library.clone()),
+            _ => Err(Unresolved::Undeclared {
+                library: written.to_string(),
+                within: reader.library.clone(),
+            }),
         }
-        let chosen = self.chosen(
-            |library| self.within(library, path).is_ok(),
-            |shelf| shelf.components.is_none(),
-        )?;
-        self.within(chosen, path)
+    }
+
+    fn at_address(&self, address: &str) -> Result<Option<String>, Unresolved> {
+        let same = |source: Option<&str>| {
+            source.is_some_and(|source| address_key(source) == address_key(address))
+        };
+        let holders = |of: fn(&Shelf) -> Option<&str>| -> Vec<Option<String>> {
+            self.declared
+                .iter()
+                .filter(|shelf| same(of(shelf)))
+                .map(|shelf| Some(shelf.name.clone()))
+                .collect()
+        };
+        let mut found = holders(|shelf| shelf.source.as_deref());
+        if found.is_empty() {
+            found = holders(|shelf| shelf.base_url.as_deref());
+            if self.local.is_some() && same(base_url(&self.root).as_deref()) {
+                found.push(None);
+            }
+        }
+        match self.serving(&found, Option::as_deref) {
+            Some(at) => Ok(found.swap_remove(at)),
+            None if found.is_empty() => Err(Unresolved::Undeclared {
+                library: address.to_string(),
+                within: None,
+            }),
+            None => Err(Unresolved::Ambiguous(found)),
+        }
+    }
+
+    fn elsewhere(&self, path: &str, library: Option<&str>) -> Vec<Option<String>> {
+        std::iter::once(None)
+            .chain(self.declared.iter().map(|shelf| Some(shelf.name.clone())))
+            .filter(|other| other.as_deref() != library)
+            .filter(|other| {
+                self.within(other.as_deref(), path).is_ok()
+                    || other
+                        .as_deref()
+                        .is_some_and(|other| self.held_at_locked_commit(path, other).is_some())
+            })
+            .collect()
+    }
+
+    fn unread(&self) -> Vec<String> {
+        self.declared
+            .iter()
+            .filter(|shelf| shelf.components.is_none())
+            .map(|shelf| shelf.name.clone())
+            .collect()
+    }
+
+    pub fn organises_bare(
+        &self,
+        path: &str,
+        reader: &Reader,
+        elsewhere: &[Option<String>],
+    ) -> bool {
+        elsewhere.is_empty()
+            || self
+                .components_folder(reader.library.as_deref())
+                .is_some_and(|components| components.join(path).is_dir())
+    }
+
+    pub fn spelled(&self, library: Option<&str>, reader: &Reader) -> Result<String, String> {
+        if reader.names_from.is_none() {
+            return library
+                .map(str::to_string)
+                .or_else(|| self.root_library.clone())
+                .ok_or_else(|| {
+                    "this repository's own library has no name; `buildc set library` declares it under `local`"
+                        .to_string()
+                });
+        }
+        let shelf = library.and_then(|name| self.declared.iter().find(|shelf| shelf.name == name));
+        let (source, base) = match library {
+            Some(_) => shelf
+                .map(|shelf| (shelf.source.clone(), shelf.base_url.clone()))
+                .unwrap_or_default(),
+            None => (None, base_url(&self.root)),
+        };
+        [source, base]
+            .into_iter()
+            .flatten()
+            .find(|address| is_address(address))
+            .ok_or_else(|| {
+                let bare = shelf
+                    .and_then(|shelf| shelf.main.as_deref())
+                    .is_some_and(|main| !main.join(layout::REPO_FILE).is_file());
+                let library = shown(library);
+                let fix = match bare {
+                    true => format!(
+                        "add a `buildc.kdl` to {library} that sets `base-url` and `library {{ components \".\" }}`"
+                    ),
+                    false => format!("set `base-url` in the `buildc.kdl` of {library}"),
+                };
+                format!(
+                    "a file in library {} names another library by its `https://` source and {library} has no `https://` source of its own; {fix}",
+                    shown(reader.library.as_deref()),
+                )
+            })
+    }
+
+    fn held_at_locked_commit(&self, path: &str, library: &str) -> Option<Held> {
+        if self.follow.component(path) {
+            return None;
+        }
+        let shelf = self.declared.iter().find(|shelf| shelf.name == library)?;
+        let reach = shelf.components.as_ref()?;
+        let url = &reach.remote.as_ref()?.url;
+        self.lock
+            .components()
+            .any(|held| held.path == path && held.library == library && held.source == *url)
+            .then(|| Held {
+                library: shelf.name.clone(),
+                tree: reach.tree.clone(),
+                components: reach.folder.clone(),
+                remote: None,
+            })
     }
 
     fn chosen(
@@ -413,6 +688,7 @@ impl Libraries {
         ) {
             ([], _) => Err(Unresolved::Absent {
                 library: None,
+                elsewhere: Vec::new(),
                 unread: self
                     .declared
                     .iter()
@@ -434,7 +710,34 @@ impl Libraries {
         name: &str,
         written: Option<&str>,
     ) -> Result<(Option<String>, PathBuf), Unresolved> {
-        self.item(&PLUGIN, name, written)
+        self.item(&PLUGIN, name, written).or_else(|why| match why {
+            Unresolved::Absent { .. } => self.plugin_at_locked_commit(name, written).ok_or(why),
+            Unresolved::Undeclared { .. } | Unresolved::Ambiguous(_) => Err(why),
+        })
+    }
+
+    fn plugin_at_locked_commit(
+        &self,
+        name: &str,
+        written: Option<&str>,
+    ) -> Option<(Option<String>, PathBuf)> {
+        if self.follow.plugin(name) {
+            return None;
+        }
+        self.lock
+            .plugins
+            .iter()
+            .filter(|held| held.name == name)
+            .filter(|held| written.is_none() || held.library.as_deref() == written)
+            .find_map(|held| {
+                let shelf = self
+                    .declared
+                    .iter()
+                    .find(|shelf| Some(&shelf.name) == held.library.as_ref())?;
+                let reach = shelf.plugins.as_ref()?;
+                (reach.remote.as_ref()?.url == held.remote.as_ref()?.source)
+                    .then(|| (Some(shelf.name.clone()), reach.folder.join(name)))
+            })
     }
 
     pub fn own_library(&self) -> &str {
@@ -496,6 +799,7 @@ impl Libraries {
         let Some(library) = library else {
             return Err(Unresolved::Absent {
                 library: None,
+                elsewhere: Vec::new(),
                 unread: Vec::new(),
             });
         };
@@ -503,9 +807,13 @@ impl Libraries {
             .declared
             .iter()
             .find(|shelf| shelf.name == library)
-            .ok_or_else(|| Unresolved::Undeclared(library.to_string()))?;
+            .ok_or_else(|| Unresolved::Undeclared {
+                library: library.to_string(),
+                within: None,
+            })?;
         Err(Unresolved::Absent {
             library: Some(shelf.name.clone()),
+            elsewhere: Vec::new(),
             unread: (kind.reach)(shelf)
                 .is_none()
                 .then(|| shelf.name.clone())
@@ -516,6 +824,20 @@ impl Libraries {
 
     pub fn lock(&self) -> &Lock {
         &self.lock
+    }
+
+    fn shelf_commit(&self, library: &str, remote: &Remote) -> Result<String, String> {
+        let url = remote.url.as_str();
+        match crate::collection::cached_tree(&self.root, url, &remote.selector) {
+            Some(_) => crate::collection::cached_commit(&self.root, url, &remote.selector),
+            None => self
+                .lock
+                .most_recorded_commit(library, url)
+                .map(str::to_string),
+        }
+        .ok_or_else(|| {
+            format!("the cache records no commit for {url}; `buildc generate` fetches it")
+        })
     }
 
     pub fn revise_plugin(
@@ -542,10 +864,7 @@ impl Libraries {
             .and_then(|held| held.remote.as_ref())
             .filter(|_| !self.follow.plugin(name))
         else {
-            let commit = crate::collection::cached_commit(&self.root, url, &remote.selector)
-                .ok_or_else(|| {
-                    format!("the cache records no commit for {url}; `buildc generate` fetches it")
-                })?;
+            let commit = self.shelf_commit(library, remote)?;
             let source = url.to_string();
             return Ok((dir, Some(Revision { source, commit })));
         };
@@ -681,6 +1000,7 @@ impl Libraries {
                 true => Ok(None),
                 false => Err(Unresolved::Absent {
                     library: None,
+                    elsewhere: Vec::new(),
                     unread: Vec::new(),
                 }),
             };
@@ -689,7 +1009,10 @@ impl Libraries {
             .declared
             .iter()
             .find(|shelf| shelf.name == name)
-            .ok_or_else(|| Unresolved::Undeclared(name.to_string()))?;
+            .ok_or_else(|| Unresolved::Undeclared {
+                library: name.to_string(),
+                within: None,
+            })?;
         match &shelf.components {
             Some(reach) if self.holds(&reach.folder, path) => Ok(Some(Held {
                 library: shelf.name.clone(),
@@ -699,10 +1022,12 @@ impl Libraries {
             })),
             Some(_) => Err(Unresolved::Absent {
                 library: Some(shelf.name.clone()),
+                elsewhere: Vec::new(),
                 unread: Vec::new(),
             }),
             _ => Err(Unresolved::Absent {
                 library: Some(shelf.name.clone()),
+                elsewhere: Vec::new(),
                 unread: vec![shelf.name.clone()],
             }),
         }
@@ -711,6 +1036,7 @@ impl Libraries {
     pub fn revise(&self, entry: &mut Entry, build: &str) -> Result<(), String> {
         let path = entry.path.clone();
         let pin = entry.pin.clone();
+        let has_folder = entry.inline.is_none();
         let remote = entry.held.as_ref().and_then(|held| {
             self.declared
                 .iter()
@@ -751,8 +1077,13 @@ impl Libraries {
                 })?
             }
             (None, None) => {
-                let commit = crate::collection::cached_commit(&self.root, url, &remote.selector)
-                    .ok_or_else(|| format!("the cache records no commit for {url}; `buildc generate` fetches it"))?;
+                if has_folder && !self.holds(&reach.folder, &path) {
+                    return Err(format!(
+                        "the cached commit of library `{}` does not hold `{path}`; `buildc update component {path}` fetches the library again",
+                        held.library
+                    ));
+                }
+                let commit = self.shelf_commit(&held.library, remote)?;
                 held.tree = reach.tree.clone();
                 held.components = reach.folder.clone();
                 held.remote = Some(Revision {
@@ -862,11 +1193,38 @@ pub fn reads_own(libraries: &[Collection], root_library: Option<&str>) -> bool {
     root_library.is_some() || libraries.is_empty()
 }
 
-fn tree(root: &Path, library: &Collection) -> Option<PathBuf> {
-    match &library.at {
-        At::Dir(dir) => Some(root.join(dir)).filter(|dir| dir.is_dir()),
-        At::Git(_) => crate::collection::cached(root, library),
+fn tree(root: &Path, library: &Collection, lock: &Lock) -> Result<Option<PathBuf>, String> {
+    let url = match &library.at {
+        At::Dir(dir) => return Ok(Some(root.join(dir)).filter(|dir| dir.is_dir())),
+        At::Git(remote) => remote.url.as_deref(),
+    };
+    if let Some(tree) = crate::collection::cached(root, library) {
+        return Ok(Some(tree));
     }
+    if let Some((url, commit)) =
+        url.and_then(|url| Some((url, lock.most_recorded_commit(&library.name, url)?)))
+    {
+        return crate::collection::at_commit(root, url, commit).map(Some);
+    }
+    // If the library keeps its components and plugins in other repositories, then the lock records no commit of its own source.
+    if !lock.names_library(&library.name) {
+        return Ok(None);
+    }
+    crate::collection::fetch(root, std::slice::from_ref(library))?;
+    Ok(crate::collection::cached(root, library))
+}
+
+fn base_url(tree: &Path) -> Option<String> {
+    crate::parse::repo::base_url(&std::fs::read_to_string(tree.join(layout::REPO_FILE)).ok()?)
+}
+
+pub fn is_address(text: &str) -> bool {
+    text.starts_with("https://")
+}
+
+fn address_key(address: &str) -> &str {
+    let address = address.trim_end_matches('/');
+    address.strip_suffix(".git").unwrap_or(address)
 }
 
 pub fn own_library(root_library: Option<&str>) -> &str {
@@ -996,6 +1354,7 @@ mod tests {
     fn an_unresolved_item_names_what_the_user_does_next() {
         let absent = |library: Option<&str>, unread: &[&str]| Unresolved::Absent {
             library: library.map(str::to_string),
+            elsewhere: Vec::new(),
             unread: unread.iter().map(|name| name.to_string()).collect(),
         };
         let (problem, _, help) =
@@ -1009,8 +1368,11 @@ mod tests {
             absent(Some("tools"), &[]).said("pipeline", "pipeline.kdl", "ci", None);
         assert_eq!(problem, "library `tools` holds no pipeline `ci`");
         assert!(help.contains("that holds `pipeline.kdl`"), "{help}");
-        let (problem, _, _) =
-            Unresolved::Undeclared("x".into()).said("plugin", "plugin.kdl", "disk", None);
+        let (problem, _, _) = Unresolved::Undeclared {
+            library: "x".into(),
+            within: None,
+        }
+        .said("plugin", "plugin.kdl", "disk", None);
         assert!(problem.contains("declares no such library"), "{problem}");
         let (_, _, help) = Unresolved::Ambiguous(vec![Some("a".into()), Some("b".into())]).said(
             "plugin",

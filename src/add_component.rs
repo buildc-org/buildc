@@ -281,21 +281,27 @@ impl Add {
                     .map_err(|err| format!("{}: {err}", file.display()))?;
                 kept.push((file.clone(), text));
             }
-            let below = relative(&target.context, &reference.path);
+            let reader = list.resolver.reader_of(&file);
+            let below = crate::parse::tree::below(&target.context, &reference.path)
+                .filter(|_| reader.library == reference.library);
             let (mut chain, leaf_name, carried) = form(&list, &target, reference, below)?;
             let chain_refs: Vec<&str> = chain.iter().map(String::as_str).collect();
             let (held, inherited) = match &target.place {
                 Place::Directory { .. } => crate::parse::declaration::held(&file, &chain_refs)?,
                 Place::Inline { .. } => (0, None),
             };
-            let parent = parent(&list, &target, reference, &chain_refs, held)?;
-            let inherited = parent
-                .as_ref()
-                .map(|(_, library)| library.clone())
-                .or(inherited);
+            let context = match below {
+                Some(_) => target.context.as_str(),
+                None => "",
+            };
+            let parent_library =
+                parent_library(&list, context, reference, &reader, &chain_refs, held)?;
             let mut props = String::new();
-            let library = leaf_library(&list, reference, inherited)?
-                .or_else(|| carried.as_ref().and_then(|shown| shown.library.clone()));
+            let library = match parent_library {
+                Some(_) => None,
+                None => leaf_library(&list, reference, &reader, inherited)?,
+            }
+            .or_else(|| carried.as_ref().and_then(|shown| shown.library.clone()));
             if let Some(library) = library {
                 props.push_str(&format!(" library=\"{library}\""));
             }
@@ -306,8 +312,11 @@ impl Add {
             if let Some(pin) = pin {
                 props.push_str(&format!(" pin=\"{pin}\""));
             }
-            let leaf = format!("{leaf_name}{props}");
-            if let Some((at, library)) = parent {
+            for link in chain.iter_mut().skip(held) {
+                *link = quoted(link);
+            }
+            let leaf = format!("{}{props}", quoted(&leaf_name));
+            if let Some((at, library)) = parent_library {
                 chain[at] = format!("{} library=\"{library}\"", chain[at]);
             }
             let chain: Vec<&str> = chain.iter().map(String::as_str).collect();
@@ -676,31 +685,21 @@ fn refuse_listed(list: &List, target: &Target, path: &str) -> Result<(), Error> 
     }
 }
 
-fn relative<'a>(top: &str, path: &'a str) -> Option<&'a str> {
-    match top {
-        "" => Some(path),
-        top => path.strip_prefix(top)?.strip_prefix('/'),
-    }
-}
-
 fn written(list: &List, target: &Listed, offer: &Offer) -> Result<Option<String>, Error> {
-    let rooted = relative(&target.context, &offer.path).is_none() || target.context.is_empty();
-    let read = list
-        .resolver
-        .resolve(&offer.path, None, rooted, None)
-        .ok()
-        .map(|held| held.map(|held| held.library));
-    if read.as_ref() == Some(&offer.library) {
+    let reader = list.resolver.reader_of(target.place.file());
+    if reader.library == offer.library {
         return Ok(None);
     }
-    match &offer.library {
-        Some(library) => Ok(Some(library.clone())),
-        None => list.root_library.clone().map(Some).ok_or_else(|| {
-            Error::Operation(format!(
-                "another library also holds `{}`, and this repository's own library has no name to choose it by; `buildc set library` declares it under `local`",
-                offer.path
-            ))
-        }),
+    list.resolver
+        .spelled(offer.library.as_deref(), &reader)
+        .map(Some)
+        .map_err(|why| Error::Operation(format!("`{}` needs `library=`: {why}", offer.path)))
+}
+
+fn quoted(name: &str) -> String {
+    match name.contains('/') {
+        true => format!("\"{name}\""),
+        false => name.to_string(),
     }
 }
 
@@ -790,41 +789,39 @@ fn opens(
     }))
 }
 
-fn parent(
+fn parent_library(
     list: &List,
-    target: &Listed,
+    context: &str,
     reference: &Reference,
+    reader: &crate::resolve::library::Reader,
     chain: &[&str],
     held: usize,
 ) -> Result<Option<(usize, String)>, String> {
-    let rooted = relative(&target.context, &reference.path).is_none() || target.context.is_empty();
-    let mut path = match rooted {
-        true => String::new(),
-        false => target.context.clone(),
-    };
+    let mut path = context.to_string();
     for (at, link) in chain.iter().enumerate() {
         let link = link.trim_start_matches('/');
         path = crate::parse::tree::join(&path, link);
         if at < held {
             continue;
         }
-        let settled = match list.resolver.resolve(&path, None, rooted, None) {
+        let settled = match list.resolver.resolve(&path, None, reader) {
             Ok(held) => held.map(|held| held.library) == reference.library,
-            Err(crate::resolve::library::Unresolved::Ambiguous(_)) => false,
             // An absent path carries no library because it is an organising segment.
+            Err(crate::resolve::library::Unresolved::Absent { elsewhere, .. }) => {
+                list.resolver.organises_bare(&path, reader, &elsewhere)
+            }
             Err(
-                crate::resolve::library::Unresolved::Absent { .. }
-                | crate::resolve::library::Unresolved::Undeclared(_),
-            ) => true,
+                crate::resolve::library::Unresolved::Undeclared { .. }
+                | crate::resolve::library::Unresolved::Ambiguous(_),
+            ) => false,
         };
         if settled {
             continue;
         }
-        let library = reference.library.clone().or_else(|| list.root_library.clone()).ok_or_else(|| {
-            format!(
-                "another library also holds `{path}`, and this repository's own library has no name to choose it by; `buildc set library` declares it under `local`"
-            )
-        })?;
+        let library = list
+            .resolver
+            .spelled(reference.library.as_deref(), reader)
+            .map_err(|why| format!("`{path}` needs `library=`: {why}"))?;
         return Ok(Some((at, library)));
     }
     Ok(None)
@@ -833,6 +830,7 @@ fn parent(
 fn leaf_library(
     list: &List,
     reference: &Reference,
+    reader: &crate::resolve::library::Reader,
     inherited: Option<String>,
 ) -> Result<Option<String>, String> {
     let Some(inherited) = inherited else {
@@ -842,17 +840,10 @@ fn leaf_library(
     if reads == reference.library {
         return Ok(None);
     }
-    reference
-        .library
-        .clone()
-        .or_else(|| list.root_library.clone())
+    list.resolver
+        .spelled(reference.library.as_deref(), reader)
         .map(Some)
-        .ok_or_else(|| {
-            format!(
-                "`{}` sits below a `library=` that names another library, and this repository's own library has no name to choose it by; `buildc set library` declares it under `local`",
-                reference.path
-            )
-        })
+        .map_err(|why| format!("`{}` needs `library=`: {why}", reference.path))
 }
 
 fn provides(offer: &Offer, want: &str) -> bool {
@@ -1208,7 +1199,7 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             text,
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\n\nhardware {\n    nvidia\n}\n"
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\n\nhardware {\n    nvidia library=\"shelf\"\n}\n"
         );
     }
 
@@ -1271,7 +1262,7 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             text,
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\n\nhardware {\n    nvidia.cuda\n}\n"
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\n\nhardware {\n    nvidia.cuda library=\"shelf\"\n}\n"
         );
     }
 
@@ -1305,6 +1296,45 @@ mod tests {
         };
         Add::collect(request, root, &Prompt::silent(), &mut |_| {})?.apply(root)?;
         Ok(())
+    }
+
+    #[test]
+    fn a_library_with_its_own_buildc_kdl_names_another_library_by_its_source() {
+        let root = two_tools("by-source", "schema-version 1\nflat.a library=\"shelf\"\n");
+        for (path, text) in [
+            (
+                "buildc.kdl",
+                "schema-version 1\n\nlibraries default=\"shelf\" {\n    local {\n        me { source \".\" }\n        shelf { source \"shelf\" }\n        up { source \"up\" }\n    }\n}\n\nbuilds default=\"ws\" {\n    ws\n}\n",
+            ),
+            (
+                "shelf/buildc.kdl",
+                "schema-version 1\nlibrary { components \".\" }\n",
+            ),
+            (
+                "up/buildc.kdl",
+                "schema-version 1\nbase-url \"https://example.invalid/up\"\nlibrary { components \".\" }\n",
+            ),
+        ] {
+            crate::init::put(&root.join(path), text).unwrap();
+        }
+        let request = Request {
+            paths: vec!["tools/podman".to_string()],
+            inside: vec!["flat/a".to_string()],
+            library: Some("up".to_string()),
+            pin: None,
+            dependencies: false,
+            providers: Vec::new(),
+        };
+        Add::collect(request, &root, &Prompt::silent(), &mut |_| {})
+            .unwrap()
+            .apply(&root)
+            .unwrap();
+        let text = std::fs::read_to_string(root.join("shelf/flat/a/component.kdl")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(
+            text.contains("library=\"https://example.invalid/up\""),
+            "{text}"
+        );
     }
 
     #[test]
@@ -1387,7 +1417,7 @@ mod tests {
         let root = repo("dotted-listed");
         crate::init::put(
             &root.join("components/ws.kdl"),
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\nhardware.nvidia\n",
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\nhardware.nvidia library=\"shelf\"\n",
         )
         .unwrap();
         crate::init::put(
@@ -1399,19 +1429,129 @@ mod tests {
         let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
         let loaded = loaded(&root);
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(text.contains("hardware.nvidia\n"), "{text}");
-        assert!(text.contains("hardware {\n    nvidia.cuda\n}\n"), "{text}");
+        assert!(
+            text.contains("hardware.nvidia library=\"shelf\"\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("hardware {\n    nvidia.cuda library=\"shelf\"\n}\n"),
+            "{text}"
+        );
         assert!(!text.contains("nvidia {\n        cuda\n    }\n"), "{text}");
         assert!(loaded.is_ok(), "{:?}", loaded.err());
     }
 
     #[test]
-    fn a_path_below_the_target_is_a_bare_child_that_names_its_library() {
+    fn a_reference_in_a_component_reads_from_the_root_of_the_library_it_names() {
         let root = repo("below");
         add(&root, "desktop/extras", &["desktop"], None).unwrap();
+        add(&root, "flat/a", &["desktop"], None).unwrap();
+        let text = std::fs::read_to_string(root.join("components/desktop/component.kdl")).unwrap();
+        let loaded = loaded(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            text,
+            "schema-version 1\n\n\"/desktop\" library=\"shelf\" {\n    extras\n}\n\n\"/flat\" {\n    a library=\"shelf\"\n}\n"
+        );
+        assert!(loaded.is_ok(), "{:?}", loaded.err());
+    }
+
+    #[test]
+    fn a_root_image_file_lists_a_component_of_the_default_library_by_its_bare_name() {
+        let root = repo("root-image-default");
+        let repo = std::fs::read_to_string(root.join("buildc.kdl")).unwrap();
+        crate::init::put(
+            &root.join("buildc.kdl"),
+            &repo
+                .replace("default=\"me\"", "default=\"shelf\"")
+                .replace("    ws\n", "    ws \"./ws\"\n"),
+        )
+        .unwrap();
+        std::fs::rename(root.join("components/ws.kdl"), root.join("ws.kdl")).unwrap();
+        crate::init::put(
+            &root.join("ws.kdl"),
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n",
+        )
+        .unwrap();
+        add(&root, "hardware/nvidia", &[], None).unwrap();
+        add(&root, "desktop", &[], None).unwrap();
+        let text = std::fs::read_to_string(root.join("ws.kdl")).unwrap();
+        let loaded = loaded(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            text,
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\nhardware {\n    nvidia\n}\ndesktop library=\"me\"\n"
+        );
+        assert!(loaded.is_ok(), "{:?}", loaded.err());
+    }
+
+    #[test]
+    fn a_reference_below_a_component_of_its_own_library_is_a_bare_child() {
+        let root = repo("below-own");
+        crate::init::put(
+            &root.join("components/desktop/panel/component.kdl"),
+            "schema-version 1\n",
+        )
+        .unwrap();
+        add(&root, "desktop/panel", &["desktop"], None).unwrap();
         let text = std::fs::read_to_string(root.join("components/desktop/component.kdl")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(text, "schema-version 1\nextras library=\"shelf\"\n");
+        assert_eq!(text, "schema-version 1\npanel\n");
+    }
+
+    #[test]
+    fn a_library_file_refuses_a_reference_to_a_library_without_an_address() {
+        let ws = "schema-version 1\nflat.a library=\"shelf\"\n";
+        let root = two_tools("no-address", ws);
+        let repo = std::fs::read_to_string(root.join("buildc.kdl")).unwrap();
+        for (path, text) in [
+            (
+                "buildc.kdl",
+                repo.replace("default=\"me\"", "default=\"shelf\""),
+            ),
+            (
+                "shelf/buildc.kdl",
+                "schema-version 1\nlibrary { components \".\" }\n".to_string(),
+            ),
+        ] {
+            crate::init::put(&root.join(path), &text).unwrap();
+        }
+        let request = Request {
+            paths: vec!["tools/podman".to_string()],
+            inside: vec!["flat/a".to_string()],
+            library: Some("up".to_string()),
+            pin: None,
+            dependencies: false,
+            providers: Vec::new(),
+        };
+        let refused = Add::collect(request, &root, &Prompt::silent(), &mut |_| {})
+            .and_then(|add| Ok(add.apply(&root).map(|_| ())?));
+        let text = std::fs::read_to_string(root.join("shelf/flat/a/component.kdl")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let Err(Error::Operation(said)) = refused else {
+            panic!("the reference is refused");
+        };
+        assert!(
+            said.contains("add a `buildc.kdl` to `up` that sets `base-url`"),
+            "{said}"
+        );
+        assert_eq!(text, "schema-version 1\nprovides \"flatpak\"\n");
+    }
+
+    #[test]
+    fn a_group_that_is_a_component_of_a_third_library_takes_the_library_of_the_added_one() {
+        let root = two_tools(
+            "parent-third",
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\n",
+        );
+        std::fs::remove_file(root.join("up/tools/component.kdl")).unwrap();
+        add_from(&root, "tools/podman", "up").unwrap();
+        let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(
+            text.ends_with("\ntools library=\"up\" {\n    podman\n}\n"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -1444,7 +1584,10 @@ mod tests {
         let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
         assert!(refused);
-        assert!(text.contains("flat {\n    b\n}\n"), "{text}");
+        assert!(
+            text.contains("flat {\n    b library=\"shelf\"\n}\n"),
+            "{text}"
+        );
         assert!(!text.contains("        a\n"), "{text}");
     }
 
@@ -1470,7 +1613,10 @@ mod tests {
             .unwrap();
         let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(text.contains("flat {\n    b\n}\n"), "{text}");
+        assert!(
+            text.contains("flat {\n    b library=\"shelf\"\n}\n"),
+            "{text}"
+        );
         assert!(!text.contains("        a\n"), "{text}");
     }
 
@@ -1498,7 +1644,10 @@ mod tests {
             .unwrap();
         let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(text.contains("flat {\n    b\n}\n"), "{text}");
+        assert!(
+            text.contains("flat {\n    b library=\"shelf\"\n}\n"),
+            "{text}"
+        );
         assert!(!text.contains("        a\n"), "{text}");
     }
 }

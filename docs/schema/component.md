@@ -1305,7 +1305,7 @@ desktop-environment
 | Property | Accepts | Description |
 | --- | --- | --- |
 | `variant=` (optional) | *string* | The variant of the component that this path builds. |
-| `library=` (optional) | *string* | The library that holds this path and every path below it. |
+| `library=` (optional) | *string* | The library that holds this path and every path below it. The value is a library name or the library's `https://` source. The library must be one that this repository's `buildc.kdl` declares. |
 | `pin=` (optional) | *string* | The tag or full commit of a remote library that this path and every path below it read. |
 | `digest=` (optional) | *string* | The digest of the base image reference. |
 | `signed=` (optional) | *boolean* | Whether the base image publishes a cosign signature. |
@@ -1317,7 +1317,13 @@ desktop-environment
 > [!NOTE]
 > In a manifest, a node inside an `on` block builds only where the gate applies.
 >
-> A node resolves in the directory of the component that writes it, then at the default library root, then at the other library roots. An undotted name that none of them holds is an inline component. A dotted name that none of them holds is refused.
+> A node resolves in the directory of the component that writes it, then at the root of the library that holds the file. An image file at the repository root is in no library and reads the default library. buildc searches no other library. A component of another library needs `library=`. A node with `library=` reads the path as the file writes it, from the root of that library.
+>
+> An undotted name that no library holds is an inline component. If only another library holds the name, then a node with a component body is an inline component and `buildc check` refuses any other node. A dotted name that the library does not hold is refused.
+>
+> A file in a library uses the library names that the library's own `buildc.kdl` declares. buildc matches the source of that library to a library that this repository declares. A checkout whose `buildc.kdl` has that source as its `base-url` matches if no declared source does. `buildc check` refuses a library that this repository does not declare.
+>
+> If two components list one path from different libraries, then the listing nearer the build chooses the library. A listing is nearer if its component lists the other component directly or through other components. `buildc check` refuses the two listings if neither component lists the other.
 >
 > A build component's body tree starts at the library root. A library component's tree starts at its own path. An inline component has no library path and its key is the node path from the containing body.
 >

@@ -831,7 +831,7 @@ key "keylime-ca" {
             ),
             (
                 "components/ws.kdl",
-                "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\nsigning\n",
+                "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\nsigning library=\"shelf\"\n",
             ),
             (
                 "shelf/signing/component.kdl",

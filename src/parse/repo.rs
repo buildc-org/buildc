@@ -380,9 +380,11 @@ pub const REPO: Node = Node::new("repo",
                 "omit the block entirely; a repository that reads no other library declares nothing here"))
             .props(&[
                 Prop { name: "default", kind: Kind::Str,
-                    desc: "The library that a path from a library root reads when several \
-                        libraries hold it. The name must name a declared library. If `default=` \
-                        is absent, then the only local library is the default.",
+                    desc: "The library that an image file at the repository root reads. It is also \
+                        the library of a plugin that several libraries hold. It also chooses among \
+                        declared libraries that share one source. The name must name a \
+                        declared library. If `default=` is absent, then the only local library is \
+                        the default.",
                     say: Say::new("`{}` must be a library name", "not a string",
                         "`libraries default=\"stable\"`, naming one of the libraries"),
                     missing: Say::NONE },
@@ -715,6 +717,17 @@ pub fn library_repository(text: &str, kind: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+pub fn library_source(text: &str, name: &str) -> Option<String> {
+    let doc: KdlDocument = text.parse().ok()?;
+    let libraries = doc
+        .nodes()
+        .iter()
+        .find(|n| n.name().value() == "libraries")?;
+    let (_, library) = crate::parse::remote::declared(libraries)
+        .find(|(_, library)| library.name().value() == name)?;
+    string_arg(child(library, "source")?).map(str::to_string)
+}
+
 pub fn base_url(text: &str) -> Option<String> {
     let doc: KdlDocument = text.parse().ok()?;
     let node = doc
@@ -948,6 +961,25 @@ impl List {
         list.check_backend(&mut issues);
         list.check_names(root, &mut issues);
         (list, issues)
+    }
+
+    /// Every other issue can follow from a library that is missing on this machine.
+    pub(crate) fn or_unfetched(&self, issues: Issues) -> Issues {
+        if self.resolver.unfetched.is_empty() {
+            return issues;
+        }
+        let mut unfetched = Issues::default();
+        for (span, why) in &self.resolver.unfetched {
+            unfetched.push(
+                Issue::new(why, &self.repo_src)
+                    .at(*span, "not on this machine")
+                    .help(
+                        "buildc fetches a remote library that the cache lacks; check the network \
+                         and the `source` of the library",
+                    ),
+            );
+        }
+        unfetched
     }
 
     fn check_backend(&self, issues: &mut Issues) {

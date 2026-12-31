@@ -2,7 +2,7 @@ use crate::diag::{Issue, Issues, Source, Span};
 use crate::model::component::{Component, Import};
 use crate::model::image::{Entry, Held, Image, Inline, Layer, Setter};
 use crate::model::options::{OptType, Setting};
-use crate::resolve::library::{shown, Libraries, Unresolved};
+use crate::resolve::library::{is_address, shown, Libraries, Reader, Unresolved};
 use std::collections::VecDeque;
 
 /// A quoted `{option}` segment makes a listed path depend on the merged option values.
@@ -17,7 +17,6 @@ struct Wanted {
     options: Vec<Setting>,
     span: Span,
     organises: bool,
-    rooted: bool,
     root_file: bool,
     inline: Option<Vec<Span>>,
     digest: Option<(String, Span)>,
@@ -30,7 +29,7 @@ struct Wanted {
 
 struct Importer {
     by: String,
-    library: Option<String>,
+    reader: Reader,
     held: Option<Held>,
     src: Source,
     span: Span,
@@ -38,10 +37,10 @@ struct Importer {
 }
 
 impl Importer {
-    fn of(entry: &Entry, component: &Component) -> Self {
+    fn of(entry: &Entry, component: &Component, libraries: &Libraries) -> Self {
         Self {
             by: component.path.clone(),
-            library: component.library.clone(),
+            reader: libraries.reader(entry),
             held: entry.held.clone(),
             src: component.src.clone(),
             span: entry.span,
@@ -51,7 +50,7 @@ impl Importer {
 }
 
 pub fn place(image: &mut Image, own: &Component, libraries: &Libraries) {
-    let mut importer = Importer::of(&image.entries[0], own);
+    let mut importer = Importer::of(&image.entries[0], own, libraries);
     for want in std::mem::take(&mut importer.wanted) {
         if let Ok(Some(entry)) = listing(want, &importer, true, libraries) {
             image.entries.push(entry);
@@ -89,7 +88,7 @@ fn walk_bases(
     found: &mut Vec<Entry>,
     issues: &mut Issues,
 ) {
-    let mut importer = Importer::of(entry, component);
+    let mut importer = Importer::of(entry, component, libraries);
     for want in std::mem::take(&mut importer.wanted) {
         let Ok(Some(mut child)) = listing(want, &importer, false, libraries) else {
             continue;
@@ -157,35 +156,33 @@ fn listing(
                 ))
             }
         },
-        None => match libraries.resolve(
-            &want.path,
-            want.library.as_deref(),
-            want.rooted,
-            importer.library.as_deref(),
-        ) {
+        None => match libraries.resolve(&want.path, want.library.as_deref(), &importer.reader) {
             Ok(held) => held,
-            // Only an absent path lets an organising segment through.
-            // Two holders and an undeclared `library=` stay refusals because a child's own `library=` never settles them.
-            Err(Unresolved::Absent { .. }) if want.organises => return Ok(None),
+            Err(Unresolved::Absent { elsewhere, .. })
+                if want.organises
+                    && libraries.organises_bare(&want.path, &importer.reader, &elsewhere) =>
+            {
+                return Ok(None)
+            }
             // An unwritten path that the build lists falls back to the local library so that the load can name what the directory lacks.
             Err(Unresolved::Absent {
                 library: None,
+                elsewhere,
                 unread,
-            }) if by_build && unread.is_empty() && libraries.reads_own() => None,
-            Err(why) => {
-                return Err(unresolved(
-                    &importer.by,
-                    &want.path,
-                    why,
-                    &importer.src,
-                    want.span,
-                ))
+            }) if by_build
+                && elsewhere.is_empty()
+                && unread.is_empty()
+                && libraries.reads_own() =>
+            {
+                None
             }
+            Err(why) => return Err(unresolved(&want, why, importer, libraries)),
         },
     };
     let by = (!by_build).then(|| importer.by.clone());
     let setter = Setter {
         by: by.clone(),
+        library: held.as_ref().map(|held| held.library.clone()),
         variant: want.variant.clone(),
         pin: want.pin.clone(),
         settings: want.options,
@@ -219,28 +216,98 @@ fn listing(
     }))
 }
 
-fn unresolved(by: &str, path: &str, why: Unresolved, src: &Source, span: Span) -> Issue {
+fn unresolved(want: &Wanted, why: Unresolved, importer: &Importer, libraries: &Libraries) -> Issue {
+    let (by, path, src, span) = (&importer.by, &want.path, &importer.src, want.span);
     match why {
-        Unresolved::Undeclared(name) => Issue::new(
-            format!("`{by}` reads `{path}` from `{name}`, which `libraries` does not declare"),
+        Unresolved::Undeclared {
+            library: name,
+            within: Some(holder),
+        } => Issue::new(
+            format!("`{by}` reads `{path}` from `{name}`, and the `buildc.kdl` of library `{holder}` declares no `https://` source for `{name}`"),
+            src,
+        )
+        .at(span, "no such library")
+        .help(format!(
+            "a file in a library uses the library names of its own `buildc.kdl`; declare `{name}` with its `https://` source under `remote` in `libraries` of that `buildc.kdl`, or write the source as the value of `library=`"
+        )),
+        Unresolved::Undeclared {
+            library: address,
+            within: None,
+        } if is_address(&address) => Issue::new(
+            format!("`{by}` reads `{path}` from {address} and `libraries` does not declare that address"),
+            src,
+        )
+        .at(span, "no such library")
+        .help(format!(
+            "buildc reads only the libraries that buildc.kdl declares; if you trust this library, then add `<name> {{ source \"{address}\" }}` under `remote` in `libraries`"
+        )),
+        Unresolved::Undeclared {
+            library: name,
+            within: None,
+        } => Issue::new(
+            format!("`{by}` reads `{path}` from `{name}` and `libraries` does not declare it"),
             src,
         )
         .at(span, "no such library")
         .help(format!(
             "declare `{name}` in `libraries` in buildc.kdl, or drop `library=\"{name}\"`"
         )),
-        Unresolved::Absent { library, unread } => match (&library, unread.as_slice()) {
+        Unresolved::Absent {
+            elsewhere, library, ..
+        } if !elsewhere.is_empty() => {
+            let held: Vec<String> = elsewhere
+                .iter()
+                .map(|holder| shown(holder.as_deref()))
+                .collect();
+            let (names, unnamed): (Vec<_>, Vec<_>) = elsewhere
+                .iter()
+                .map(|holder| libraries.spelled(holder.as_deref(), &importer.reader))
+                .partition(Result::is_ok);
+            let names: Vec<String> = names
+                .into_iter()
+                .flatten()
+                .map(|name| format!("`library=\"{name}\"`"))
+                .collect();
+            let fix = match names.is_empty() {
+                true => unnamed.into_iter().filter_map(Result::err).collect::<Vec<_>>().join("; "),
+                false => format!("add {}", names.join(" or ")),
+            };
+            let alone = match want.organises {
+                true => ". A dotted name, as in `parent.child`, lists the child without its parent",
+                false => "",
+            };
+            Issue::new(
+                format!(
+                    "`{by}` lists `{path}`. The path is in {} and not in {}",
+                    crate::said(&held),
+                    shown(library.as_deref())
+                ),
+                src,
+            )
+            .at(span, "in another library")
+            .help(format!(
+                "{fix}; a name with no `library=` reads the library of the file that lists it{alone}"
+            ))
+        }
+        Unresolved::Absent {
+            library, unread, ..
+        } => match (&library, unread.as_slice()) {
             (Some(name), []) => Issue::new(
                 format!("`{by}` reads `{path}` from library `{name}`, which does not hold it"),
                 src,
             )
             .at(span, "not in that library")
-            .help(format!(
-                "a relative path stays in the library that lists it; write `\"/{path}\"` \
-                 to read `{path}` from a library root, or name the `library=` that holds it \
+            .help(match want.library.is_some() {
+                true => format!(
+                    "name the library that holds `{path}`, or drop `library=` to read the library of the file that lists it"
+                ),
+                false => format!(
+                "a name with no `library=` reads the library of the file that lists it; write `\"/{path}\"` \
+                 to read `{path}` from the root of that library, or name the `library=` that holds it \
                  after declaring that library in `libraries` in buildc.kdl"
-            )),
-            (Some(name), _) => Issue::new(
+                ),
+            }),
+            (Some(name), unread) if want.library.is_some() || unread.contains(name) => Issue::new(
                 format!(
                     "`{by}` reads `{path}` from library `{name}`, which has no components folder that buildc can read"
                 ),
@@ -262,7 +329,7 @@ fn unresolved(by: &str, path: &str, why: Unresolved, src: &Source, span: Span) -
                  root is the only one. A dotted name is never an inline component. An inline \
                  component takes an undotted name.",
             ),
-            (None, names) => {
+            (_, names) => {
                 let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
                 Issue::new(
                     format!("`{by}` lists `{path}`, which no library holds"),
@@ -270,7 +337,8 @@ fn unresolved(by: &str, path: &str, why: Unresolved, src: &Source, span: Span) -
                 )
                 .at(span, "not in a library")
                 .help(format!(
-                    "buildc cannot read the components folder of {}. The path may be there",
+                    "buildc cannot read the components folder of {}. The path may be there. \
+                     `buildc generate` fetches a remote library",
                     crate::said(&names)
                 ))
             }
@@ -280,20 +348,15 @@ fn unresolved(by: &str, path: &str, why: Unresolved, src: &Source, span: Span) -
                 .iter()
                 .map(|library| shown(library.as_deref()))
                 .collect();
-            let fixes: Vec<String> = holders
-                .iter()
-                .flatten()
-                .map(|name| format!("`library=\"{name}\"`"))
-                .collect();
             Issue::new(
-                format!("`{by}` lists `{path}`, which {} each hold", crate::said(&held)),
+                format!(
+                    "`{by}` reads `{path}` from a source that {} share",
+                    crate::said(&held)
+                ),
                 src,
             )
             .at(span, "more than one library")
-            .help(format!(
-                "{} on the segment chooses the library, and `libraries default=` settles every such path",
-                fixes.join(" or ")
-            ))
+            .help("declare that source once in `libraries`")
         }
     }
 }
@@ -309,7 +372,6 @@ fn wanted(component: &[Import]) -> Vec<Wanted> {
             options: import.options.clone(),
             span: import.span,
             organises: import.organises,
-            rooted: import.rooted,
             root_file: import.root_file.is_some(),
             inline: import.inline.clone(),
             digest: import.digest.clone(),
@@ -331,12 +393,26 @@ struct Merged {
     options: Vec<Layer>,
 }
 
+#[derive(Default)]
+struct Settled {
+    merged: Vec<Merged>,
+    chosen: Vec<(String, Option<String>)>,
+}
+
+impl Settled {
+    fn chose_another(&self, entry: &Entry) -> bool {
+        self.chosen
+            .iter()
+            .any(|(path, library)| *path == entry.path && library.as_deref() != entry.library())
+    }
+}
+
 pub fn expand(
     image: &mut Image,
     libraries: &Libraries,
     mut load: impl FnMut(&Entry, &Image, &mut Issues) -> Option<Component>,
 ) -> Issues {
-    let mut seeded: Vec<Merged> = Vec::new();
+    let mut seeded = Settled::default();
     let mut pass = 0;
     let mut issues = loop {
         pass += 1;
@@ -345,15 +421,23 @@ pub fn expand(
         for issue in found {
             issues.push(issue);
         }
-        let (merged, conflicts) = merge(image);
-        let settled = merged.iter().all(|merged| {
-            image.entries.iter().any(|entry| {
-                entry.path == merged.path
-                    && entry.variant == merged.variant
-                    && entry.pin == merged.pin
-                    && entry.options == merged.options
-            })
+        let (chosen, mut conflicts) = choose_libraries(image);
+        unpin_other_libraries(image, &chosen);
+        let (merged, unmerged) = merge(image);
+        conflicts.extend(unmerged);
+        let applied = chosen.iter().all(|(path, library)| {
+            at(&image.entries, path)
+                .is_some_and(|held| image.entries[held].library() == library.as_deref())
         });
+        let settled = applied
+            && merged.iter().all(|merged| {
+                image.entries.iter().any(|entry| {
+                    entry.path == merged.path
+                        && entry.variant == merged.variant
+                        && entry.pin == merged.pin
+                        && entry.options == merged.options
+                })
+            });
         let placed = reorder(image);
         let order = crate::resolve::order::sort(image, &mut Issues::default());
         let (presence, _) = crate::resolve::graph::walk(image, &order);
@@ -396,7 +480,7 @@ pub fn expand(
             );
             break issues;
         }
-        seeded = merged;
+        seeded = Settled { merged, chosen };
     };
     for issue in cycles(image)
         .into_iter()
@@ -413,31 +497,101 @@ fn pass_once(
     image: &mut Image,
     libraries: &Libraries,
     load: &mut impl FnMut(&Entry, &Image, &mut Issues) -> Option<Component>,
-    seeded: &[Merged],
+    seeded: &Settled,
     issues: &mut Issues,
 ) -> Vec<Issue> {
     image.entries.retain(|entry| entry.path == image.component);
     let mut entries = std::mem::take(&mut image.entries);
     for entry in &mut entries {
         entry.setters.truncate(1);
-        settle(entry, seeded);
+        settle(entry, &seeded.merged);
         revise(entry, libraries, image, issues);
         entry.component = load(entry, image, issues);
     }
     image.entries = entries;
     let mut found: Vec<Issue> = Vec::new();
+    let mut waiting: Vec<Entry> = Vec::new();
     let mut queue: VecDeque<usize> = (0..image.entries.len()).collect();
     while let Some(at) = queue.pop_front() {
         let entry = &image.entries[at];
         let Some(component) = &entry.component else {
             continue;
         };
-        let importer = Importer::of(entry, component);
+        let importer = Importer::of(entry, component, libraries);
         bring(
-            image, libraries, load, importer, seeded, &mut queue, &mut found, issues,
+            image,
+            libraries,
+            load,
+            importer,
+            seeded,
+            &mut waiting,
+            &mut queue,
+            &mut found,
+            issues,
         );
     }
+    for mut entry in waiting {
+        if let Some(held) = at(&image.entries, &entry.path) {
+            image.entries[held].setters.append(&mut entry.setters);
+        }
+    }
     found
+}
+
+fn choose_libraries(image: &Image) -> (Vec<(String, Option<String>)>, Vec<Issue>) {
+    let mut chosen = Vec::new();
+    let mut issues = Vec::new();
+    for entry in &image.entries {
+        let setters: Vec<&Setter> = entry.setters.iter().collect();
+        if differs(&setters, |setter| &setter.library).is_none() {
+            continue;
+        }
+        let nearest = nearest(&setters, |a, b| nearer(&image.entries, a, b));
+        if let Some((a, b)) = differs(&nearest, |setter| &setter.library) {
+            issues.push(second_library(&entry.path, a, b, image));
+            continue;
+        }
+        if let Some(setter) = nearest.first() {
+            chosen.push((entry.path.clone(), setter.library.clone()));
+        }
+    }
+    (chosen, issues)
+}
+
+fn unpin_other_libraries(image: &mut Image, chosen: &[(String, Option<String>)]) {
+    for entry in &mut image.entries {
+        let Some((_, library)) = chosen.iter().find(|(path, _)| *path == entry.path) else {
+            continue;
+        };
+        for setter in entry
+            .setters
+            .iter_mut()
+            .filter(|setter| setter.library != *library)
+        {
+            setter.pin = None;
+        }
+    }
+}
+
+fn second_library(path: &str, a: &Setter, b: &Setter, image: &Image) -> Issue {
+    Issue::new(
+        format!(
+            "`{}` reads `{path}` from {} and `{}` reads it from {}",
+            named(b, image),
+            shown(b.library.as_deref()),
+            named(a, image),
+            shown(a.library.as_deref()),
+        ),
+        &b.src,
+    )
+    .at(b.span, "a second library")
+    .help(format!(
+        "an image holds one component at each path and the listing nearer the build chooses \
+         its library; set the same `library=` on both references, or list `{path}` in a \
+         component that lists both `{}` and `{}`",
+        named(b, image),
+        named(a, image),
+    ))
 }
 
 pub fn inherit(image: &mut Image) {
@@ -522,7 +676,8 @@ fn bring(
     libraries: &Libraries,
     load: &mut impl FnMut(&Entry, &Image, &mut Issues) -> Option<Component>,
     mut importer: Importer,
-    seeded: &[Merged],
+    seeded: &Settled,
+    waiting: &mut Vec<Entry>,
     queue: &mut VecDeque<usize>,
     found: &mut Vec<Issue>,
     issues: &mut Issues,
@@ -596,7 +751,6 @@ fn bring(
             );
             continue;
         }
-        let span = want.span;
         let mut entry = match listing(want, &importer, by_build, libraries) {
             Ok(Some(entry)) => entry,
             Ok(None) => continue,
@@ -605,36 +759,17 @@ fn bring(
                 continue;
             }
         };
-        let from = entry.library();
-        match image
-            .entries
-            .iter()
-            .position(|held| held.path == entry.path)
-        {
-            Some(held) if image.entries[held].library() != from => {
-                let held = &image.entries[held];
-                found.push(
-                    Issue::new(
-                        format!(
-                            "`{by}` reads `{}` from {}, and `{}` reads it from {}",
-                            entry.path,
-                            shown(from),
-                            held.imported_by.as_deref().unwrap_or(&image.id),
-                            shown(held.library()),
-                        ),
-                        &src,
-                    )
-                    .at(span, "a second library")
-                    .help(
-                        "an image holds one component at each path; set the same `library=` on \
-                         both references",
-                    ),
-                );
-            }
-            Some(held) if reaches(&image.entries, held, &by) => {}
+        match at(&image.entries, &entry.path) {
+            Some(held)
+                if image.entries[held].library() == entry.library()
+                    && reaches(&image.entries, held, &by) => {}
             Some(held) => image.entries[held].setters.append(&mut entry.setters),
+            // A previous pass chose another library for this path.
+            // The listing joins that entry.
+            // The component of this library then never loads.
+            None if seeded.chose_another(&entry) => waiting.push(entry),
             None => {
-                settle(&mut entry, seeded);
+                settle(&mut entry, &seeded.merged);
                 if entry.inline.is_none() {
                     revise(&mut entry, libraries, image, issues);
                 }
@@ -654,6 +789,14 @@ fn nearer(entries: &[Entry], a: &Setter, b: &Setter) -> bool {
         }
         (_, None) => false,
     }
+}
+
+pub(crate) fn replaced<'a>(
+    entries: &[Entry],
+    setters: impl IntoIterator<Item = &'a Setter>,
+    far: &Setter,
+) -> bool {
+    setters.into_iter().any(|near| nearer(entries, near, far))
 }
 
 fn named<'a>(setter: &'a Setter, image: &'a Image) -> &'a str {

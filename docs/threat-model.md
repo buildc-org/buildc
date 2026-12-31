@@ -61,6 +61,12 @@ and `buildc` edits it in place. A `remote` library is a Git repository that
 - `src/parse/remote.rs` `parse_library` refuses a remote URL that is not
   `https://`, and a URL that holds a template. Any other source is a path to a
   Git checkout on this machine.
+- A component names another library by its name or its `https://` source.
+  `buildc` reads that library only if `buildc.kdl` declares a library at the
+  same source, or a checkout on this machine whose own `buildc.kdl` has that
+  source as its `base-url` (`src/resolve/library.rs` `Libraries::at_address`). A
+  library therefore cannot make `buildc` fetch from another address. A library
+  fetched over `https://` cannot stand in for another one by its `base-url`.
 - Every git call on a library removes the variables that point git at a
   repository, such as `GIT_DIR` and `GIT_INDEX_FILE` (`src/collection.rs`
   `git`). A hook that runs `buildc` exports them, and git would otherwise fetch
@@ -83,8 +89,12 @@ and `buildc` edits it in place. A `remote` library is a Git repository that
   build reads in `buildc.lock.kdl` (`src/provenance/repo_lock.rs`). It also reads
   each tag that a `pin=` names again. `buildc generate` records an entry that
   the lock lacks and moves none. Every other command reads a remote component
-  at its locked commit from `.cache/sources/` and fetches nothing to resolve
-  it. An entry applies only while the tree sets the `pin=` that the entry
+  at its locked commit from `.cache/sources/`. If the cache lacks that commit,
+  as in a new clone, then the command fetches that commit alone and checks each
+  component against its locked content hash. If the lock records none of the
+  library's own commits, as for a library whose `buildc.kdl` names another
+  repository for its items, then the command fetches the library at its
+  `version`. An entry applies only while the tree sets the `pin=` that the entry
   records.
 - A remote plugin runs only while `buildc.lock.kdl` records the user's agreement
   to each access entry that its manifest asks for (`plugin::Enabled::agreed`).
@@ -341,13 +351,15 @@ These parts work with no network:
 
 - a `local` library, and a remote library whose source is a path;
 - the library cache in `.cache/sources/`, which holds each remote library by commit;
-- `buildc check` and `buildc build`, which read each remote component at the commit `buildc.lock.kdl` records;
+- `buildc build`, which reads the generated files alone;
+- `buildc check` and every other command that reads the KDL files, while the cache holds each commit that `buildc.lock.kdl` records;
 - `buildc generate`, which keeps the commit the cache holds for a library `version` or a tag when a remote does not answer;
 - installer media that carries the image in its own storage.
 
 These parts need the network:
 
-- `buildc generate` to move a remote library to a new commit;
+- the first command in a new clone that reads the KDL files, to fetch the commits that `buildc.lock.kdl` records;
+- `buildc update` to move a remote library to a new commit;
 - `buildc add component` and `buildc create image` from a remote library that is not on this machine;
 - a run of `buildc.sh` in a repository with no `buildc-version`;
 - a registry pull of the base image, and the digest lookup of a base named by

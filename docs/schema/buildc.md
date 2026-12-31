@@ -654,7 +654,7 @@ Accepts: {&nbsp;[fields](#libraries-fields)&nbsp;}
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `default=` (optional) | *string* | The library that a path from a library root reads when several libraries hold it. The name must name a declared library. If `default=` is absent, then the only local library is the default. |
+| `default=` (optional) | *string* | The library that an image file at the repository root reads. It is also the library of a plugin that several libraries hold. It also chooses among declared libraries that share one source. The name must name a declared library. If `default=` is absent, then the only local library is the default. |
 
 <a id="libraries-fields"></a>
 
@@ -690,7 +690,7 @@ Accepts: optionally {&nbsp;[fields](#libraries-local-fields)&nbsp;}
 
 #### `<name>` (optional, repeatable)
 
-The node name is the library's local name, and `library=` on a tree node names the library by its value. A source with a `buildc.kdl` keeps its components where its `library` node says, else in `components/`. A source without a `buildc.kdl` is a folder of components.
+The node name is the library's local name and `library=` on a tree node takes that name or the library's `https://` source. A source with a `buildc.kdl` keeps its components where its `library` node says, else in `components/`. A source without a `buildc.kdl` is a folder of components.
 
 ```kdl
 libraries default="stable" {
@@ -750,7 +750,7 @@ Accepts: optionally {&nbsp;[fields](#libraries-remote-fields)&nbsp;}
 
 #### `<name>` (optional, repeatable)
 
-The node name is the library's local name, and `library=` on a tree node names the library by its value. A source with a `buildc.kdl` keeps its components where its `library` node says, else in `components/`. A source without a `buildc.kdl` is a folder of components.
+The node name is the library's local name and `library=` on a tree node takes that name or the library's `https://` source. A source with a `buildc.kdl` keeps its components where its `library` node says, else in `components/`. A source without a `buildc.kdl` is a folder of components.
 
 ```kdl
 libraries default="stable" {
@@ -836,7 +836,7 @@ Accepts: {&nbsp;[fields](#plugins-fields)&nbsp;}
 
 ### `<name>` (optional, repeatable)
 
-A block under the plugin enables the plugin and the children that the block names. If the block names no child, then every child that extends the plugin is enabled. A dotted name such as `parent.child` enables the child alone, as a dotted component path lists the child alone. `buildc.kdl` never names a private child because the plugin reaches it through its own options. A child node with a value sets an option of the plugin or of the child that holds the node. A setting that names a backend from another library resolves it as a component path does: from the one library that holds it, or from the default library when several do. `library=` on the setting names the library. A child node that names a backend from another library makes the backend available without choosing it. A call then runs it when the call's flag names it, as `--iso=bootc-anywhere`.
+A block under the plugin enables the plugin and the children that the block names. If the block names no child, then every child that extends the plugin is enabled. A dotted name such as `parent.child` enables the child alone, as a dotted component path lists the child alone. `buildc.kdl` never names a private child because the plugin reaches it through its own options. A child node with a value sets an option of the plugin or of the child that holds the node. A setting that names a backend from another library resolves it from the one library that holds it, or from the default library when several do. `library=` on the setting names the library. A child node that names a backend from another library makes the backend available without choosing it. A call then runs it when the call's flag names it, as `--iso=bootc-anywhere`.
 
 ```kdl
 plugins {
@@ -846,7 +846,7 @@ plugins {
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `library=` (optional) | *string* | The library that holds the plugin. If it is absent, then the plugin resolves as a component path does: from the one library that holds it, or from the default library when several do. On a setting or a child node that names a backend from another library, it names the library that holds the backend. |
+| `library=` (optional) | *string* | The library that holds the plugin. If it is absent, then the plugin resolves from the one library that holds it, or from the default library when several do. On a setting or a child node that names a backend from another library, it names the library that holds the backend. |
 | `version=` (optional) | *string* | The release that the plugin's `plugin.kdl` must declare. If it is absent, then the plugin follows the commit of its library. |
 
 <a id="pipelines"></a>

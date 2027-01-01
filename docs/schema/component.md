@@ -217,8 +217,7 @@ Accepts: *list of strings*, or {&nbsp;[one name per line](#provides-fields)&nbsp
 | --- | --- | --- |
 | `witness=` (optional) | *string* | The absolute path in the finished image that witnesses the capability. Without it, nothing witnesses the capability. The build checks the path at the end of the component's layer. If the component ships a finalize hook, then the build checks the path after the finalize hooks. |
 | `build-only=` (optional) | *boolean* | Whether the `witness` exists only while the build runs. |
-| `exclusive=` (optional) | *boolean* | Whether a second enabled provider of the capability conflicts with this one. |
-| `replace=` (optional) | *boolean* | Whether the component builds when an earlier component already provides the capability. With `#false`, the component is skipped when every capability that it marks this way is present from the base or an earlier component in build order. |
+| `role=` (optional) | `exclusive` or `fallback` | What the component does if another component provides the capability too. With `"fallback"`, it builds only if nothing else in the image provides the capability. With `"exclusive"`, `buildc check` refuses a second provider. Without `role`, both components build. |
 | `version=` (optional) | *string* | The version that the base probe or the build measured for this capability. |
 | `package=` (optional) | *string* | The package whose version measures this capability. |
 
@@ -241,7 +240,11 @@ Accepts: *list of strings*, or {&nbsp;[one name per line](#provides-fields)&nbsp
 >
 > Declare `luks-initramfs` in a custom base or component only if its initramfs unlocks LUKS. `buildc build` then proves that the binary is present before the installer offers it.
 >
-> Many enabled components may provide one capability. If one of them declares it `exclusive=#true`, then `buildc check` refuses a second provider that builds into the same image. `buildc add component` asks whether to replace the first.
+> Many enabled components may provide one capability. If one of them declares it `role="exclusive"`, then `buildc check` refuses a second provider that builds into the same image. `buildc add component` asks whether to replace the first.
+>
+> A component with `role="fallback"` steps aside for the base and for any component of the image that is no fallback. The place where the image lists that component does not matter. If two fallbacks provide one capability, then the first one in build order builds. A provider that the fallback itself lists does not count.
+>
+> A component with more than one fallback capability steps aside only if each of them has another provider. The components that it lists still build. `buildc why` and the plan name the skipped component and the provider that took its place.
 >
 > A capability name is lowercase letters, digits and dashes, and starts with a letter. The generated graph writes the name unquoted into a mermaid label and a markdown table cell.
 
@@ -261,8 +264,7 @@ provides {
 | --- | --- | --- |
 | `witness=` (optional) | *string* | The absolute path in the finished image that witnesses the capability. Without it, nothing witnesses the capability. The build checks the path at the end of the component's layer. If the component ships a finalize hook, then the build checks the path after the finalize hooks. |
 | `build-only=` (optional) | *boolean* | Whether the `witness` exists only while the build runs. |
-| `exclusive=` (optional) | *boolean* | Whether a second enabled provider of the capability conflicts with this one. |
-| `replace=` (optional) | *boolean* | Whether the component builds when an earlier component already provides the capability. With `#false`, the component is skipped when every capability that it marks this way is present from the base or an earlier component in build order. |
+| `role=` (optional) | `exclusive` or `fallback` | What the component does if another component provides the capability too. With `"fallback"`, it builds only if nothing else in the image provides the capability. With `"exclusive"`, `buildc check` refuses a second provider. Without `role`, both components build. |
 | `version=` (optional) | *string* | The version that the base probe or the build measured for this capability. |
 | `package=` (optional) | *string* | The package whose version measures this capability. |
 

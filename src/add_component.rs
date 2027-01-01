@@ -1,6 +1,6 @@
 use crate::error::Error;
 use crate::layout;
-use crate::model::image::{Image, List};
+use crate::model::image::{Image, List, Provided};
 use crate::parse::component::Summary;
 use crate::parse::declaration::{append, append_inside};
 use crate::parse::local::{Listed, Place};
@@ -1082,11 +1082,31 @@ fn clashes(
     let mut out: Vec<Unlisted> = Vec::new();
     for &(into, from) in placed {
         let offer = &offers[from];
+        let joining: Vec<Provided> = placed
+            .iter()
+            .filter(|(at, _)| *at == into)
+            .map(|(_, from)| &offers[*from])
+            .filter(|offer| offer.declares.fallback.is_empty())
+            .flat_map(|offer| {
+                offer.declares.provides.iter().map(|name| Provided {
+                    capability: name.clone(),
+                    provider: offer.path.clone(),
+                })
+            })
+            .collect();
+        let receiver = &targets[into].listed.path;
         for image in targets[into].images.iter().map(|at| &list.images[*at]) {
-            let skipped = !offer.declares.yields.is_empty()
+            let aside: Vec<String> = crate::resolve::graph::aside(image, &joining)
+                .into_iter()
+                .filter(|path| {
+                    path != receiver
+                        && !crate::resolve::imports::adds(&image.entries, path, receiver)
+                })
+                .collect();
+            let skipped = !offer.declares.fallback.is_empty()
                 && offer
                     .declares
-                    .yields
+                    .fallback
                     .iter()
                     .all(|name| image.provides(name));
             if skipped {
@@ -1100,6 +1120,7 @@ fn clashes(
                     .filter(|entry| {
                         entry.path != offer.path
                             && !out.iter().any(|gone| gone.name == entry.path)
+                            && !aside.contains(&entry.path)
                             && entry.component.as_ref().is_some_and(|component| {
                                 component
                                     .provides
@@ -1243,12 +1264,12 @@ mod tests {
         .unwrap();
         crate::init::put(
             &root.join("components/podman/component.kdl"),
-            "schema-version 1\nprovides \"runtime\" exclusive=#true\n",
+            "schema-version 1\nprovides \"runtime\" role=\"exclusive\"\n",
         )
         .unwrap();
         crate::init::put(
             &root.join("shelf/runtime/podman/component.kdl"),
-            "schema-version 1\nprovides \"podman\" replace=#false\nprovides \"runtime\" exclusive=#true\n",
+            "schema-version 1\nprovides \"podman\" role=\"fallback\"\nprovides \"runtime\" role=\"exclusive\"\n",
         )
         .unwrap();
         let added = add(&root, "runtime/podman", &[], None);
@@ -1272,6 +1293,65 @@ mod tests {
     }
 
     #[test]
+    fn a_fallback_that_lists_a_provider_itself_still_clashes() {
+        let root = shelved(
+            "fallback-own-part",
+            &[
+                ("components/ws.kdl", "base \"quay.io/fedora/fedora-bootc:44\"\n\nfree"),
+                (
+                    "components/free/component.kdl",
+                    "provides \"source\" role=\"fallback\"\nprovides \"codec\" role=\"exclusive\"\n\"/part\"",
+                ),
+                ("components/part/component.kdl", "provides \"source\""),
+                ("shelf/other/component.kdl", "provides \"codec\""),
+            ],
+        );
+        let added = add(&root, "other", &[], None);
+        std::fs::remove_dir_all(&root).unwrap();
+        let Err(err) = added else {
+            panic!("the exclusive clash was skipped");
+        };
+        assert!(
+            err.message()
+                .contains("`codec` is exclusive, and `free` already provides it"),
+            "{}",
+            err.message()
+        );
+    }
+
+    #[test]
+    fn a_component_added_inside_a_fallback_never_takes_its_place() {
+        let root = shelved(
+            "fallback-inside",
+            &[
+                (
+                    "components/ws.kdl",
+                    "base \"quay.io/fedora/fedora-bootc:44\"\n\nfree",
+                ),
+                (
+                    "components/free/component.kdl",
+                    "provides \"source\" role=\"fallback\"\nprovides \"codec\" role=\"exclusive\"",
+                ),
+                (
+                    "shelf/other/component.kdl",
+                    "provides \"source\"\nprovides \"codec\"",
+                ),
+            ],
+        );
+        let added = add(&root, "other", &["free"], None);
+        std::fs::remove_dir_all(&root).unwrap();
+        let Err(err) = added else {
+            panic!("the exclusive clash was skipped");
+        };
+        assert!(
+            err.message()
+                .contains("`codec` is exclusive, and `free` already provides it"),
+            "{}",
+            err.message()
+        );
+    }
+
+    #[test]
     fn a_replaced_component_leaves_the_parent_that_its_dotted_name_lists() {
         let root = shelved(
             "replace-dotted",
@@ -1283,7 +1363,7 @@ mod tests {
                 ("components/media/component.kdl", ""),
                 (
                     "components/media/fast/component.kdl",
-                    "provides \"codec\" exclusive=#true",
+                    "provides \"codec\" role=\"exclusive\"",
                 ),
                 ("shelf/other/component.kdl", "provides \"codec\""),
             ],
@@ -1318,7 +1398,7 @@ mod tests {
                 ("components/slow/component.kdl", "provides \"codec\""),
                 (
                     "shelf/other/component.kdl",
-                    "provides \"codec\" exclusive=#true",
+                    "provides \"codec\" role=\"exclusive\"",
                 ),
             ],
         );
@@ -1387,6 +1467,36 @@ mod tests {
             text.ends_with("media library=\"shelf\" {\n    fast\n}\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_listed_fallback_steps_aside_for_an_added_component_without_a_question() {
+        let root = repo("fallback-aside");
+        for (path, text) in [
+            (
+                "components/ws.kdl",
+                "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\nfree\n",
+            ),
+            (
+                "components/free/component.kdl",
+                "schema-version 1\nprovides \"source\" role=\"fallback\"\n",
+            ),
+            (
+                "shelf/fast/component.kdl",
+                "schema-version 1\nprovides \"source\" role=\"exclusive\"\n",
+            ),
+        ] {
+            crate::init::put(&root.join(path), text).unwrap();
+        }
+        let added = add(&root, "fast", &[], None);
+        let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(
+            added.is_ok(),
+            "{:?}",
+            added.err().map(|err| err.message().to_string())
+        );
+        assert!(text.ends_with("\nfree\nfast library=\"shelf\"\n"), "{text}");
     }
 
     #[test]

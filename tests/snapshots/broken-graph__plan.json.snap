@@ -170,7 +170,7 @@ source: tests/golden/harness.rs
               "gates": [],
               "provenance": {
                 "defined": null,
-                "content": "9f96454e3b8b915969fb99c3bb2a7cbd15a7ae355de76b53ce6e846a78ef2fc1",
+                "content": "5756eb67adb3238f794fdba0d7f814d0ac2cf4abf0806992ed02c39721c81537",
                 "resolved": "bb96ff913f5a592a483f620fc54e6eb14f50b9b9cde482790e7c6bc2eb7524ea",
                 "repo": false,
                 "imported": null
@@ -264,7 +264,7 @@ source: tests/golden/harness.rs
             "base": "quay.io/fedora/fedora-bootc:44",
             "args": [
               "TARGET=broken-graph",
-              "COMPONENT_HASHES=base-image/fedora-bootc-44|3f708bef04b0faabce46b716dea193c5d9e8b028c226ad278bb35eee6460667d core/one|d9e1aed493f1a1653fa67b6f0022e3514131e84fbf9c5c044a8008a66f4eb39a core/two|9f96454e3b8b915969fb99c3bb2a7cbd15a7ae355de76b53ce6e846a78ef2fc1 core/three|86dac2b5c2cd1ea6a68c0fcb83168e18b53baa6a56bca9ca94f023778319d19f",
+              "COMPONENT_HASHES=base-image/fedora-bootc-44|3f708bef04b0faabce46b716dea193c5d9e8b028c226ad278bb35eee6460667d core/one|d9e1aed493f1a1653fa67b6f0022e3514131e84fbf9c5c044a8008a66f4eb39a core/two|5756eb67adb3238f794fdba0d7f814d0ac2cf4abf0806992ed02c39721c81537 core/three|86dac2b5c2cd1ea6a68c0fcb83168e18b53baa6a56bca9ca94f023778319d19f",
               "ASSET_RESOLUTIONS=",
               "BASE_DECLARED=quay.io/fedora/fedora-bootc:44"
             ],

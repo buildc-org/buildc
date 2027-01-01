@@ -8,7 +8,7 @@ Installs flatpak and enables the remotes an image asks for
 
 ## Where it is built
 
-Nowhere. skipped lists it and builds no layer for it because `base-image/bazzite-stable` already provides `flatpak`.
+Nowhere. skipped lists it and builds no layer for it because `base-image/bazzite-stable` provides `flatpak`.
 
 ## What it exchanges
 
@@ -34,7 +34,7 @@ A claim the tool records rather than certifies. The scan is what confirms it.
 
 | Content | Hash |
 | --- | --- |
-| declared | `632ec280c6b17a732823578033d8e21378bd762ef49d3784a4ee54df0a75f72d` |
+| declared | `515f908c3221911975df5af12b8a25f5f35273c172530d70f86fae85821ca5a1` |
 
 It was written in this repository, so no library holds a version to compare it against.
 
@@ -53,7 +53,7 @@ Installs flatpak and enables the remotes an image asks for
 
 ## Where it is built
 
-also. skipped lists it and builds no layer for it because `base-image/bazzite-stable` already provides `flatpak`.
+also. skipped lists it and builds no layer for it because `base-image/bazzite-stable` provides `flatpak`.
 
 ## Which variant it builds
 

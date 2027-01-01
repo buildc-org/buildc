@@ -201,7 +201,7 @@ fn a_capability_conflicts_only_where_a_provider_declares_it_exclusive() {
 
     provider(
         "two",
-        "provides \"tool\" witness=\"/usr/share/tool\" exclusive=#true",
+        "provides \"tool\" witness=\"/usr/share/tool\" role=\"exclusive\"",
     );
     let issues = buildc::run(Command::Check, None, &root)
         .problems
@@ -318,7 +318,7 @@ fn a_lone_provider_that_declares_exclusive_is_no_conflict() {
         "        solo",
         &[(
             "solo",
-            "provides \"tool\" witness=\"/usr/share/tool\" exclusive=#true",
+            "provides \"tool\" witness=\"/usr/share/tool\" role=\"exclusive\"",
         )],
     );
     assert!(
@@ -501,10 +501,10 @@ fn a_component_skips_only_when_every_capability_it_yields_is_present() {
         "; provides \"flatpak\"",
         "        whole\n        partial",
         &[
-            ("whole", "provides \"flatpak\" replace=#false"),
+            ("whole", "provides \"flatpak\" role=\"fallback\""),
             (
                 "partial",
-                "provides \"flatpak\" replace=#false\nprovides \"remotes\" replace=#false",
+                "provides \"flatpak\" role=\"fallback\"\nprovides \"remotes\" role=\"fallback\"",
             ),
         ],
     );
@@ -546,14 +546,14 @@ fn the_plan_lists_an_image_capability_without_the_removed_names() {
 }
 
 #[test]
-fn a_capability_is_present_only_from_its_provider_onward() {
+fn a_fallback_steps_aside_for_a_provider_that_is_listed_before_or_after_it() {
     let root = written(
         "skip-order",
         "        early\n        later\n        repeat",
         &[
-            ("early", "provides \"tool\" replace=#false"),
+            ("early", "provides \"tool\" role=\"fallback\""),
             ("later", "provides \"tool\""),
-            ("repeat", "provides \"tool\" replace=#false"),
+            ("repeat", "provides \"tool\" role=\"fallback\""),
         ],
     );
     let skipped = skipped(&root);
@@ -569,8 +569,195 @@ fn a_capability_is_present_only_from_its_provider_onward() {
         .map(|(cells, _)| cells[0].clone())
         .collect();
     let _ = std::fs::remove_dir_all(root);
-    assert_eq!(skipped, ["repeat"]);
-    assert_eq!(graphed, ["repeat"]);
+    assert_eq!(skipped, ["early", "repeat"]);
+    assert_eq!(graphed, ["early", "repeat"]);
+}
+
+#[test]
+fn the_first_of_two_fallbacks_builds() {
+    let root = written(
+        "fallback-two",
+        "        one\n        two",
+        &[
+            ("one", "provides \"tool\" role=\"fallback\""),
+            ("two", "provides \"tool\" role=\"fallback\""),
+        ],
+    );
+    let skipped = skipped(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(skipped, ["two"]);
+}
+
+#[test]
+fn a_fallback_steps_aside_before_the_exclusive_check() {
+    let one = [
+        ("default", "provides \"source\" role=\"fallback\""),
+        ("first", "provides \"source\" role=\"exclusive\""),
+        ("second", "provides \"source\" role=\"exclusive\""),
+    ];
+    let alone = checked(
+        "fallback-exclusive",
+        "        default\n        first",
+        &one[..2],
+    );
+    assert!(alone.is_empty(), "{alone}");
+    let clash = checked(
+        "fallback-exclusives",
+        "        default\n        first\n        second",
+        &one,
+    );
+    assert!(
+        clash.contains("`source` is provided by more than one enabled component")
+            && !clash.contains("default"),
+        "{clash}"
+    );
+}
+
+#[test]
+fn a_provider_that_the_fallback_lists_itself_does_not_count() {
+    let root = written(
+        "fallback-own",
+        "        default",
+        &[
+            (
+                "default",
+                "provides \"tool\" role=\"fallback\"\n\"/part\"\nrequires \"part\"",
+            ),
+            ("part", "provides \"tool\""),
+        ],
+    );
+    let skipped = skipped(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(skipped.is_empty(), "{skipped:?}");
+}
+
+#[test]
+fn a_fallback_with_two_capabilities_stays_for_the_one_without_another_provider() {
+    let manifests = [
+        (
+            "default",
+            "provides \"tool\" role=\"fallback\"\nprovides \"extra\" role=\"fallback\"",
+        ),
+        ("tool", "provides \"tool\""),
+        ("extra", "provides \"extra\""),
+    ];
+    for (name, components, expected) in [
+        ("fallback-half", "        default\n        tool", &[][..]),
+        (
+            "fallback-whole",
+            "        default\n        tool\n        extra",
+            &["default"][..],
+        ),
+    ] {
+        let root = written(name, components, &manifests);
+        let skipped = skipped(&root);
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(skipped, expected, "{name}");
+    }
+}
+
+#[test]
+fn a_listed_source_takes_the_place_of_the_default_that_its_parent_lists() {
+    for (name, listed) in [
+        ("codecs-block", "tools\nmedia {\n    fast\n}"),
+        ("codecs-dotted", "tools\nmedia.fast"),
+    ] {
+        let root = written(
+            name,
+            listed,
+            &[
+                ("tools", "provides \"build-environment\""),
+                (
+                    "media",
+                    "free\nrequires \"media-source\"\npackages \"ffmpeg\"",
+                ),
+                (
+                    "media/free",
+                    "provides \"media-source\" role=\"fallback\"\npackages \"free-repo\"",
+                ),
+                (
+                    "media/fast",
+                    "provides \"media-source\" role=\"exclusive\"\npackages \"fast-repo\"",
+                ),
+            ],
+        );
+        let issues = buildc::run(Command::Check, None, &root)
+            .problems
+            .issues
+            .plain();
+        let plan = buildc::run(Command::Plan, None, &root).report.stdout;
+        let why = buildc::run(Command::Why, Some("media/free"), &root)
+            .report
+            .stdout;
+        let skipped = skipped(&root);
+        let _ = std::fs::remove_dir_all(root);
+        assert!(issues.is_empty(), "{issues}");
+        assert_eq!(skipped, ["media/free"], "{name}");
+        let source = plan.find("fast-repo").expect("the source builds");
+        let parent = plan.find("ffmpeg").expect("the parent builds");
+        assert!(source < parent, "{plan}");
+        assert!(
+            why.replace('\n', " ")
+                .contains("because `media/fast` provides `media-source`"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn a_requirement_that_a_skipped_fallback_would_meet_names_it() {
+    let issues = checked(
+        "fallback-required",
+        "        default\n        fast",
+        &[
+            (
+                "default",
+                "provides \"source\" role=\"fallback\"\nprovides \"repo\"",
+            ),
+            ("fast", "provides \"source\"\nrequires \"repo\""),
+        ],
+    );
+    let issues = issues.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        issues.contains("`fast` requires `repo` and nothing enabled provides it")
+            && issues.contains("`default` would satisfy it. That component is a fallback and does not build because `fast` provides `source`"),
+        "{issues}"
+    );
+}
+
+#[test]
+fn a_gate_that_lists_a_provider_in_the_place_of_its_own_fallback_is_refused() {
+    let issues = checked(
+        "fallback-gate",
+        "        default\n        reader",
+        &[
+            ("default", "provides \"tool\" role=\"fallback\""),
+            ("reader", "on \"tool\" { \"/other\" }"),
+            ("other", "provides \"tool\""),
+        ],
+    );
+    assert!(
+        issues.contains("the gates of `checked` do not settle")
+            && issues.contains("a gate reads a capability of the fallback `default`"),
+        "{issues}"
+    );
+}
+
+#[test]
+fn a_role_takes_two_values_and_no_other_property_names_it() {
+    let issues = checked(
+        "role-values",
+        "        one\n        two",
+        &[
+            ("one", "provides \"tool\" role=\"default\""),
+            ("two", "provides \"other\" replace=#false"),
+        ],
+    );
+    assert!(
+        issues.contains("`default` is not a role")
+            && issues.contains("unknown `provides` property `replace`"),
+        "{issues}"
+    );
 }
 
 #[test]
@@ -825,7 +1012,7 @@ fn a_requirement_never_keeps_a_skipped_component() {
         "        consumer\n        helper",
         &[
             ("consumer", "requires \"helper\""),
-            ("helper", "provides \"flatpak\" replace=#false"),
+            ("helper", "provides \"flatpak\" role=\"fallback\""),
         ],
     );
     let issues = buildc::run(Command::Check, None, &root)
@@ -2292,7 +2479,7 @@ fn the_graph_draws_every_importer_and_met_by_names_one() {
 
 #[test]
 fn a_listed_provider_clashes_with_an_exclusive_one_the_base_imports() {
-    let exclusive = "provides \"build-environment\" exclusive=#true";
+    let exclusive = "provides \"build-environment\" role=\"exclusive\"";
     let issues = checked_on(
         "imports-exclusive",
         "; fedora-env",

@@ -284,7 +284,7 @@ It asks for:
    providers meet one requirement, then a picker for that requirement follows.
 5. If a component provides a capability that an entry of the same build holds
    as exclusive, or the other way round, whether to replace that entry or
-   cancel.
+   cancel. A listed fallback steps aside without this question.
 
 The reference reads the component at the library version. `--pin` fixes the
 named component at a tag or a commit instead."#;

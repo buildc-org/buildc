@@ -1453,7 +1453,7 @@ fn setup_add_component_exclusive(flow: &Flow) {
     std::fs::create_dir_all(root.join("components/flathub")).unwrap();
     std::fs::write(
         root.join("components/flathub/component.kdl"),
-        "schema-version 1\n\ndescription \"Flathub remote\"\n\nprovides \"flatpak\" exclusive=#true\n",
+        "schema-version 1\n\ndescription \"Flathub remote\"\n\nprovides \"flatpak\" role=\"exclusive\"\n",
     )
     .unwrap();
     let image_file = root.join("example.kdl");

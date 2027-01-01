@@ -584,9 +584,9 @@ graph LR
 
 ## Skipped
 
-Each of these components marks its capabilities `replace=#false`. The base or
-an earlier component provides every one of them. Nothing builds a skipped
-component.
+Each of these components is a fallback. The base or another component provides
+every capability that the component marks `role="fallback"`. The build leaves
+out a skipped component.
 
 | Component | Present from |
 |---|---|
@@ -681,6 +681,6 @@ component.
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "dd316d3a8e11a8f0c282781fbe1576eaddc0f3d2dcd3ff0fc500098121ea0605",
+  "root": "6995026e345876e48706408880a9e50eb005cafc9a406454ff7bf6ba5a04ede6",
   "files": 18
 }

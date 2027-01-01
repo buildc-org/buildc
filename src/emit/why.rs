@@ -471,10 +471,7 @@ impl Why {
                         let provided: Vec<String> = by
                             .iter()
                             .map(|held| {
-                                format!(
-                                    "`{}` already provides `{}`",
-                                    held.provider, held.capability
-                                )
+                                format!("`{}` provides `{}`", held.provider, held.capability)
                             })
                             .collect();
                         format!(

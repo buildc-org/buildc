@@ -7,5 +7,5 @@ targets "fedora"
 helpers "lib/two/shared.sh"
 provides {
     "rechunking"
-    "shell-tools" exclusive=#true
+    "shell-tools" role="exclusive"
 }

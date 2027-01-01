@@ -4,7 +4,7 @@ description "A component that the base already provides. The image skips it."
 
 targets "fedora"
 
-provides "rechunking" replace=#false
+provides "rechunking" role="fallback"
 
 satisfies {
     cis-fedora "1.1.1.1"

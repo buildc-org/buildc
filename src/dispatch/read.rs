@@ -335,6 +335,14 @@ fn check_notes(root: &Path, run: &crate::run::Run, datastream: Option<&Path>) ->
         eprintln!("buildc: {line}");
     }
     let list = &run.reading.list;
+    let replaced: std::collections::BTreeSet<String> = list
+        .images
+        .iter()
+        .flat_map(crate::resolve::graph::replaced)
+        .collect();
+    for line in replaced {
+        eprintln!("buildc: {line}");
+    }
     for enabled in &list.plugins {
         eprintln!("buildc: {}", enabled.summary(list.root_library.as_deref()));
     }

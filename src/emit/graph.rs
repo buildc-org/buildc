@@ -372,9 +372,9 @@ impl<'a> Graph<'a> {
         if !self.skipped.is_empty() {
             out.push_str(
                 "\n## Skipped\n\n\
-                 Each of these components marks its capabilities `replace=#false`. The base or\n\
-                 an earlier component provides every one of them. Nothing builds a skipped\n\
-                 component.\n\n\
+                 Each of these components is a fallback. The base or another component provides\n\
+                 every capability that the component marks `role=\"fallback\"`. The build leaves\n\
+                 out a skipped component.\n\n\
                  | Component | Present from |\n|---|---|\n",
             );
             for (component, by) in &self.skipped {

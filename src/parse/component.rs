@@ -3218,6 +3218,7 @@ pub struct Summary {
     pub requires: Vec<String>,
     pub prefers: std::collections::BTreeMap<String, String>,
     pub imports: Vec<String>,
+    pub own_imports: Vec<String>,
     pub keys: Vec<String>,
     pub args: Vec<String>,
     pub options: Vec<String>,
@@ -3231,6 +3232,10 @@ fn default(doc: &KdlDocument, name: &str) -> String {
         .find_map(|node| child(node, "default").and_then(string_arg))
         .unwrap_or_default()
         .to_string()
+}
+
+fn names_library(node: &KdlNode) -> bool {
+    prop(node, "library").is_some() || kids(node).iter().any(names_library)
 }
 
 pub fn summary(file: &Path, at: &str) -> Summary {
@@ -3274,6 +3279,18 @@ pub fn summary(file: &Path, at: &str) -> Summary {
     let mut exclusive = with_role(EXCLUSIVE);
     exclusive.extend(based.then(|| BASE_IMAGE.to_string()));
     let fallback = with_role(FALLBACK);
+    let root = components_root(file, at);
+    let imports = |nodes: &[&KdlNode]| -> Vec<String> {
+        tree_paths(nodes.iter().copied(), at, root.as_deref())
+            .iter()
+            .map(|path| resolve_options::interpolate(path, |name| default(&doc, name)))
+            .collect()
+    };
+    let own: Vec<&KdlNode> = doc
+        .nodes()
+        .iter()
+        .filter(|node| node.name().value() != "on" && !names_library(node))
+        .collect();
     Summary {
         description: strings("description").join(" "),
         hidden: hidden_nodes(nodes.iter().copied()),
@@ -3298,14 +3315,8 @@ pub fn summary(file: &Path, at: &str) -> Summary {
                 ))
             })
             .collect(),
-        imports: tree_paths(
-            nodes.iter().copied(),
-            at,
-            components_root(file, at).as_deref(),
-        )
-        .iter()
-        .map(|path| resolve_options::interpolate(path, |name| default(&doc, name)))
-        .collect(),
+        imports: imports(&nodes),
+        own_imports: imports(&own),
         keys: strings("key"),
         args: strings("arg"),
         options: strings("option"),

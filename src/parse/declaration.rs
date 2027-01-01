@@ -1,4 +1,3 @@
-use crate::layout;
 use kdl::{KdlDocument, KdlNode};
 use std::path::Path;
 
@@ -25,46 +24,23 @@ pub(crate) fn wrap(blocks: &[&str], leaf: &str) -> String {
 pub(crate) fn append(file: &Path, chain: &[&str], leaf: &str) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|err| format!("{}: {err}", file.display()))?;
     let mut doc = document(&text).map_err(|err| format!("{} {err}", file.display()))?;
-    grown(&mut doc, chain, leaf)?;
+    grown(&mut doc, 0, chain, leaf)?;
     let out = written(&doc).map_err(|err| format!("{} {err}", file.display()))?;
     std::fs::write(file, out).map_err(|err| format!("{}: {err}", file.display()))
 }
 
-fn grown(doc: &mut KdlDocument, chain: &[&str], leaf: &str) -> Result<(), String> {
-    let path = longest_held_prefix(doc, chain);
+fn grown(doc: &mut KdlDocument, depth: usize, chain: &[&str], leaf: &str) -> Result<(), String> {
+    let (path, links) = longest_held_prefix(doc.nodes(), chain);
+    let depth = depth + path.len();
     let mut here = doc;
     for at in &path {
         here = opened_block(&mut here.nodes_mut()[*at]);
     }
-    let leading = match path.is_empty() && !chain.is_empty() && !here.nodes().is_empty() {
+    let leading = match depth == 0 && !chain.is_empty() && !here.nodes().is_empty() {
         true => "\n",
         false => "",
     };
-    push(here, path.len(), &wrap(&chain[path.len()..], leaf), leading)
-}
-
-/// The node that lists `path`, with the properties that reach the paths below it.
-pub(crate) struct Shown {
-    pub name: String,
-    pub pin: Option<String>,
-    pub library: Option<String>,
-}
-
-pub(crate) fn shown(file: &Path, path: &str) -> Option<Shown> {
-    let text = std::fs::read_to_string(file).ok()?;
-    let doc: KdlDocument = text.parse().ok()?;
-    let chain: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    let nodes = crate::parse::image::trail(doc.nodes(), &chain)?;
-    let node = nodes.last()?;
-    Some(Shown {
-        name: node.name().value().to_string(),
-        pin: crate::parse::prop(node, "pin").map(str::to_string),
-        library: crate::parse::prop(node, "library").map(str::to_string),
-    })
-}
-
-pub(crate) fn lists_path(file: &Path, path: &str) -> bool {
-    shown(file, path).is_some()
+    push(here, depth, &wrap(&chain[links..], leaf), leading)
 }
 
 fn document(text: &str) -> Result<KdlDocument, String> {
@@ -134,14 +110,14 @@ pub(crate) fn workflows(
             .map(|(_, entry)| entry.as_str())
     };
     let chain = ["github", "workflows"];
-    let path = longest_held_prefix(&doc, &chain);
+    let (path, _) = longest_held_prefix(doc.nodes(), &chain);
     let [github, block] = path[..] else {
         if !chosen.is_empty() {
             let leaf: Vec<&str> = chosen
                 .iter()
                 .map(|stem| entry(stem).unwrap_or(stem))
                 .collect();
-            grown(&mut doc, &chain, &leaf.join("\n"))?;
+            grown(&mut doc, 0, &chain, &leaf.join("\n"))?;
         }
         return written(&doc);
     };
@@ -210,11 +186,11 @@ impl Picked {
 pub(crate) fn pipelines(text: &str, picked: &[Picked]) -> Result<String, String> {
     let mut doc = document(text)?;
     let chain = ["pipelines"];
-    let path = longest_held_prefix(&doc, &chain);
+    let (path, _) = longest_held_prefix(doc.nodes(), &chain);
     let [block] = path[..] else {
         if !picked.is_empty() {
             let leaf: Vec<String> = picked.iter().map(Picked::text).collect();
-            grown(&mut doc, &chain, &leaf.join("\n"))?;
+            grown(&mut doc, 0, &chain, &leaf.join("\n"))?;
         }
         return written(&doc);
     };
@@ -269,26 +245,36 @@ fn kept(
 pub(crate) fn append_inside(
     file: &Path,
     node: crate::diag::Span,
-    declaration: &str,
+    chain: &[&str],
+    leaf: &str,
 ) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|err| format!("{}: {err}", file.display()))?;
     let mut doc = document(&text).map_err(|err| format!("{} {err}", file.display()))?;
     let (here, at, depth) = spanned(&mut doc, node, 0)
         .ok_or_else(|| format!("{} holds no node where buildc read one", file.display()))?;
     let children = opened_block(&mut here.nodes_mut()[at]);
-    push(children, depth + 1, declaration, "")?;
+    grown(children, depth + 1, chain, leaf)?;
     let out = written(&doc).map_err(|err| format!("{} {err}", file.display()))?;
     std::fs::write(file, out).map_err(|err| format!("{}: {err}", file.display()))
 }
 
-/// Returns how many blocks of `chain` the file already holds and the last `library=` that those blocks carry.
-pub(crate) fn held(file: &Path, chain: &[&str]) -> Result<(usize, Option<String>), String> {
+pub(crate) fn held(
+    file: &Path,
+    inside: Option<crate::diag::Span>,
+    chain: &[&str],
+) -> Result<(usize, Option<String>), String> {
     let text = std::fs::read_to_string(file).map_err(|err| format!("{}: {err}", file.display()))?;
-    let doc: KdlDocument = text
+    let mut doc: KdlDocument = text
         .parse()
         .map_err(|_| format!("{} is not valid KDL", file.display()))?;
-    let path = longest_held_prefix(&doc, chain);
-    let mut nodes = doc.nodes();
+    let mut nodes = match inside {
+        None => doc.nodes(),
+        Some(node) => spanned(&mut doc, node, 0)
+            .and_then(|(here, at, _)| here.nodes()[at].children())
+            .map(KdlDocument::nodes)
+            .unwrap_or_default(),
+    };
+    let (path, links) = longest_held_prefix(nodes, chain);
     let mut library = None;
     for at in &path {
         let node = &nodes[*at];
@@ -297,26 +283,22 @@ pub(crate) fn held(file: &Path, chain: &[&str]) -> Result<(usize, Option<String>
         }
         nodes = node.children().map(KdlDocument::nodes).unwrap_or_default();
     }
-    Ok((path.len(), library))
+    Ok((links, library))
 }
 
-fn longest_held_prefix(doc: &KdlDocument, chain: &[&str]) -> Vec<usize> {
+fn longest_held_prefix(nodes: &[KdlNode], chain: &[&str]) -> (Vec<usize>, usize) {
     (0..=chain.len())
         .rev()
-        .find_map(|kept| blocks(doc.nodes(), &chain[..kept]))
+        .find_map(|links| Some((blocks(nodes, &chain[..links])?, links)))
         .unwrap_or_default()
 }
 
 fn blocks(nodes: &[KdlNode], chain: &[&str]) -> Option<Vec<usize>> {
-    let Some((name, rest)) = chain.split_first() else {
+    if chain.is_empty() {
         return Some(Vec::new());
-    };
-    let leading = format!("/{name}");
+    }
     nodes.iter().enumerate().find_map(|(at, node)| {
-        let value = node.name().value();
-        if value != *name && value != leading {
-            return None;
-        }
+        let rest = crate::parse::tree::past(node.name().value(), chain)?;
         let kids = node.children().map(KdlDocument::nodes).unwrap_or_default();
         let mut found = blocks(kids, rest)?;
         found.insert(0, at);
@@ -567,16 +549,13 @@ pub(crate) fn argument(
 }
 
 pub(crate) fn unlisting(
-    root: &Path,
     file: &Path,
     text: &str,
     name: &str,
-    _outside: bool,
+    listed_above: &[String],
 ) -> Result<String, String> {
-    crate::parse::image::unlisted(text, &crate::parse::image::chain(name), |path| {
-        layout::is_component(&layout::component(root, path))
-    })
-    .map_err(|err| format!("{} {err}", file.display()))
+    crate::parse::image::unlisted(text, &crate::parse::image::chain(name), listed_above)
+        .map_err(|err| format!("{} {err}", file.display()))
 }
 
 pub(crate) fn splice(
@@ -814,20 +793,6 @@ mod tests {
             ),
             "\"/hardware\" pin=\"v1\" {\n    nvidia\n}\n"
         );
-    }
-
-    #[test]
-    fn a_quoted_node_is_listed_by_its_path() {
-        let file = std::env::temp_dir().join(format!(
-            "buildc-declaration-quoted-{}.kdl",
-            std::process::id()
-        ));
-        std::fs::write(&file, "\"/hardware\" pin=\"v1\" {\n    nvidia\n}\n").unwrap();
-        let listed = lists_path(&file, "hardware");
-        let child = lists_path(&file, "hardware/nvidia");
-        std::fs::remove_file(&file).unwrap();
-        assert!(listed);
-        assert!(child);
     }
 
     #[test]

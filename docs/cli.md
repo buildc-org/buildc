@@ -671,8 +671,8 @@ It asks for:
    as exclusive, or the other way round, whether to replace that entry or
    cancel.
 
-The reference reads the component at the library version. `--pin` fixes it at
-a tag or a commit instead.
+The reference reads the component at the library version. `--pin` fixes the
+named component at a tag or a commit instead.
 
 **Usage:** `buildc add component [OPTIONS] [path]...`
 
@@ -693,17 +693,22 @@ a tag or a commit instead.
 
 ```text
 example/
-└── ~ example.kdl  `browser` added to `example`
+└── ~ example.kdl
+    └── + browser    A browser, from the first collection
 ```
 
 > [!NOTE]
-> A reference below the receiving component's own path is written as a bare
-> child. Every other reference is written as a node name. The name is a dotted
-> name or a quoted name such as `"/hardware"` when the path starts at the root
-> or steps from the current context. The command writes a block for a directory
-> that is not a component, for a prefix the receiving component lists, and for a
-> required parent. It writes the dot form below a block. It writes a quoted path
-> when no block holds the reference.
+> The command writes a block for each folder and component above the reference
+> and uses a block that the file already holds. A reference below the receiving
+> component's own path is written as a bare child. Any other reference in a
+> library's component starts with a quoted name such as `"/hardware"`. A quoted
+> name that starts with `/` reads from the root of the library.
+>
+> A path lists each component on it. The command therefore also adds each parent
+> component that the file does not list yet. The command writes outside every `on`
+> gate. A parent that only a gate lists is therefore written again outside that
+> gate. The output marks each added component with `+` and each
+> replaced component with `-`.
 >
 > The command writes `library=` if the file that takes the reference reads a
 > library other than the component's. In a library that has its own

@@ -30,6 +30,15 @@ pub enum Place {
     },
 }
 
+impl Listed {
+    pub fn inline_segments(&self) -> Vec<&str> {
+        match self.place {
+            Place::Inline { .. } => crate::parse::image::segments(&self.path),
+            Place::Directory { .. } => Vec::new(),
+        }
+    }
+}
+
 impl Place {
     pub fn file(&self) -> &Path {
         match self {
@@ -164,13 +173,20 @@ fn walk<'a>(
             continue;
         }
         let name = node.name().value();
-        let path = match crate::parse::tree::is_explicit_path(name) {
+        let (above, path) = match crate::parse::tree::is_explicit_path(name) {
             true => match crate::parse::tree::context(parent, name) {
-                Ok(context) => context,
+                Ok(context) => (parent.to_string(), context),
                 // This listing has no issue sink. It skips a path the manifest parse refuses.
                 Err(_) => continue,
             },
-            false => crate::parse::tree::join(parent, &name.replace('.', "/")),
+            false => match name.rsplit_once('.') {
+                Some((leading, last)) => {
+                    let above = crate::parse::tree::join(parent, &leading.replace('.', "/"));
+                    let path = crate::parse::tree::join(&above, last);
+                    (above, path)
+                }
+                None => (parent.to_string(), crate::parse::tree::join(parent, name)),
+            },
         };
         let crate::parse::tree::Body { inline, nested, .. } = crate::parse::tree::body(node);
         if let Some(spans) = inline.filter(|_| crate::model::image::is_local_path(&path)) {
@@ -185,9 +201,9 @@ fn walk<'a>(
                     node: node.name().span().into(),
                 },
                 build: build.map(str::to_string),
-                held_by: match parent.is_empty() {
+                held_by: match above.is_empty() {
                     true => held.to_string(),
-                    false => parent.to_string(),
+                    false => above,
                 },
             });
         }

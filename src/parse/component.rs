@@ -864,37 +864,37 @@ fn tree_paths<'a>(
         out: &mut Vec<String>,
     ) {
         let name = node.name().value();
-        let explicit = is_explicit_path(name);
-        let (path, rooted) = match explicit {
-            true => match crate::parse::tree::context(parent, name) {
-                Ok(context) => (context, true),
-                Err(_) => return,
-            },
-            false => {
-                let slash = name.replace('.', "/");
-                let local = crate::parse::tree::join(parent, &slash);
-                let body = crate::parse::tree::body(node);
+        let body = crate::parse::tree::body(node);
+        let (mut path, mut rooted) = (parent.to_string(), rooted);
+        if is_explicit_path(name) {
+            let Ok(context) = crate::parse::tree::context(parent, name) else {
+                return;
+            };
+            (path, rooted) = (context, true);
+            out.push(path.clone());
+        } else {
+            let segments = crate::parse::tree::segments(name);
+            for (at, segment) in segments.iter().enumerate() {
+                let local = crate::parse::tree::join(&path, segment);
+                let inline = body.inline.is_some() && at + 1 == segments.len();
+                let library = at == 0 && crate::parse::prop(node, "library").is_some();
                 let here = components.is_some_and(|components| {
                     let at = components.join(&local);
                     at.is_dir() || !layout::manifests_at(&at).is_empty()
                 });
-                let library = crate::parse::prop(node, "library").is_some();
-                if body.inline.is_some() || rooted {
+                (path, rooted) = if inline || rooted {
                     (local, rooted)
                 } else if library {
-                    (crate::parse::tree::as_written(own, parent, &slash), true)
+                    (crate::parse::tree::as_written(own, &path, segment), true)
+                } else if crate::parse::tree::is_option_segment(segment) {
+                    (local, true)
                 } else if here {
                     (local, false)
                 } else {
-                    (slash, true)
-                }
+                    ((*segment).to_string(), true)
+                };
+                out.push(path.clone());
             }
-        };
-        let body = crate::parse::tree::body(node);
-        let organises =
-            !explicit && !name.contains('.') && crate::parse::tree::organises(node, &body);
-        if !organises {
-            out.push(path.clone());
         }
         for kid in body.nested {
             walk(kid, own, &path, rooted, components, out);
@@ -1388,7 +1388,7 @@ impl Component {
                                 "give components/{dir_rel} a component.kdl, a component.sh, a \
                                  repo.sh, a packages.sh, a finalize.sh, a files/ directory, a \
                                  Containerfile.inc or a file that another component collects. \
-                                 Or define an undotted name inline with a manifest node such as \
+                                 Or define the component inline with a manifest node such as \
                                  `packages`"
                             )),
                     );
@@ -1957,7 +1957,7 @@ impl Component {
                         .at(node.name().span(), "the path belongs in the node name")
                         .help(
                             "`component \"/a/b\"` becomes `\"/a/b\"` and `component \"./shared\"` \
-                             becomes `\"./shared\"`. A bare child is written with dots, as `a.b`. \
+                             becomes `\"./shared\"`. A nested child is written as `a { b }` or as `a.b`. \
                              A `component \"/\"` block becomes a plain block in a build tree",
                         ),
                     );
@@ -2436,8 +2436,7 @@ impl Component {
             self.parse_explicit(node, parent, above, src, issues);
             return;
         }
-        let parts: Vec<&str> = name.split('.').collect();
-        let dotted = parts.len() > 1;
+        let parts = crate::parse::tree::segments(name);
         if parts.iter().any(|part| part.is_empty()) {
             issues.push(
                 Issue::new(format!("`{name}` is not a component path"), src)
@@ -2450,7 +2449,7 @@ impl Component {
         if self.outside && refuse_outside_option(name, &slash, span, src, issues) {
             return;
         }
-        if !dotted && crate::parse::tree::is_option_segment(parts[0]) {
+        if crate::parse::tree::is_option_segment(parts[0]) && parent == self.top().0 {
             issues.push(
                 Issue::new(format!("`{slash}` is not a component path"), src)
                     .at(span, "not a path in a library")
@@ -2461,10 +2460,11 @@ impl Component {
             );
             return;
         }
-        if crate::parse::tree::option_segments(&slash) > 1 {
+        let whole = crate::parse::tree::join(parent, &slash);
+        if crate::parse::tree::option_segments(&whole) > 1 {
             issues.push(
                 Issue::new(
-                    format!("`{slash}` reads more than one `{{option}}` segment"),
+                    format!("`{whole}` reads more than one `{{option}}` segment"),
                     src,
                 )
                 .at(span, "more than one reference")
@@ -2513,58 +2513,68 @@ impl Component {
             return;
         }
         let body = crate::parse::tree::body(node);
-        if dotted && body.inline.is_some() {
-            issues.push(
-                Issue::new(
-                    format!(
-                        "`{name}` is a dotted name. It therefore cannot define an inline component"
-                    ),
-                    src,
-                )
-                .at(span, "an inline definition")
-                .help(
-                    "a dotted name names a component path. Define that component in its own \
-                     file or use an undotted name for an inline component",
-                ),
-            );
-            return;
-        }
         let library = crate::parse::prop(node, "library").is_some();
-        let (path, rooted) = if body.inline.is_some() {
-            (crate::parse::tree::join(parent, &slash), above.rooted)
-        } else if library && !above.rooted && !above.inline && above.library.is_none() {
-            (
-                crate::parse::tree::as_written(&self.path, parent, &slash),
-                true,
-            )
-        } else if above.rooted || above.inline || self.outside || above.library.is_some() {
-            (crate::parse::tree::join(parent, &slash), true)
-        } else if self.local_tree(parent, &slash, above) {
-            (crate::parse::tree::join(parent, &slash), false)
-        } else {
-            (slash, true)
-        };
+        let mut above_segment = above.clone();
+        let mut path = parent.to_string();
+        let mut leading: Vec<String> = Vec::new();
+        for (at, segment) in parts.iter().enumerate() {
+            if at > 0 {
+                leading.push(path.clone());
+            }
+            let inline = body.inline.is_some() && at + 1 == parts.len();
+            (path, above_segment.rooted) =
+                self.placed(&path, segment, &above_segment, library && at == 0, inline);
+        }
         let mut props = Props::read(node, &path, above, src, issues);
-        props.rooted = rooted;
+        props.rooted = above_segment.rooted;
+        for path in leading {
+            self.imports.push(Import {
+                path,
+                organises: true,
+                library: props.library.clone(),
+                pin: props.pin.clone(),
+                span,
+                ..Import::default()
+            });
+        }
         self.parse_instance(node, path, props, span, src, issues);
     }
 
-    /// Whether `path` names a component or a folder below the parent's path.
-    ///
-    /// The parent can be another component through a quoted relative path.
-    /// The lookup therefore starts at this component's library and not at its own directory.
-    fn local_tree(&self, parent: &str, path: &str, above: &Props) -> bool {
+    fn placed(
+        &self,
+        parent: &str,
+        segment: &str,
+        above: &Props,
+        library: bool,
+        inline: bool,
+    ) -> (String, bool) {
+        let below = crate::parse::tree::join(parent, segment);
+        if inline {
+            return (below, above.rooted);
+        }
         if above.rooted || above.inline || self.outside || above.library.is_some() {
-            return false;
+            return (below, true);
         }
-        if path.contains('{') {
-            return false;
+        if library {
+            return (
+                crate::parse::tree::as_written(&self.path, parent, segment),
+                true,
+            );
         }
-        let Some(root) = self.tree_root() else {
-            return false;
-        };
-        let at = root.join(parent).join(path);
-        !layout::manifests_at(&at).is_empty() || at.is_dir()
+        if crate::parse::tree::is_option_segment(segment) {
+            return (below, true);
+        }
+        match self.local_tree(&below) {
+            true => (below, false),
+            false => (segment.to_string(), true),
+        }
+    }
+
+    fn local_tree(&self, path: &str) -> bool {
+        self.tree_root().is_some_and(|root| {
+            let at = root.join(path);
+            !layout::manifests_at(&at).is_empty() || at.is_dir()
+        })
     }
 
     fn tree_root(&self) -> Option<std::path::PathBuf> {
@@ -2586,11 +2596,8 @@ impl Component {
         src: &Source,
         issues: &mut Issues,
     ) {
-        let name = node.name().value();
-        let dotted = !is_explicit_path(name) && name.contains('.');
         let body = crate::parse::tree::body(node);
-        // A dotted name never organises because it lists only its last component.
-        let organises = !dotted && crate::parse::tree::organises(node, &body);
+        let organises = crate::parse::tree::organises(node, &body);
         let crate::parse::tree::Body {
             settings: set,
             inline,
@@ -3470,7 +3477,52 @@ mod tests {
             .unwrap();
         assert_eq!(
             tree_paths(doc.nodes(), "", None),
-            vec!["tools", "hardware/nvidia"]
+            vec!["tools", "hardware", "hardware/nvidia"]
+        );
+    }
+
+    #[test]
+    fn a_dotted_inline_definition_has_the_paths_of_its_nested_form() {
+        let root =
+            std::env::temp_dir().join(format!("buildc-tree-paths-inline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        let paths = |text: &str| {
+            let doc: KdlDocument = text.parse().unwrap();
+            tree_paths(doc.nodes(), "a", Some(&root))
+        };
+        let dotted = paths("tools.extra {\n    packages \"vim\"\n}\n");
+        let nested = paths("tools {\n    extra {\n        packages \"vim\"\n    }\n}\n");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(nested, ["tools", "tools/extra"]);
+        assert_eq!(dotted, nested);
+    }
+
+    #[test]
+    fn each_segment_of_a_dotted_name_takes_its_library_and_its_pin() {
+        let listed = |text: &str| -> Vec<(String, Option<String>, Option<String>, bool)> {
+            let mut issues = Issues::default();
+            let text = format!("schema-version 1\n{text}");
+            let component =
+                Component::parse("x", "x", Path::new("."), text, None, &mut issues).unwrap();
+            assert_eq!(issues.findings(), Vec::<String>::new());
+            component
+                .imports
+                .into_iter()
+                .map(|import| (import.path, import.library, import.pin, import.organises))
+                .collect()
+        };
+        let dotted = listed("tools.shell library=\"up\" pin=\"v1\" {\n    zsh\n}\n");
+        assert_eq!(
+            dotted,
+            listed("tools library=\"up\" pin=\"v1\" {\n    shell {\n        zsh\n    }\n}\n")
+        );
+        assert!(
+            dotted.len() == 3
+                && dotted
+                    .iter()
+                    .all(|(_, _, pin, _)| pin.as_deref() == Some("v1")),
+            "{dotted:?}"
         );
     }
 
@@ -3500,7 +3552,7 @@ mod tests {
             .unwrap();
         let paths = tree_paths(doc.nodes(), "a", Some(&root));
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(paths, ["b", "c/d"]);
+        assert_eq!(paths, ["b", "a/c", "c/d"]);
     }
 
     fn messages(text: &str) -> Vec<String> {

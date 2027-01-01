@@ -14,5 +14,7 @@ Yes
 
 
 example/
-└── ~ server.kdl  `flatpak` added to `server`, and `browser` added to `server`
+└── ~ server.kdl
+    ├── + flatpak    Flatpak client and a daily update timer
+    └── + browser    A browser, from the second collection
 ==== exit 0

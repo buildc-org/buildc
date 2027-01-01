@@ -530,7 +530,7 @@ impl Packages {
                     .map_err(|err| format!("{} {err}", file.display()))?
             }
             (Place::Inline { node: at, .. }, None) => {
-                crate::parse::declaration::append_inside(file, *at, &node(names))?;
+                crate::parse::declaration::append_inside(file, *at, &[], &node(names))?;
                 return Ok(vec![(layout::under(root, file), self.change(names))]);
             }
         };

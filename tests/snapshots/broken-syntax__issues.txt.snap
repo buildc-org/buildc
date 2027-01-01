@@ -45,5 +45,5 @@ source: tests/golden/harness.rs
    `----
   help: give components/palette a component.kdl, a component.sh, a repo.sh, a
         packages.sh, a finalize.sh, a files/ directory, a Containerfile.inc or
-        a file that another component collects. Or define an undotted name
-        inline with a manifest node such as `packages`
+        a file that another component collects. Or define the component inline
+        with a manifest node such as `packages`

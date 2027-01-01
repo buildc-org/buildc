@@ -77,7 +77,7 @@ base-image {
 }
 ```
 
-Each node in an image file names a component by its path. Each node holds one segment of that path. A segment that holds component properties defines that component inline. An inline component needs no directory of its own. In the file above, `base-image` is a component defined inline. Its `base` node makes it the base. The `base` node names the bootc image reference that the build starts from.
+Each node in an image file names a component by its path. A nested node holds the next segment of that path. A segment that holds component properties defines that component inline. An inline component needs no directory of its own. In the file above, `base-image` is a component defined inline. Its `base` node makes it the base. The `base` node names the bootc image reference that the build starts from.
 
 An image holds one base, and every layer builds on it.
 
@@ -143,7 +143,9 @@ base-image {
 kde
 ```
 
-The image lists a component by its path under `components/`, one segment per node. `components/boot/uki` and `components/boot/plymouth` are listed as a `boot` block holding `uki` and `plymouth`. `boot` is then a directory that holds components.
+The image lists a component by its path under `components/`. `components/boot/uki` and `components/boot/plymouth` are listed as a `boot` block holding `uki` and `plymouth`. `boot` is then a directory that holds components.
+
+A dot is the short form of a block. `boot.uki` means `boot { uki }`. If `boot` were a component of its own, then both forms would list it as well.
 
 Run:
 

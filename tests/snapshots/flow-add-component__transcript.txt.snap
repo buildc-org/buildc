@@ -14,5 +14,6 @@ components [1-7, several, 0 for none]: 2
 
 
 example/
-└── ~ example.kdl  `browser` added to `example`
+└── ~ example.kdl
+    └── + browser    A browser, from the first collection
 ==== exit 0

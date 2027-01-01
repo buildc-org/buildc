@@ -1641,7 +1641,6 @@ mod tests {
             revision: None,
             env: Vec::new(),
             options: vec![("iso".into(), "iso".into())],
-            parent_on: true,
             active: Vec::new(),
             child_options: Vec::new(),
             unagreed: Vec::new(),

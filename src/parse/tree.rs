@@ -78,8 +78,9 @@ pub(crate) const PROPS: &[Prop] = &[
 pub(crate) const SEGMENT: Node = Node::new("", "A node whose name is a component path.")
     .about("A node takes no argument. Its name is one or more component path segments joined by \
         dots. A segment takes lowercase letters, digits and dashes, starts with a letter, and \
-        allows one `@<tag>` on the last segment. A dot separates one segment from the next. \
-        `parent.child` therefore lists `parent/child` and does not list `parent`. A quoted name \
+        allows one `@<tag>` on the last segment. \
+        `parent.child` is the short form of `parent { child }`. Each segment lists the component \
+        at its path. A folder with no component of its own lists nothing. A quoted name \
         with a slash is the explicit path form: `\"/os-release\"` reads from the library root and \
         `\"../component2\"` steps from the current context. Every other setting is a child node. \
         A child with an argument sets an option of the component. The option value may read \
@@ -93,9 +94,12 @@ pub(crate) const SEGMENT: Node = Node::new("", "A node whose name is a component
          and reads the default library. buildc searches no other library. A component of \
          another library needs `library=`. A node with `library=` reads the path as the \
          file writes it, from the root of that library.",
-        "An undotted name that no library holds is an inline component. If only another library \
-         holds the name, then a node with a component body is an inline component and `buildc \
-         check` refuses any other node. A dotted name that the library does not hold is refused.",
+        "`library=` and `pin=` on a dotted name belong to its first segment and every segment \
+         below inherits them. Every other property, the options and the block belong to the last \
+         segment.",
+        "A name with a component body that no library holds is an inline component. If only \
+         another library holds the name, then a node with a component body is an inline component \
+         and `buildc check` refuses any other node.",
         "A file in a library uses the library names that the library's own `buildc.kdl` declares. \
          buildc matches the source of that library to a library that this repository declares. A \
          checkout whose `buildc.kdl` has that source as its `base-url` matches if no declared \
@@ -161,6 +165,27 @@ pub(crate) fn below<'a>(top: &str, path: &'a str) -> Option<&'a str> {
 pub(crate) fn as_written(own: &str, parent: &str, name: &str) -> String {
     let path = join(parent, name);
     below(own, &path).map_or(path.clone(), str::to_string)
+}
+
+pub(crate) fn segments(name: &str) -> Vec<&str> {
+    match is_explicit_path(name) {
+        true => vec![name],
+        false => name.split('.').collect(),
+    }
+}
+
+/// A chain link that starts with `/` reads from the library root and matches only a quoted root path.
+pub(crate) fn past<'c, 'a>(name: &str, chain: &'c [&'a str]) -> Option<&'c [&'a str]> {
+    let (path, rooted) = match name.strip_prefix('/') {
+        Some(path) => (path.split('/').collect(), true),
+        None => (segments(name), false),
+    };
+    let (held, rest) = chain.split_at_checked(path.len())?;
+    let same = held.iter().zip(&path).all(|(link, part)| {
+        link.strip_prefix('/')
+            .map_or(link == part, |link| rooted && link == *part)
+    });
+    same.then_some(rest)
 }
 
 pub(crate) fn is_explicit_path(name: &str) -> bool {

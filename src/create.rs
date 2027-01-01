@@ -3,7 +3,7 @@ use crate::error::Error;
 use crate::forge;
 use crate::layout;
 use crate::layout::{named_after_root, under};
-use crate::parse::declaration::{append, append_inside, placed, wrap};
+use crate::parse::declaration::{append, append_inside, placed};
 use crate::parse::local::{Listed, Place};
 use crate::report::report;
 use crate::setup::{Field, Libraries, Listing, Workflows};
@@ -1361,9 +1361,7 @@ impl Component {
                 let file = place.file().to_path_buf();
                 match place {
                     Place::Directory { .. } => append(&file, &chain, &leaf)?,
-                    Place::Inline { node: at, .. } => {
-                        append_inside(&file, *at, &wrap(&chain, &leaf))?
-                    }
+                    Place::Inline { node: at, .. } => append_inside(&file, *at, &chain, &leaf)?,
                 }
                 Ok(vec![(
                     under(root, &file),
@@ -2279,31 +2277,25 @@ mod tests {
 
         for name in ["apps/gone", "trailing"] {
             let text = std::fs::read_to_string(&file).unwrap();
-            let text = unlisting(&root, &file, &text, name, false).unwrap();
+            let text = unlisting(&file, &text, name, &[]).unwrap();
             crate::init::put(&file, &text).unwrap();
         }
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "kept;\n");
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(unlisting(&root, &file, &text, "absent", false).is_err());
+        assert!(unlisting(&file, &text, "absent", &[]).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    fn unlisted(case: &str, text: &str, name: &str) -> Result<String, String> {
-        let root =
-            std::env::temp_dir().join(format!("buildc-unlist-{case}-{}", std::process::id()));
-        let file = root.join("components/one.kdl");
-        crate::init::put(&file, text).unwrap();
-        crate::init::put(&root.join("components/hardware/nvidia/component.kdl"), "").unwrap();
-        let out = unlisting(&root, &file, text, name, false);
-        std::fs::remove_dir_all(root).unwrap();
-        out
+    fn unlisted(text: &str, name: &str) -> Result<String, String> {
+        let components = ["hardware/nvidia".to_string()];
+        unlisting(Path::new("one.kdl"), text, name, &components)
     }
 
     #[test]
     fn unlisting_keeps_a_parent_that_holds_another_segment() {
         let image = "    apps {\n        gone\n        kept\n    }\n";
         assert_eq!(
-            unlisted("kept", image, "apps/gone").unwrap(),
+            unlisted(image, "apps/gone").unwrap(),
             "    apps {\n        kept\n    }\n"
         );
     }
@@ -2311,14 +2303,14 @@ mod tests {
     #[test]
     fn unlisting_removes_every_parent_it_empties() {
         let image = "    a {\n        b {\n            c\n        }\n    }\n    kept\n";
-        assert_eq!(unlisted("deep", image, "a/b/c").unwrap(), "    kept\n");
+        assert_eq!(unlisted(image, "a/b/c").unwrap(), "    kept\n");
     }
 
     #[test]
     fn unlisting_finds_a_path_through_a_repeated_parent() {
         let image = "    hardware { audio-a }\n    hardware { audio-b }\n";
         assert_eq!(
-            unlisted("repeated", image, "hardware/audio-b").unwrap(),
+            unlisted(image, "hardware/audio-b").unwrap(),
             "    hardware { audio-a }\n"
         );
     }
@@ -2327,7 +2319,7 @@ mod tests {
     fn unlisting_keeps_a_parent_that_is_a_component() {
         let image = "    hardware {\n        nvidia {\n            cuda\n        }\n    }\n";
         assert_eq!(
-            unlisted("component", image, "hardware/nvidia/cuda").unwrap(),
+            unlisted(image, "hardware/nvidia/cuda").unwrap(),
             "    hardware {\n        nvidia\n    }\n"
         );
     }
@@ -2336,26 +2328,59 @@ mod tests {
     fn unlisting_keeps_the_properties_of_a_component_parent() {
         let image = "    hardware {\n        nvidia variant=\"lean\" {\n            cuda\n        }\n    }\n";
         assert_eq!(
-            unlisted("variant", image, "hardware/nvidia/cuda").unwrap(),
+            unlisted(image, "hardware/nvidia/cuda").unwrap(),
             "    hardware {\n        nvidia variant=\"lean\"\n    }\n"
+        );
+    }
+
+    #[test]
+    fn unlisting_the_end_of_a_dotted_name_keeps_a_component_above_it() {
+        let image = "    hardware.nvidia.cuda library=\"up\" variant=\"lean\" { version \"1\"; }\n";
+        assert_eq!(
+            unlisted(image, "hardware/nvidia/cuda").unwrap(),
+            "    hardware.nvidia library=\"up\"\n"
+        );
+        let image = "    hardware.audio.pipewire\n    kept\n";
+        assert_eq!(
+            unlisted(image, "hardware/audio/pipewire").unwrap(),
+            "    kept\n"
+        );
+        let image = "    hardware.nvidia.cuda {\n        samples\n    }\n";
+        assert_eq!(
+            unlisted(image, "hardware/nvidia/cuda/samples").unwrap(),
+            "    hardware.nvidia\n"
+        );
+    }
+
+    #[test]
+    fn unlisting_a_path_that_a_dotted_name_passes_through_is_refused() {
+        let refused = unlisted("hardware.nvidia.cuda\n", "hardware/nvidia").unwrap_err();
+        assert!(
+            refused.contains("lists `hardware/nvidia` in `hardware.nvidia.cuda`"),
+            "{refused}"
+        );
+        let refused = unlisted("hardware.audio.pipewire\n", "hardware/nvidia").unwrap_err();
+        assert!(
+            refused.contains("does not list `hardware/nvidia`"),
+            "{refused}"
         );
     }
 
     #[test]
     fn unlisting_an_inline_definition_removes_it() {
         let image = "    tools {\n        fragment position=\"after\"\n    }\n    kept\n";
-        assert_eq!(unlisted("inline", image, "tools").unwrap(), "    kept\n");
+        assert_eq!(unlisted(image, "tools").unwrap(), "    kept\n");
     }
 
     #[test]
     fn unlisting_removes_a_quoted_node() {
-        assert_eq!(unlisted("quoted", "\"/flathub\"\n", "flathub").unwrap(), "");
+        assert_eq!(unlisted("\"/flathub\"\n", "flathub").unwrap(), "");
     }
 
     #[test]
     fn unlisting_a_segment_that_holds_segments_is_refused() {
         let image = "    hardware {\n        nvidia {\n            cuda\n        }\n    }\n";
-        let refused = unlisted("holds", image, "hardware/nvidia").unwrap_err();
+        let refused = unlisted(image, "hardware/nvidia").unwrap_err();
         assert!(refused.contains("with cuda below it"), "{refused}");
     }
 

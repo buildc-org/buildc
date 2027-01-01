@@ -8,5 +8,6 @@ components [1, 0 for none]: 1
 
 
 example/
-└── ~ example.kdl  `debian-family` added to `example`
+└── ~ example.kdl
+    └── + debian-family    apt and its state directories, which every deb build layer reaches for
 ==== exit 0

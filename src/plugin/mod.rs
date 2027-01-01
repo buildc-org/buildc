@@ -635,7 +635,6 @@ pub struct Wanted {
     pub span: Span,
     pub children: Vec<Wanted>,
     pub settings: Vec<Setting>,
-    pub alone: bool,
 }
 
 pub struct Requirement {
@@ -650,7 +649,6 @@ pub struct Enabled {
     pub revision: Option<Revision>,
     pub env: Vec<(String, String)>,
     pub options: Vec<(String, String)>,
-    pub parent_on: bool,
     pub active: Vec<String>,
     pub child_options: Vec<(String, String, String)>,
     pub unagreed: Vec<String>,
@@ -715,14 +713,12 @@ impl Enabled {
     }
 
     pub fn interfaces(&self) -> impl Iterator<Item = &Plugin> {
-        std::iter::once(&self.plugin)
-            .filter(|_| self.parent_on)
-            .chain(
-                self.plugin
-                    .children
-                    .iter()
-                    .filter(|child| self.active.contains(&child.name)),
-            )
+        std::iter::once(&self.plugin).chain(
+            self.plugin
+                .children
+                .iter()
+                .filter(|child| self.active.contains(&child.name)),
+        )
     }
 
     pub fn provides(&self) -> impl Iterator<Item = &str> {
@@ -914,7 +910,6 @@ pub fn enable(
                 revision,
                 env,
                 options,
-                parent_on: !want.alone,
                 active,
                 child_options,
                 unagreed,
@@ -1467,7 +1462,7 @@ fn narrow(
             ),
         }
     }
-    if extensions.is_empty() && !want.alone {
+    if extensions.is_empty() {
         active = plugin
             .extensions()
             .into_iter()
@@ -1750,7 +1745,6 @@ mod tests {
             revision: None,
             env: Vec::new(),
             options: Vec::new(),
-            parent_on: true,
             active: Vec::new(),
             child_options: Vec::new(),
             unagreed: Vec::new(),
@@ -1802,7 +1796,6 @@ mod tests {
             revision: None,
             env: Vec::new(),
             options: vec![("top".into(), "x".into())],
-            parent_on: true,
             active: Vec::new(),
             child_options: vec![
                 ("extra".into(), "level".into(), "3".into()),

@@ -1697,6 +1697,39 @@ fn setup_add_component_pin(flow: &Flow) {
         "{image}"
     );
     flow.buildc(&root, &["--no-tui", "--root", ".", "check"]);
+
+    let root = flow.repo("flow-add-component-pin-parent");
+    seed_library(&root);
+    let parent = crate::harness::walk(&root)
+        .into_iter()
+        .find(|file| file.ends_with("components/flatpak/component.kdl"))
+        .expect("the library holds flatpak");
+    std::fs::create_dir(parent.with_file_name("extra")).unwrap();
+    std::fs::write(
+        parent.with_file_name("extra").join("component.kdl"),
+        "schema-version 1\n",
+    )
+    .unwrap();
+    flow.buildc(
+        &root,
+        &[
+            "--no-tui",
+            "--root",
+            ".",
+            "add",
+            "component",
+            "flatpak/extra",
+            "--pin",
+            pin,
+        ],
+    );
+    let image = std::fs::read_to_string(root.join("example.kdl")).unwrap();
+    assert!(
+        image.contains(&format!(
+            "\nflatpak library=\"buildc\" {{\n    extra pin=\"{pin}\"\n}}\n"
+        )),
+        "the parent took the pin of its child: {image}"
+    );
 }
 
 fn setup_add_component_several(flow: &Flow) {

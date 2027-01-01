@@ -73,7 +73,7 @@ Write this into `workstation-1.kdl`:
 schema-version 1
 
 base-image {
-    base "quay.io/fedora/fedora-bootc:44"
+    base "quay.io/fedora/fedora-bootc:45"
 }
 ```
 
@@ -138,7 +138,7 @@ List `kde` in `workstation-1.kdl`:
 schema-version 1
 
 base-image {
-    base "quay.io/fedora/fedora-bootc:44"
+    base "quay.io/fedora/fedora-bootc:45"
 }
 kde
 ```
@@ -218,7 +218,7 @@ schema-version 1
 
 base-image {
     fedora-bootc library="buildc" signed=#false {
-        version "44"
+        version "45"
     }
 }
 os-release library="buildc" {
@@ -248,7 +248,7 @@ The base lists no `os-release`. The command offers the library's `os-release` an
 
 The repository now has two builds, so the command sets `default="workstation-1"` on `builds`. A bare `buildc build` still builds what it built before.
 
-`version "44"` sets the `version` option of the base component. `signed=#false` records that the base publishes no signature. The base signature probe workflow corrects the `signed` value.
+`version "45"` sets the `version` option of the base component. `signed=#false` records that the base publishes no signature. The base signature probe workflow corrects the `signed` value.
 
 This is the library's base component, shortened where the comment says:
 
@@ -263,7 +263,7 @@ provides {
     "initramfs-generation" witness="/usr/bin/dracut"
     "selinux-policy" witness="/usr/sbin/semodule"
     "ssh" witness="/usr/sbin/sshd"
-    "package-manager/dnf5" witness="/usr/bin/dnf5" package="dnf5" version="5.4.7.0"
+    "package-manager/dnf5" witness="/usr/bin/dnf5" package="dnf5" version="5.4.10.0"
     // and the rest of what the base image ships
 }
 
@@ -286,7 +286,7 @@ base "quay.io/fedora/fedora-bootc:{version}" {
 }
 
 option "version" type="string" {
-    default "44"
+    default "45"
 }
 ```
 
@@ -404,7 +404,7 @@ schema-version 1
 
 base-image {
     fedora-bootc library="buildc" signed=#false {
-        version "44"
+        version "45"
     }
 }
 os-release library="buildc" {
@@ -625,7 +625,7 @@ A thick arrow points from a component to what it lists or imports.
 
 ```mermaid
 graph LR
-    base["quay.io/fedora/fedora-bootc:44"]
+    base["quay.io/fedora/fedora-bootc:45"]
     m0["kde"]
     m1["workstation-1"]
     m1 ==>|"lists"| base

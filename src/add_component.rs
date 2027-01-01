@@ -147,11 +147,13 @@ impl Add {
             say,
         )?;
         // Each provider goes above the component that requires it because the order of a component tree is its build order.
-        let mut order: Vec<(usize, usize, bool)> = brought
-            .into_iter()
-            .filter(|pair| !placed.contains(pair))
-            .map(|(into, from)| (into, from, false))
-            .collect();
+        let mut order: Vec<(usize, usize, bool)> = Vec::new();
+        for (into, from) in brought {
+            let provider = (into, from, false);
+            if !placed.contains(&(into, from)) && !order.contains(&provider) {
+                order.push(provider);
+            }
+        }
         order.extend(placed.iter().map(|&(into, from)| (into, from, true)));
         let all: Vec<(usize, usize)> = order.iter().map(|&(into, from, _)| (into, from)).collect();
         let unlisted = clashes(list, &targets, &offers, &all, prompt)?;
@@ -1618,6 +1620,34 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("        a\n"), "{text}");
+    }
+
+    #[test]
+    fn a_provider_that_meets_two_requirements_is_added_once() {
+        let root = repo("provider-once");
+        crate::init::put(
+            &root.join("shelf/apps/store/component.kdl"),
+            "schema-version 1\nrequires \"flatpak\" \"flat/b\"\n",
+        )
+        .unwrap();
+        let request = Request {
+            paths: vec!["apps/store".to_string()],
+            inside: Vec::new(),
+            library: None,
+            pin: None,
+            dependencies: true,
+            providers: vec!["flat/b".to_string()],
+        };
+        Add::collect(request, &root, &Prompt::silent(), &mut |_| {})
+            .unwrap()
+            .apply(&root)
+            .unwrap();
+        let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(
+            text.contains("flat {\n    b library=\"shelf\"\n}\n"),
+            "{text}"
+        );
     }
 
     #[test]

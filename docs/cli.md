@@ -352,8 +352,8 @@ environment that targets what the base provides. If the base lists no
 sets its `name` option to the image name. If the base requires a capability,
 then the command offers a provider of that capability. The image file lists each
 accepted component by its path. Nothing is copied and the build reads each
-component from its library. If two libraries hold the path, then the line names
-the library with `library=`.
+component from its library. If the component is from a library other than the
+default library, then the line names that library with `library=`.
 
 When `buildc.kdl` declares `base-url`, the command also sets the `home-url` of
 `os-release` to `{base-url}` and its `bug-report-url` to `{base-url}/issues`.
@@ -705,8 +705,10 @@ example/
 > required parent. It writes the dot form below a block. It writes a quoted path
 > when no block holds the reference.
 >
-> The command writes `library=` only where the path would resolve to another
-> library without it.
+> The command writes `library=` if the file that takes the reference reads a
+> library other than the component's. In a library that has its own
+> `buildc.kdl`, the command writes the `https://` source of the component's
+> library because a library name is local to the `buildc.kdl` that declares it.
 >
 > It reads each remote library from the cache, and it fetches one only when the
 > cache holds none. `buildc update` refreshes the cache.

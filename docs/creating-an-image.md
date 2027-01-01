@@ -196,7 +196,7 @@ libraries default="local-library" {
 
 The `remote` entry is the `buildc` library. The `local` entry `local-library` names this repository's own components as a library.
 
-A path that one library holds reads that library, so `kde` still reads `components/kde`. When several libraries hold a path, the default library reads it, and `default=` names which one that is. A quoted relative path such as `"../shared"` stays in the library of the file that lists it.
+An image file reads the default library and `default=` names it. `kde` in `workstation-1.kdl` therefore still reads `components/kde`. A component in a library reads its own library. A component of any other library needs `library=`, as in `kde-plasma library="buildc"`. The components below an entry read the library that the entry names. Every component file therefore shows where each component that it lists comes from.
 
 ## Create an image with the CLI
 
@@ -215,11 +215,11 @@ The command writes the new `workstation-2.kdl` at the repository root:
 schema-version 1
 
 base-image {
-    fedora-bootc signed=#false {
+    fedora-bootc library="buildc" signed=#false {
         version "44"
     }
 }
-os-release {
+os-release library="buildc" {
     name "workstation-2"
 }
 ```
@@ -238,7 +238,7 @@ builds default="workstation-1" {
 }
 ```
 
-Nothing is copied into the repository. The image file lists each library component by its path, and the build reads it from the library.
+Nothing is copied into the repository. The image file lists each library component by its path and names its library. The build reads the component from there.
 
 The base lists one bootloader, `grub2`. The command asks no bootloader question and writes it into the build's `install` block. A base with several bootloaders gets a question instead.
 
@@ -290,7 +290,7 @@ option "version" type="string" {
 
 `provides` lists capabilities that the base image already ships, one per line. Components that need those capabilities are satisfied by the base. `distro/fedora` names the package archive and `lineage/fedora` names the distribution that the system layout comes from. buildc gives these two names no meaning of its own. The base states what differs between distributions, and components gate on these names. A short list can go on one line, such as `provides "rechunking" "luks-initramfs"`. A `witness` names a path that proves the capability is there. The build checks the finished image for that path.
 
-`build-environment.dnf` lists the dnf build environment from the library root. Every image on this base therefore builds with the dnf build environment. `workstation-2.kdl` does not need to list it.
+`build-environment.dnf` lists the dnf build environment from the root of the same library. Every image on this base therefore builds with the dnf build environment. `workstation-2.kdl` does not need to list it.
 
 `filesystem`, `composefs`, `generic-image` and `admin-group` answer the questions that the installer asks of the base. A build's own `install` block replaces them.
 
@@ -401,17 +401,17 @@ It adds the library's `desktop/kde-plasma` to workstation-2:
 schema-version 1
 
 base-image {
-    fedora-bootc signed=#false {
+    fedora-bootc library="buildc" signed=#false {
         version "44"
     }
 }
-os-release {
+os-release library="buildc" {
     name "workstation-2"
 }
 browser
 
 desktop {
-    kde-plasma
+    kde-plasma library="buildc"
 }
 ```
 
@@ -536,7 +536,7 @@ option "flatpaks" type="list" {
 
 <!-- kdl-fragment -->
 ```kdl
-flatpak {
+flatpak library="buildc" {
     install {
         flatpaks "com.github.tchx84.Flatseal"
     }
@@ -566,7 +566,7 @@ And the `flatpak` entry in `workstation-2.kdl` reads:
 
 <!-- kdl-fragment -->
 ```kdl
-flatpak {
+flatpak library="buildc" {
     install {
         flatpaks "com.github.tchx84.Flatseal"
     }
@@ -576,7 +576,7 @@ flatpak {
 }
 ```
 
-`library="contrib"` names the library that the entry reads. The Bitwarden component ships a `flatpaks.list` whose whole content is:
+`install` reads the `buildc` library because the `flatpak` entry names it. `library="contrib"` on `bitwarden` names another library for that entry. The Bitwarden component ships a `flatpaks.list` whose whole content is:
 
 ```text
 com.bitwarden.desktop
@@ -791,7 +791,7 @@ buildc copy component buildc/desktop/kde-plasma
 
 This makes the repository's own copy of `desktop/kde-plasma`. `buildc copy component` copies the component into `components/` and records the library source it came from, the commit and the content hash in `components/origins.kdl`. The copy is the repository's own, and you may edit it.
 
-The image file still lists `desktop/kde-plasma`, and it now reads the copy. Two libraries hold the path now. `workstation-2.kdl` belongs to this repository's own library, so the path reads the copy.
+The command also removes `library="buildc"` from the `desktop/kde-plasma` entry in `workstation-2.kdl`. The entry therefore reads the copy.
 
 `buildc why` on the copy says where it came from and whether it has been edited since. An edit is reported plainly and is not an error.
 

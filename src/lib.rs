@@ -315,6 +315,7 @@ pub(crate) fn load_following(root: &Path, follow: resolve::library::Follow) -> L
     let basis = resolve::workflow::Basis::of(&list);
     let workflows = resolve::workflow::resolve(&list, &basis, &mut issues);
     let facts = resolve::workflow::facts(&basis, list.backend);
+    let issues = list.or_unfetched(issues);
 
     Loaded {
         list,

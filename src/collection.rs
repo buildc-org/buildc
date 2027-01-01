@@ -143,6 +143,10 @@ pub fn at_commit(root: &Path, url: &str, commit: &str) -> Result<PathBuf, String
     if dir.is_dir() {
         return Ok(dir);
     }
+    eprintln!(
+        "buildc: fetching {url} at {}",
+        crate::provenance::repo_lock::short(commit)
+    );
     let (fetched, dir) = fetched(root, url, commit)?;
     if fetched != commit {
         return Err(format!("{url} gave {fetched} for commit {commit}"));

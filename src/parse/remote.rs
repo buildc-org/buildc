@@ -72,8 +72,8 @@ const NAMED: Say = Say::new(
 );
 
 const LIBRARY_ABOUT: &str =
-    "The node name is the library's local name, and `library=` on a tree node names the library by its value. A \
-     source with a `buildc.kdl` keeps its components where its `library` node says, else in \
+    "The node name is the library's local name and `library=` on a tree node takes that name or the \
+     library's `https://` source. A source with a `buildc.kdl` keeps its components where its `library` node says, else in \
      `components/`. A source without a `buildc.kdl` is a folder of components.";
 
 const LOCAL_LIBRARY: Node = Node::new("", "One local library, named by its node.")

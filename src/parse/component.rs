@@ -857,6 +857,7 @@ fn tree_paths<'a>(
 ) -> Vec<String> {
     fn walk(
         node: &KdlNode,
+        own: &str,
         parent: &str,
         rooted: bool,
         components: Option<&Path>,
@@ -877,9 +878,15 @@ fn tree_paths<'a>(
                     let at = components.join(&local);
                     at.is_dir() || !layout::manifests_at(&at).is_empty()
                 });
-                match body.inline.is_some() || rooted || here {
-                    true => (local, rooted),
-                    false => (slash, true),
+                let library = crate::parse::prop(node, "library").is_some();
+                if body.inline.is_some() || rooted {
+                    (local, rooted)
+                } else if library {
+                    (crate::parse::tree::as_written(own, parent, &slash), true)
+                } else if here {
+                    (local, false)
+                } else {
+                    (slash, true)
                 }
             }
         };
@@ -890,12 +897,12 @@ fn tree_paths<'a>(
             out.push(path.clone());
         }
         for kid in body.nested {
-            walk(kid, &path, rooted, components, out);
+            walk(kid, own, &path, rooted, components, out);
         }
     }
     let mut out = Vec::new();
     for node in nodes.into_iter().filter(|node| is_tree_node(node)) {
-        walk(node, at, false, components, &mut out);
+        walk(node, at, at, false, components, &mut out);
     }
     out
 }
@@ -2522,12 +2529,15 @@ impl Component {
             );
             return;
         }
-        // A node that sets `library=` reads its path from that library's root. Its path is rooted.
         let library = crate::parse::prop(node, "library").is_some();
         let (path, rooted) = if body.inline.is_some() {
             (crate::parse::tree::join(parent, &slash), above.rooted)
-        } else if above.rooted || above.inline || self.outside || above.library.is_some() || library
-        {
+        } else if library && !above.rooted && !above.inline && above.library.is_none() {
+            (
+                crate::parse::tree::as_written(&self.path, parent, &slash),
+                true,
+            )
+        } else if above.rooted || above.inline || self.outside || above.library.is_some() {
             (crate::parse::tree::join(parent, &slash), true)
         } else if self.local_tree(parent, &slash, above) {
             (crate::parse::tree::join(parent, &slash), false)
@@ -2592,7 +2602,6 @@ impl Component {
             path: path.clone(),
             organises,
             inline,
-            rooted: props.rooted,
             root_file: props.root_file.clone(),
             digest: props.digest.clone(),
             signed: props.signed,
@@ -3476,6 +3485,22 @@ mod tests {
         let paths = tree_paths(doc.nodes(), "a", Some(&root));
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(paths, ["a/b"]);
+    }
+
+    #[test]
+    fn a_node_that_names_a_library_reads_the_root_of_that_library() {
+        let root =
+            std::env::temp_dir().join(format!("buildc-tree-paths-library-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::write(root.join("a/b.kdl"), "").unwrap();
+        std::fs::create_dir_all(root.join("a/c")).unwrap();
+        let doc: KdlDocument = "b library=\"other\"\nc {\n    d library=\"other\"\n}\n"
+            .parse()
+            .unwrap();
+        let paths = tree_paths(doc.nodes(), "a", Some(&root));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(paths, ["b", "c/d"]);
     }
 
     fn messages(text: &str) -> Vec<String> {

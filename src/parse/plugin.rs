@@ -362,17 +362,15 @@ const ENABLED: Node = Node::new("", "One plugin to enable, named by its director
         such as `parent.child` enables the child alone, as a dotted component path lists the child \
         alone. `buildc.kdl` never names a private child because the plugin reaches it through its own \
         options. A child node with a value sets an option of the plugin or of the child that \
-        holds the node. A setting that names a backend from another library resolves it as a \
-        component path does: from the one library that holds it, or from the default library \
-        when several do. `library=` on the setting names the library. A child node that names a \
+        holds the node. A setting that names a backend from another library resolves it from \
+        the one library that holds it, or from the default library when several do. `library=` on the setting names the library. A child node that names a \
         backend from another library makes the backend available without choosing it. A call \
         then runs it when the call's flag names it, as `--iso=bootc-anywhere`.")
     .example("plugin-name version=\"0.1.0\"")
     .props(&[
         Prop { name: "library", kind: Kind::Str,
             desc: "The library that holds the plugin. If it is absent, then the plugin resolves \
-                as a component path does: from the one library that holds it, or from the \
-                default library when several do. On a setting or a child node that names a \
+                from the one library that holds it, or from the default library when several do. On a setting or a child node that names a \
                 backend from another library, it names the library that holds the backend.",
             say: Say::new("`{}` must be a library name", "not a string", ""),
             missing: Say::NONE },

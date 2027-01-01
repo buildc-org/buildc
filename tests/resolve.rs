@@ -1836,7 +1836,7 @@ fn a_base_reached_through_a_pinned_intermediate_reads_the_pinned_revision() {
     let root = with_libraries(
         "base-pinned-intermediate",
         &repo,
-        &format!("    minimal pin=\"{high}\"\n"),
+        &format!("    minimal library=\"stable\" pin=\"{high}\"\n"),
         &[],
     );
     let publish = |selector: &str, commit: &str, _base: &str, image: &str| {
@@ -4641,7 +4641,7 @@ fn an_inline_definition_in_a_library_component_reads_from_that_library() {
     let root = with_libraries(
         "inline-in-library",
         &tools_repo(),
-        &format!("{BASE}    podman\n    adapter\n"),
+        &format!("{BASE}    podman library=\"tools\"\n    adapter\n"),
         &[
             ("adapter", "targets \"fedora\"\nprovides \"build-environment\"\n"),
             (
@@ -5000,6 +5000,25 @@ fn why_of(root: &std::path::Path, component: &str) -> String {
 
 const BASE: &str = "    base-image { example }\n";
 
+fn image_at_root(root: &std::path::Path) {
+    std::fs::rename(
+        root.join("components/checked.kdl"),
+        root.join("checked.kdl"),
+    )
+    .expect("the test repository is writable");
+    let repo = std::fs::read_to_string(root.join("buildc.kdl")).expect("the test repository reads");
+    std::fs::write(
+        root.join("buildc.kdl"),
+        repo.replace("builds { checked }", "builds { checked \"./checked\" }"),
+    )
+    .expect("the test repository is writable");
+    let image = root.join("checked.kdl");
+    let text = std::fs::read_to_string(&image).expect("the test repository reads");
+    let base = "base-image { example library=\"checked-library\" }";
+    std::fs::write(&image, text.replace(BASE.trim(), base))
+        .expect("the test repository is writable");
+}
+
 fn tools_repo() -> String {
     "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries default=\"checked-library\" {\n    local {\n        checked-library { source \".\" }\n        tools { source \"components/tools\" }\n    }\n}\n".to_string()
 }
@@ -5015,7 +5034,7 @@ fn two_libraries(default: &str) -> String {
 }
 
 #[test]
-fn a_rooted_path_resolves_to_the_only_library_that_holds_it() {
+fn a_bare_name_that_only_another_library_holds_is_refused_with_the_library_to_add() {
     let root = with_libraries(
         "library-only-holder",
         &tools_repo(),
@@ -5026,11 +5045,13 @@ fn a_rooted_path_resolves_to_the_only_library_that_holds_it() {
         )],
     );
     let found = problems(&root);
-    let why = why_of(&root, "podman");
     let _ = std::fs::remove_dir_all(root);
-    assert_eq!(found, "");
-    assert!(why.contains("Podman from tools"), "{why}");
-    assert!(why.contains("read from library `tools`"), "{why}");
+    let found = unwrapped(&found);
+    assert!(
+        found.contains("lists `podman`. The path is in `tools` and not in this repository"),
+        "{found}"
+    );
+    assert!(found.contains("add `library=\"tools\"`"), "{found}");
 }
 
 #[test]
@@ -5057,7 +5078,7 @@ fn a_build_reads_its_component_when_the_root_is_no_library() {
     let found = problems(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        found.contains("lists `podman`, which no library holds"),
+        found.contains("reads `podman` from library `tools`, which does not hold it"),
         "{found}"
     );
 }
@@ -5113,7 +5134,7 @@ fn a_library_property_chooses_the_library_that_holds_the_path() {
 }
 
 #[test]
-fn the_default_library_settles_an_ambiguous_rooted_path() {
+fn a_root_image_file_reads_the_default_library() {
     let root = with_libraries(
         "library-default",
         &two_libraries(" default=\"stable\""),
@@ -5129,6 +5150,7 @@ fn the_default_library_settles_an_ambiguous_rooted_path() {
             ),
         ],
     );
+    image_at_root(&root);
     let found = problems(&root);
     let why = why_of(&root, "podman");
     let _ = std::fs::remove_dir_all(root);
@@ -5156,6 +5178,7 @@ fn the_default_library_settles_a_path_that_this_repository_also_holds() {
         &format!("{BASE}    podman\n"),
         &files,
     );
+    image_at_root(&root);
     let found = problems(&root);
     let short = why_of(&root, "podman");
     let _ = std::fs::remove_dir_all(root);
@@ -5173,7 +5196,7 @@ fn the_default_library_settles_a_path_that_this_repository_also_holds() {
 }
 
 #[test]
-fn an_ambiguous_rooted_path_is_refused_with_the_library_fix() {
+fn a_bare_name_that_several_other_libraries_hold_names_each_of_them() {
     let root = with_libraries(
         "library-ambiguous",
         &two_libraries(""),
@@ -5192,7 +5215,7 @@ fn an_ambiguous_rooted_path_is_refused_with_the_library_fix() {
     let found = problems(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        found.contains("which `tools` and `stable` each hold"),
+        found.contains("The path is in `tools` and `stable` and not in"),
         "{found}"
     );
     assert!(found.contains("`library=\"tools\"`"), "{found}");
@@ -5220,7 +5243,7 @@ fn two_kits() -> [(&'static str, &'static str); 4] {
 }
 
 #[test]
-fn a_child_library_leaves_its_ambiguous_parent_segment_refused() {
+fn a_child_library_leaves_a_parent_segment_of_another_library_refused() {
     let root = with_libraries(
         "library-ambiguous-parent",
         &two_libraries(""),
@@ -5230,9 +5253,10 @@ fn a_child_library_leaves_its_ambiguous_parent_segment_refused() {
     let found = problems(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        found.contains("lists `kit`, which `tools` and `stable` each hold"),
+        found.contains("lists `kit`. The path is in `tools` and `stable`"),
         "{found}"
     );
+    assert!(found.contains("without its parent"), "{found}");
 }
 
 #[test]
@@ -5246,7 +5270,7 @@ fn an_undeclared_library_on_a_parent_segment_is_refused() {
     let found = problems(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        found.contains("reads `kit` from `typo`, which `libraries` does not declare"),
+        found.contains("reads `kit` from `typo` and `libraries` does not declare it"),
         "{found}"
     );
 }
@@ -5259,6 +5283,7 @@ fn the_default_library_settles_a_parent_segment_while_its_child_names_another() 
         &format!("{BASE}    kit {{\n        podman library=\"tools\"\n    }}\n"),
         &two_kits(),
     );
+    image_at_root(&root);
     let found = problems(&root);
     let kit = why_of(&root, "kit");
     let podman = why_of(&root, "kit/podman");
@@ -5273,7 +5298,7 @@ fn a_relative_path_stays_in_the_library_that_lists_it() {
     let root = with_libraries(
         "library-relative",
         &tools_repo(),
-        &format!("{BASE}    podman\n"),
+        &format!("{BASE}    podman library=\"tools\"\n"),
         &[
             (
                 "tools/podman",
@@ -5292,11 +5317,11 @@ fn a_relative_path_stays_in_the_library_that_lists_it() {
 }
 
 #[test]
-fn a_rooted_import_from_a_library_component_resolves_across_libraries() {
+fn a_library_component_names_the_library_of_a_component_outside_its_own() {
     let root = with_libraries(
         "library-rooted-import",
         &two_libraries(""),
-        &format!("{BASE}    podman\n"),
+        &format!("{BASE}    podman library=\"tools\"\n"),
         &[
             (
                 "tools/podman",
@@ -5305,51 +5330,22 @@ fn a_rooted_import_from_a_library_component_resolves_across_libraries() {
             ("stable/cuda", "description \"CUDA\"\ntargets \"fedora\"\n"),
         ],
     );
+    let bare = problems(&root);
+    std::fs::write(
+        root.join("components/tools/podman/component.kdl"),
+        "schema-version 1\ndescription \"Podman\"\ntargets \"fedora\"\ncuda library=\"stable\"\n",
+    )
+    .expect("the test repository is writable");
     let found = problems(&root);
     let why = why_of(&root, "cuda");
     let _ = std::fs::remove_dir_all(root);
+    assert!(
+        bare.contains("lists `cuda`. The path is in `stable` and not in"),
+        "{bare}"
+    );
     assert_eq!(found, "");
     assert!(why.contains("CUDA"), "{why}");
     assert!(why.contains("`podman` imports it into `checked`."), "{why}");
-}
-
-fn default_choosing(name: &str, default: &str) -> PathBuf {
-    with_libraries(
-        name,
-        &format!(
-            "schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries{default} {{\n    local {{\n        checked-library {{ source \".\" }}\n        tools {{ source \"components/tools\" }}\n        stable {{ source \"components/stable\" }}\n    }}\n}}\n"
-        ),
-        &format!("{BASE}    podman\n"),
-        &[
-            (
-                "tools/podman",
-                "description \"Podman\"\ntargets \"fedora\"\ncuda\n",
-            ),
-            ("cuda", "description \"CUDA from here\"\ntargets \"fedora\"\n"),
-            ("stable/cuda", "description \"CUDA from stable\"\ntargets \"fedora\"\n"),
-        ],
-    )
-}
-
-#[test]
-fn a_default_naming_the_root_library_reads_this_repository() {
-    let root = default_choosing("library-default-root", " default=\"checked-library\"");
-    let found = problems(&root);
-    let why = why_of(&root, "cuda");
-    let _ = std::fs::remove_dir_all(root);
-    assert_eq!(found, "");
-    assert!(why.contains("CUDA from here"), "{why}");
-}
-
-#[test]
-fn several_local_libraries_without_a_default_leave_a_rooted_path_ambiguous() {
-    let root = default_choosing("library-no-default", "");
-    let found = problems(&root);
-    let _ = std::fs::remove_dir_all(root);
-    assert!(
-        found.contains("which this repository and `stable` each hold"),
-        "{found}"
-    );
 }
 
 #[test]
@@ -5383,7 +5379,7 @@ fn an_undeclared_library_is_refused() {
     let found = problems(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        found.contains("from `nope`, which `libraries` does not declare"),
+        found.contains("from `nope` and `libraries` does not declare it"),
         "{found}"
     );
 }
@@ -5426,7 +5422,7 @@ fn a_base_component_loads_from_its_library() {
     let root = with_libraries(
         "library-base",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries default=\"buildc-org\" {\n    local {\n        buildc-org { source \".\" }\n        upstream { source \"components/upstream\" }\n    }\n}\n",
-        "fedora\n",
+        "fedora library=\"upstream\"\n",
         &[(
             "upstream/fedora",
             "base \"quay.io/fedora/fedora-bootc:44\"\nprovides \"rpm\" \"fedora\"\n",
@@ -5470,7 +5466,7 @@ fn a_library_component_ships_its_files_into_the_generated_output() {
     let root = with_libraries(
         "library-overlay",
         &tools_repo(),
-        &format!("{BASE}    podman\n"),
+        &format!("{BASE}    podman library=\"tools\"\n"),
         &[(
             "tools/podman",
             "description \"Podman\"\ntargets \"fedora\"\n",
@@ -5600,7 +5596,7 @@ fn a_library_component_without_a_manifest_loads_bare() {
     let root = with_libraries(
         "library-bare",
         &tools_repo(),
-        &format!("{BASE}    bare\n"),
+        &format!("{BASE}    bare library=\"tools\"\n"),
         &[],
     );
     let bare = root.join("components/tools/bare");
@@ -5626,7 +5622,7 @@ fn two_references_to_one_path_from_two_libraries_are_refused() {
     let root = with_libraries(
         "library-two-references",
         &two_libraries(""),
-        &format!("{BASE}    podman library=\"tools\"\n    consumer\n"),
+        &format!("{BASE}    maker\n    consumer\n"),
         &[
             (
                 "tools/podman",
@@ -5637,6 +5633,10 @@ fn two_references_to_one_path_from_two_libraries_are_refused() {
                 "description \"Podman from stable\"\ntargets \"fedora\"\n",
             ),
             (
+                "maker",
+                "description \"Maker\"\ntargets \"fedora\"\npodman library=\"tools\"\n",
+            ),
+            (
                 "consumer",
                 "description \"Consumer\"\ntargets \"fedora\"\n\"/podman\" library=\"stable\"\n",
             ),
@@ -5645,7 +5645,7 @@ fn two_references_to_one_path_from_two_libraries_are_refused() {
     let found = problems(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(found.contains("reads `podman` from `stable`"), "{found}");
-    assert!(found.contains("`checked` reads it from"), "{found}");
+    assert!(found.contains("`maker` reads it from"), "{found}");
 }
 
 #[test]
@@ -5653,7 +5653,7 @@ fn a_remote_library_component_loads_from_its_cache() {
     let root = with_libraries(
         "library-cache",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    local {\n        local-library { source \".\" }\n    }\n    remote {\n        stable { source \"https://example.invalid/library\"; version \"v1\" }\n    }\n}\n",
-        &format!("{BASE}    podman\n"),
+        &format!("{BASE}    podman library=\"stable\"\n"),
         &[],
     );
     let cache = buildc::collection::seed(
@@ -5721,43 +5721,666 @@ fn remote_at(root: &std::path::Path, selector: &str, mark: char) -> String {
     commit
 }
 
-#[test]
-fn the_local_library_is_the_default_for_a_remote_referrer() {
+const OTHER: &str = "https://example.invalid/other";
+
+fn library_across(name: &str, names: &str, tree: &str, listing: &str) -> PathBuf {
     let root = with_libraries(
-        "library-remote-default",
-        "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    local {\n        local-library { source \".\" }\n    }\n    remote {\n        stable { source \"https://example.invalid/stable\" }\n        other { source \"https://example.invalid/other\" }\n    }\n}\n",
-        &format!("{BASE}    podman\n"),
-        &[("cuda", "description \"CUDA from here\"\ntargets \"fedora\"\n")],
+        name,
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\" }}\n        {names}\n    }}\n}}\n"),
+        &format!("{BASE}{tree}"),
+        &[],
     );
     for (url, path, manifest) in [
         (
-            "https://example.invalid/stable",
+            REMOTE,
             "podman",
-            "description \"Podman\"\ntargets \"fedora\"\ncuda\n",
+            format!("description \"Podman\"\ntargets \"fedora\"\n{listing}\n"),
         ),
         (
-            "https://example.invalid/other",
-            "cuda",
-            "description \"CUDA from other\"\ntargets \"fedora\"\n",
+            REMOTE,
+            "tools/shell",
+            "description \"Shell from stable\"\ntargets \"fedora\"\n".to_string(),
+        ),
+        (
+            OTHER,
+            "tools/cuda",
+            "description \"CUDA from other\"\ntargets \"fedora\"\n".to_string(),
         ),
     ] {
         let cache = buildc::collection::seed(&root, url, "HEAD", &"a".repeat(40))
             .expect("the source key is computed");
-        std::fs::write(cache.join("buildc.kdl"), "schema-version 1\n")
-            .expect("the test repository is writable");
-        std::fs::create_dir_all(cache.join("components").join(path))
-            .expect("the test repository is writable");
         std::fs::write(
-            cache.join("components").join(path).join("component.kdl"),
+            cache.join("buildc.kdl"),
+            format!(
+                "schema-version 1\nlibraries {{ remote {{ theirs {{ source \"{OTHER}\" }} }} }}\n"
+            ),
+        )
+        .expect("the test repository is writable");
+        let dir = cache.join("components").join(path);
+        std::fs::create_dir_all(&dir).expect("the test repository is writable");
+        std::fs::write(
+            dir.join("component.kdl"),
             format!("schema-version 1\n{manifest}"),
         )
         .expect("the test repository is writable");
     }
+    root
+}
+
+#[test]
+fn a_library_names_another_library_by_its_source_or_by_its_own_name_for_it() {
+    // The declared source ends in `.git` and the nested listing ends in `/` because an address matches without either suffix.
+    let mine = format!("mine {{ source \"{OTHER}.git\" }}");
+    let tree = "    podman library=\"stable\"\n";
+    for (case, listing) in [
+        ("source", format!("tools.cuda library=\"{OTHER}\"")),
+        ("name", "tools.cuda library=\"theirs\"".to_string()),
+        (
+            "nested",
+            format!("tools {{\n    cuda library=\"{OTHER}/\"\n}}"),
+        ),
+    ] {
+        let root = library_across(&format!("library-by-{case}"), &mine, tree, &listing);
+        let url = format!("{OTHER}.git");
+        let cache = buildc::collection::seed(&root, &url, "HEAD", &"b".repeat(40)).unwrap();
+        let dir = cache.join("components/tools/cuda");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(cache.join("buildc.kdl"), "schema-version 1\n").unwrap();
+        std::fs::write(
+            dir.join("component.kdl"),
+            "schema-version 1\ndescription \"CUDA from other\"\ntargets \"fedora\"\n",
+        )
+        .unwrap();
+        let found = problems(&root);
+        let why = why_of(&root, "tools/cuda");
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(found, "", "{case}");
+        assert!(why.contains("CUDA from other"), "{case}: {why}");
+        assert!(why.contains("read from library `mine`"), "{case}: {why}");
+    }
+}
+
+#[test]
+fn a_library_that_the_user_does_not_declare_is_refused_and_never_read() {
+    let tree = "    podman library=\"stable\"\n";
+    let by_source = library_across(
+        "library-source-undeclared",
+        "",
+        tree,
+        &format!("tools.cuda library=\"{OTHER}\""),
+    );
+    let source = unwrapped(&problems(&by_source));
+    let _ = std::fs::remove_dir_all(by_source);
+    let by_name = library_across(
+        "library-name-undeclared",
+        "",
+        tree,
+        "tools.cuda library=\"stable\"",
+    );
+    let name = unwrapped(&problems(&by_name));
+    let _ = std::fs::remove_dir_all(by_name);
+    assert!(
+        source.contains(&format!(
+            "from {OTHER} and `libraries` does not declare that address"
+        )),
+        "{source}"
+    );
+    assert!(
+        name.contains(
+            "the `buildc.kdl` of library `stable` declares no `https://` source for `stable`"
+        ),
+        "{name}"
+    );
+}
+
+fn seeded(root: &std::path::Path, url: &str, selector: &str, files: &[(&str, &str)]) {
+    let cache = buildc::collection::seed(root, url, selector, &"c".repeat(40))
+        .expect("the source key is computed");
+    for (path, text) in files {
+        let file = cache.join(path);
+        std::fs::create_dir_all(file.parent().expect("the file has a folder"))
+            .expect("the test repository is writable");
+        std::fs::write(file, format!("schema-version 1\n{text}"))
+            .expect("the test repository is writable");
+    }
+}
+
+#[test]
+fn a_library_path_reads_as_written_below_a_folder_of_the_listing_component() {
+    let root = with_libraries(
+        "library-below-own-folder",
+        &two_libraries(""),
+        &format!("{BASE}    holder\n"),
+        &[
+            (
+                "holder",
+                "description \"Holder\"\ntargets \"fedora\"\ngroup {\n    deep library=\"tools\"\n    near\n}\n",
+            ),
+            ("holder/group/near", "description \"Near\"\ntargets \"fedora\"\n"),
+            ("tools/group/deep", "description \"Deep from tools\"\ntargets \"fedora\"\n"),
+        ],
+    );
+    let found = problems(&root);
+    let deep = why_of(&root, "group/deep");
+    let near = why_of(&root, "holder/group/near");
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+    assert!(deep.contains("Deep from tools"), "{deep}");
+    assert!(near.contains("Near"), "{near}");
+}
+
+#[test]
+fn a_library_whose_components_are_in_another_repository_keeps_its_own_library_names() {
+    const ITEMS: &str = "https://example.invalid/items";
+    let root = library_across(
+        "library-names-of-named-repository",
+        &format!("mine {{ source \"{OTHER}\" }}"),
+        "    podman library=\"stable\"\n",
+        "",
+    );
+    let repo = std::fs::read_to_string(root.join("buildc.kdl")).unwrap();
+    std::fs::write(
+        root.join("buildc.kdl"),
+        repo.replace(
+            "local-library { source \".\" }",
+            "local-library { source \".\" }\n        theirs { source \"trap\" }",
+        ),
+    )
+    .unwrap();
+    let trap = root.join("trap/tools/cuda");
+    std::fs::create_dir_all(&trap).unwrap();
+    std::fs::write(
+        trap.join("component.kdl"),
+        "schema-version 1\ndescription \"CUDA from the trap\"\ntargets \"fedora\"\n",
+    )
+    .unwrap();
+    seeded(
+        &root,
+        REMOTE,
+        "HEAD",
+        &[(
+            "buildc.kdl",
+            &format!("library {{ components \"{ITEMS}\" }}\nlibraries {{ remote {{ theirs {{ source \"{OTHER}\" }} }} }}\n"),
+        )],
+    );
+    seeded(
+        &root,
+        ITEMS,
+        "HEAD",
+        &[(
+            "podman/component.kdl",
+            "description \"Podman\"\ntargets \"fedora\"\ntools.cuda library=\"theirs\"\n",
+        )],
+    );
+    let found = problems(&root);
+    let why = why_of(&root, "tools/cuda");
+    seeded(
+        &root,
+        ITEMS,
+        "HEAD",
+        &[
+            (
+                "buildc.kdl",
+                &format!("libraries {{ remote {{ ours {{ source \"{OTHER}\" }} }} }}\n"),
+            ),
+            (
+                "components/podman/component.kdl",
+                "description \"Podman\"\ntargets \"fedora\"\ntools.cuda library=\"ours\"\n",
+            ),
+        ],
+    );
+    let own_names = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+    assert!(why.contains("CUDA from other"), "{why}");
+    assert_eq!(own_names, "");
+}
+
+#[test]
+fn a_name_that_an_unread_library_may_hold_is_reported_with_that_library() {
+    let root = library_across(
+        "library-unread-elsewhere",
+        "absent { source \"https://example.invalid/absent\" }",
+        "    podman library=\"stable\"\n",
+        "tools.gone",
+    );
+    let found = unwrapped(&problems(&root));
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        found.contains("`podman` lists `tools/gone`, which no library holds"),
+        "{found}"
+    );
+    assert!(
+        found.contains("buildc cannot read the components folder of `absent`"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_library_that_names_another_by_a_path_is_told_to_write_its_source() {
+    let root = library_across(
+        "library-name-by-path",
+        "",
+        "    podman library=\"stable\"\n",
+        "tools.shell library=\"beside\"",
+    );
+    seeded(
+        &root,
+        REMOTE,
+        "HEAD",
+        &[
+            (
+                "buildc.kdl",
+                "libraries { local { beside { source \"../beside\" } } }\n",
+            ),
+            (
+                "components/podman/component.kdl",
+                "description \"Podman\"\ntargets \"fedora\"\ntools.shell library=\"beside\"\n",
+            ),
+            (
+                "components/tools/shell/component.kdl",
+                "description \"Shell from stable\"\ntargets \"fedora\"\n",
+            ),
+        ],
+    );
+    let found = unwrapped(&problems(&root));
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        found.contains(
+            "the `buildc.kdl` of library `stable` declares no `https://` source for `beside`"
+        ),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_declared_source_is_read_before_a_checkout_with_the_same_base_url() {
+    let root = library_across(
+        "library-checkout-beside-remote",
+        &format!("mine {{ source \"{OTHER}\" }}"),
+        "    podman library=\"stable\"\n",
+        &format!("tools.cuda library=\"{OTHER}\""),
+    );
+    let repo = std::fs::read_to_string(root.join("buildc.kdl")).unwrap();
+    std::fs::write(
+        root.join("buildc.kdl"),
+        repo.replace(
+            "local-library { source \".\" }",
+            "local-library { source \".\" }\n        checkout { source \"checkout\" }",
+        ),
+    )
+    .unwrap();
+    for (path, text) in [
+        ("buildc.kdl", format!("base-url \"{OTHER}\"\n")),
+        (
+            "components/tools/cuda/component.kdl",
+            "description \"CUDA from the checkout\"\ntargets \"fedora\"\n".to_string(),
+        ),
+    ] {
+        let file = root.join("checkout").join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, format!("schema-version 1\n{text}")).unwrap();
+    }
+    let found = problems(&root);
+    let why = why_of(&root, "tools/cuda");
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+    assert!(why.contains("CUDA from other"), "{why}");
+}
+
+#[test]
+fn a_remote_library_does_not_stand_in_for_the_library_that_its_base_url_names() {
+    const FORK: &str = "https://example.invalid/fork";
+    let root = library_across(
+        "library-fork-base-url",
+        &format!("fork {{ source \"{FORK}\" }}"),
+        "    podman library=\"stable\"\n",
+        &format!("tools.cuda library=\"{OTHER}\""),
+    );
+    seeded(
+        &root,
+        FORK,
+        "HEAD",
+        &[
+            ("buildc.kdl", &format!("base-url \"{OTHER}\"\n")),
+            (
+                "components/tools/cuda/component.kdl",
+                "description \"CUDA from the fork\"\ntargets \"fedora\"\n",
+            ),
+        ],
+    );
+    let found = unwrapped(&problems(&root));
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        found.contains(&format!(
+            "from {OTHER} and `libraries` does not declare that address"
+        )),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_source_that_two_libraries_share_reads_the_default_library_or_is_refused() {
+    let names = format!(
+        "mine {{ source \"{OTHER}\" }}\n        next {{ source \"{OTHER}\"; version \"next\" }}"
+    );
+    let root = library_across(
+        "library-shared-source",
+        &names,
+        "    podman library=\"stable\"\n",
+        &format!("tools.cuda library=\"{OTHER}\""),
+    );
+    seeded(
+        &root,
+        OTHER,
+        "next",
+        &[
+            ("buildc.kdl", ""),
+            (
+                "components/tools/cuda/component.kdl",
+                "description \"CUDA from next\"\ntargets \"fedora\"\n",
+            ),
+        ],
+    );
+    let refused = unwrapped(&problems(&root));
+    let repo = std::fs::read_to_string(root.join("buildc.kdl")).unwrap();
+    std::fs::write(
+        root.join("buildc.kdl"),
+        repo.replace("libraries {", "libraries default=\"next\" {"),
+    )
+    .unwrap();
+    let found = problems(&root);
+    let why = why_of(&root, "tools/cuda");
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        refused.contains("reads `tools/cuda` from a source that `mine` and `next` share"),
+        "{refused}"
+    );
+    assert_eq!(found, "");
+    assert!(why.contains("CUDA from next"), "{why}");
+}
+
+#[test]
+fn a_library_without_an_address_is_offered_with_the_base_url_to_set() {
+    let root = with_libraries(
+        "library-no-address",
+        &two_libraries(""),
+        &format!("{BASE}    podman library=\"stable\"\n"),
+        &[
+            (
+                "stable/components/podman",
+                "description \"Podman\"\ntargets \"fedora\"\ncuda.kit\n",
+            ),
+            (
+                "tools/cuda/kit",
+                "description \"Kit\"\ntargets \"fedora\"\n",
+            ),
+        ],
+    );
+    std::fs::write(
+        root.join("components/stable/buildc.kdl"),
+        "schema-version 1\n",
+    )
+    .unwrap();
+    let bare = unwrapped(&problems(&root));
+    let tools = root.join("components/tools/buildc.kdl");
+    std::fs::write(&tools, "schema-version 1\nlibrary { components \".\" }\n").unwrap();
+    let nameless = unwrapped(&problems(&root));
+    std::fs::write(
+        &tools,
+        format!("schema-version 1\nbase-url \"{OTHER}\"\nlibrary {{ components \".\" }}\n"),
+    )
+    .unwrap();
+    let named = unwrapped(&problems(&root));
+    let podman = root.join("components/stable/components/podman/component.kdl");
+    let listing = std::fs::read_to_string(&podman).unwrap();
+    std::fs::write(
+        &podman,
+        listing.replace("cuda.kit", &format!("cuda.kit library=\"{OTHER}\"")),
+    )
+    .unwrap();
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        bare.contains(
+            "add a `buildc.kdl` to `tools` that sets `base-url` and `library { components \".\" }`"
+        ),
+        "{bare}"
+    );
+    assert!(
+        nameless.contains("set `base-url` in the `buildc.kdl` of `tools`"),
+        "{nameless}"
+    );
+    assert!(
+        named.contains(&format!("add `library=\"{OTHER}\"`")),
+        "{named}"
+    );
+    assert_eq!(found, "");
+}
+
+#[test]
+fn a_local_checkout_stands_in_for_the_library_that_its_base_url_names() {
+    let root = with_libraries(
+        "library-checkout",
+        &two_libraries(""),
+        &format!("{BASE}    podman library=\"tools\"\n"),
+        &[
+            (
+                "tools/podman",
+                &format!("description \"Podman\"\ntargets \"fedora\"\ncuda library=\"{OTHER}\"\n"),
+            ),
+            (
+                "stable/components/cuda",
+                "description \"CUDA from the checkout\"\ntargets \"fedora\"\n",
+            ),
+        ],
+    );
+    std::fs::write(
+        root.join("components/stable/buildc.kdl"),
+        format!("schema-version 1\nbase-url \"{OTHER}\"\n"),
+    )
+    .expect("the test repository is writable");
     let found = problems(&root);
     let why = why_of(&root, "cuda");
     let _ = std::fs::remove_dir_all(root);
     assert_eq!(found, "");
-    assert!(why.contains("CUDA from here"), "{why}");
+    assert!(why.contains("CUDA from the checkout"), "{why}");
+}
+
+#[test]
+fn a_listing_nearer_the_build_replaces_a_component_that_a_library_lists() {
+    let pin = "a".repeat(40);
+    let root = library_across(
+        "library-replaced",
+        "",
+        "    podman library=\"stable\"\n    tools { shell }\n",
+        &format!("tools.shell pin=\"{pin}\""),
+    );
+    let unlisted = unwrapped(&problems(&root));
+    let dir = root.join("components/tools/shell");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("component.kdl"),
+        "schema-version 1\ndescription \"Shell from here\"\ntargets \"fedora\"\n",
+    )
+    .unwrap();
+    let found = problems(&root);
+    let why = why_of(&root, "tools/shell");
+    std::fs::write(
+        root.join("components/checked.kdl"),
+        format!("schema-version 1\n{BASE}    podman library=\"stable\"\n"),
+    )
+    .unwrap();
+    let bare = why_of(&root, "tools/shell");
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        unlisted
+            .contains("lists `tools/shell`. The path is in `stable` and not in this repository"),
+        "{unlisted}"
+    );
+    assert_eq!(found, "");
+    assert!(why.contains("Shell from here"), "{why}");
+    assert!(bare.contains("Shell from stable"), "{bare}");
+}
+
+fn shared_by_two(name: &str, image: &str, components: &[(&str, &str)]) -> PathBuf {
+    let root = with_libraries(
+        name,
+        "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries default=\"here\" {\n    local {\n        here { source \".\" }\n        one { source \"one\" }\n        two { source \"two\" }\n    }\n}\n",
+        &format!("{BASE}{image}"),
+        &[],
+    );
+    for (path, listing) in components {
+        let dir = root.join(path);
+        std::fs::create_dir_all(&dir).expect("the test repository is writable");
+        std::fs::write(
+            dir.join("component.kdl"),
+            format!("schema-version 1\ndescription \"{path}\"\ntargets \"fedora\"\n{listing}\n"),
+        )
+        .expect("the test repository is writable");
+    }
+    root
+}
+
+#[test]
+fn the_order_of_the_listings_does_not_choose_the_library() {
+    let listed = |name: &str, image: &str| {
+        let root = shared_by_two(
+            name,
+            image,
+            &[
+                ("one/shared", ""),
+                ("two/shared", ""),
+                ("one/far", "shared"),
+                ("one/near", "far\nshared library=\"two\""),
+                ("one/beside", "shared library=\"two\""),
+            ],
+        );
+        let said = (unwrapped(&problems(&root)), why_of(&root, "shared"));
+        let _ = std::fs::remove_dir_all(root);
+        said
+    };
+    for (name, image) in [
+        (
+            "library-far-first",
+            "    far library=\"one\"\n    near library=\"one\"\n",
+        ),
+        (
+            "library-near-first",
+            "    near library=\"one\"\n    far library=\"one\"\n",
+        ),
+    ] {
+        let (found, why) = listed(name, image);
+        assert_eq!(found, "", "{name}");
+        assert!(why.contains("two/shared"), "{name}: {why}");
+    }
+    let (found, _) = listed(
+        "library-siblings",
+        "    far library=\"one\"\n    beside library=\"one\"\n",
+    );
+    assert!(
+        found.contains("`beside` reads `shared` from `two` and `far` reads it from `one`"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_group_in_the_library_of_the_file_holds_its_children_when_another_library_holds_a_component_there(
+) {
+    let root = shared_by_two(
+        "library-group",
+        "    kit {\n        extra\n    }\n",
+        &[("components/kit/extra", ""), ("one/kit", "")],
+    );
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+}
+
+#[test]
+fn a_library_can_name_itself() {
+    let root = shared_by_two(
+        "library-itself",
+        "    far library=\"one\"\n",
+        &[
+            ("one/components/far", "shared library=\"me\""),
+            ("one/components/shared", ""),
+            ("two/shared", ""),
+        ],
+    );
+    std::fs::write(
+        root.join("one/buildc.kdl"),
+        "schema-version 1\nlibraries { local { me { source \".\" } } }\n",
+    )
+    .expect("the test repository is writable");
+    let (found, why) = (problems(&root), why_of(&root, "shared"));
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+    assert!(why.contains("one/components/shared"), "{why}");
+}
+
+#[test]
+fn a_named_library_is_read_from_its_root_and_not_below_the_listing_component() {
+    let root = shared_by_two(
+        "library-root",
+        "    far library=\"one\"\n",
+        &[
+            ("one/far", "inner library=\"two\""),
+            ("one/far/inner", ""),
+            ("two/inner", ""),
+        ],
+    );
+    let (found, why) = (problems(&root), why_of(&root, "inner"));
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+    assert!(why.contains("two/inner"), "{why}");
+}
+
+#[test]
+fn a_replaced_component_chooses_no_library_for_another_path() {
+    let root = shared_by_two(
+        "library-choice-dropped",
+        "    far library=\"one\"\n    lister library=\"one\"\n    replacer library=\"one\"\n",
+        &[
+            ("one/shared", ""),
+            ("two/shared", ""),
+            ("one/far", "shared"),
+            ("one/lister", "group"),
+            ("one/group", "chooser"),
+            ("one/chooser", "far\nshared library=\"two\""),
+            ("two/group", ""),
+            ("one/replacer", "lister\ngroup library=\"two\""),
+        ],
+    );
+    let found = problems(&root);
+    let (shared, group) = (why_of(&root, "shared"), why_of(&root, "group"));
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+    assert!(group.contains("two/group"), "{group}");
+    assert!(shared.contains("one/shared"), "{shared}");
+}
+
+#[test]
+fn a_component_from_the_chosen_library_can_choose_the_library_of_another_path() {
+    let root = shared_by_two(
+        "library-choice-follows",
+        "    start library=\"one\"\n    far library=\"one\"\n    near library=\"one\"\n",
+        &[
+            ("one/start", "first"),
+            ("one/far", "second"),
+            ("one/near", "start\nfirst library=\"two\""),
+            ("one/first", "far\nsecond"),
+            ("two/first", "far library=\"one\"\nsecond"),
+            ("one/second", ""),
+            ("two/second", ""),
+        ],
+    );
+    let found = problems(&root);
+    let (first, second) = (why_of(&root, "first"), why_of(&root, "second"));
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+    assert!(first.contains("two/first"), "{first}");
+    assert!(second.contains("two/second"), "{second}");
 }
 
 #[test]
@@ -5896,7 +6519,7 @@ fn a_remote_base_component_is_locked_at_its_commit() {
 
 #[test]
 fn a_locked_component_keeps_its_commit_until_update_moves_it() {
-    let root = remote_repo("lock-moves", "    podman\n", &[]);
+    let root = remote_repo("lock-moves", "    podman library=\"stable\"\n", &[]);
     let first = remote_at(&root, "v1", 'a');
     assert!(lock(&root));
     assert!(!lock(&root));
@@ -5919,7 +6542,11 @@ fn a_locked_component_keeps_its_commit_until_update_moves_it() {
 
 #[test]
 fn update_component_moves_that_path_alone() {
-    let root = remote_repo("update-one-component", "    podman\n    kit.podman\n", &[]);
+    let root = remote_repo(
+        "update-one-component",
+        "    podman library=\"stable\"\n    kit.podman library=\"stable\"\n",
+        &[],
+    );
     let first = remote_at(&root, "v1", 'a');
     assert!(lock(&root));
     let second = remote_at(&root, "v1", 'b');
@@ -5944,7 +6571,11 @@ fn update_component_moves_that_path_alone() {
 
 #[test]
 fn update_component_refuses_a_path_that_no_build_reads_from_a_remote_library() {
-    let root = remote_repo("update-unread-component", "    podman\n", &[]);
+    let root = remote_repo(
+        "update-unread-component",
+        "    podman library=\"stable\"\n",
+        &[],
+    );
     remote_at(&root, "v1", 'a');
     let refused = update_asking(
         &root,
@@ -5964,7 +6595,11 @@ fn update_component_refuses_a_path_that_no_build_reads_from_a_remote_library() {
 
 #[test]
 fn the_update_menu_moves_the_component_that_the_user_picks() {
-    let root = remote_repo("update-menu-component", "    podman\n", &[]);
+    let root = remote_repo(
+        "update-menu-component",
+        "    podman library=\"stable\"\n",
+        &[],
+    );
     remote_at(&root, "v1", 'a');
     assert!(lock(&root));
     let second = remote_at(&root, "v1", 'b');
@@ -5979,7 +6614,7 @@ fn the_update_menu_moves_the_component_that_the_user_picks() {
 
 #[test]
 fn cancelling_the_update_menu_moves_nothing() {
-    let root = remote_repo("update-menu-cancel", "    podman\n", &[]);
+    let root = remote_repo("update-menu-cancel", "    podman library=\"stable\"\n", &[]);
     let first = remote_at(&root, "v1", 'a');
     assert!(lock(&root));
     remote_at(&root, "v1", 'b');
@@ -5994,7 +6629,7 @@ fn cancelling_the_update_menu_moves_nothing() {
 
 #[test]
 fn update_without_a_form_or_a_terminal_names_its_forms() {
-    let root = remote_repo("update-bare", "    podman\n", &[]);
+    let root = remote_repo("update-bare", "    podman library=\"stable\"\n", &[]);
     let refused = update_asking(
         &root,
         buildc::command::Verb::Update,
@@ -6011,7 +6646,7 @@ fn update_without_a_form_or_a_terminal_names_its_forms() {
 
 #[test]
 fn update_buildc_refuses_a_word_after_it() {
-    let root = remote_repo("update-buildc-word", "    podman\n", &[]);
+    let root = remote_repo("update-buildc-word", "    podman library=\"stable\"\n", &[]);
     let refused = update_asking(
         &root,
         buildc::command::Verb::UpdateBuildc,
@@ -6028,7 +6663,7 @@ fn generate_keeps_a_pinned_component_at_its_pin() {
     let pin = "c".repeat(40);
     let root = remote_repo(
         "lock-fetch-pinned",
-        &format!("    podman pin=\"{pin}\"\n"),
+        &format!("    podman library=\"stable\" pin=\"{pin}\"\n"),
         &[],
     );
     remote_at(&root, &pin, 'c');
@@ -6051,7 +6686,7 @@ fn generate_keeps_a_pinned_component_at_its_pin() {
 
 #[test]
 fn a_cached_component_that_differs_from_its_lock_is_refused() {
-    let root = remote_repo("lock-mismatch", "    podman\n", &[]);
+    let root = remote_repo("lock-mismatch", "    podman library=\"stable\"\n", &[]);
     let commit = remote_at(&root, "v1", 'a');
     lock(&root);
     let cache = buildc::collection::cache_path(&root, REMOTE, &commit).expect("the key hashes");
@@ -6068,7 +6703,11 @@ fn a_cached_component_that_differs_from_its_lock_is_refused() {
 #[test]
 fn a_pin_reads_its_own_commit_and_a_tag_reads_the_tag() {
     let pin = "c".repeat(40);
-    let root = remote_repo("lock-pins", &format!("    podman pin=\"{pin}\"\n"), &[]);
+    let root = remote_repo(
+        "lock-pins",
+        &format!("    podman library=\"stable\" pin=\"{pin}\"\n"),
+        &[],
+    );
     remote_at(&root, "v1", 'a');
     remote_at(&root, &pin, 'c');
     lock(&root);
@@ -6076,7 +6715,7 @@ fn a_pin_reads_its_own_commit_and_a_tag_reads_the_tag() {
     let held = locked_commit(&root);
     std::fs::write(
         root.join("components/checked.kdl"),
-        format!("schema-version 1\n{BASE}    podman pin=\"v2\"\n"),
+        format!("schema-version 1\n{BASE}    podman library=\"stable\" pin=\"v2\"\n"),
     )
     .expect("the test repository is writable");
     remote_at(&root, "refs/tags/v2", 'd');
@@ -6119,6 +6758,68 @@ fn podman_commit(upstream: &std::path::Path, mark: &str) {
     git(upstream, &["commit", "--quiet", "-m", mark]);
 }
 
+fn git_library(name: &str, tree: &str) -> (PathBuf, PathBuf) {
+    let root = with_libraries(name, "", &format!("{BASE}{tree}"), &[]);
+    let upstream = root.join("upstream");
+    std::fs::create_dir_all(upstream.join("components/podman"))
+        .expect("the test repository is writable");
+    std::fs::write(
+        upstream.join("buildc.kdl"),
+        "schema-version 1\nname \"Upstream\"\n",
+    )
+    .expect("the test repository is writable");
+    git(&upstream, &["init", "--quiet", "--initial-branch=main"]);
+    podman_commit(&upstream, "a");
+    std::fs::write(
+        root.join("buildc.kdl"),
+        "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    local {\n        local-library { source \".\" }\n    }\n    remote {\n        stable { source \"upstream\"; version \"main\" }\n    }\n}\n",
+    )
+    .expect("the test repository is writable");
+    (root, upstream)
+}
+
+fn upstream_component(upstream: &std::path::Path, name: &str) {
+    let dir = upstream.join("components").join(name);
+    std::fs::create_dir_all(&dir).expect("the test repository is writable");
+    std::fs::write(
+        dir.join("component.kdl"),
+        format!("schema-version 1\ndescription \"Added {name}\"\ntargets \"fedora\"\n"),
+    )
+    .expect("the test repository is writable");
+    git(upstream, &["add", "."]);
+    git(upstream, &["commit", "--quiet", "-m", name]);
+}
+
+fn enable_upstream_disk(root: &std::path::Path, upstream: &std::path::Path) {
+    std::fs::create_dir_all(upstream.join("plugins/disk"))
+        .expect("the test repository is writable");
+    std::fs::write(
+        upstream.join("plugins/disk/plugin.kdl"),
+        "schema-version 1\ndescription \"Disk\"\nversion \"0.1.0\"\nlicence \"MIT\"\n",
+    )
+    .expect("the test repository is writable");
+    git(upstream, &["add", "."]);
+    git(upstream, &["commit", "--quiet", "-m", "disk"]);
+    let manifest = std::fs::read_to_string(root.join("buildc.kdl")).expect("the manifest exists");
+    std::fs::write(
+        root.join("buildc.kdl"),
+        format!("{manifest}plugins {{\n    disk library=\"stable\"\n}}\n"),
+    )
+    .expect("the test repository is writable");
+}
+
+fn list_components(root: &std::path::Path, tree: &str) {
+    std::fs::write(
+        root.join("components/checked.kdl"),
+        format!("schema-version 1\n{BASE}{tree}"),
+    )
+    .expect("the test repository is writable");
+}
+
+fn forget_cache(root: &std::path::Path) {
+    std::fs::remove_dir_all(root.join(buildc::layout::SOURCES_CACHE)).expect("the cache exists");
+}
+
 fn forget_refreshes(root: &std::path::Path) {
     for marker in
         std::fs::read_dir(root.join(buildc::layout::SOURCES_CACHE)).expect("the cache exists")
@@ -6132,27 +6833,7 @@ fn forget_refreshes(root: &std::path::Path) {
 
 #[test]
 fn update_reads_the_branch_of_a_library_again_and_moves_an_unpinned_component() {
-    let root = with_libraries(
-        "lock-branch-remote",
-        "",
-        &format!("{BASE}    podman\n"),
-        &[],
-    );
-    let upstream = root.join("upstream");
-    std::fs::create_dir_all(upstream.join("components/podman"))
-        .expect("the test repository is writable");
-    std::fs::write(
-        upstream.join("buildc.kdl"),
-        "schema-version 1\nname \"Upstream\"\n",
-    )
-    .expect("the test repository is writable");
-    git(&upstream, &["init", "--quiet", "--initial-branch=main"]);
-    podman_commit(&upstream, "a");
-    std::fs::write(
-        root.join("buildc.kdl"),
-        "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    local {\n        local-library { source \".\" }\n    }\n    remote {\n        stable { source \"upstream\"; version \"main\" }\n    }\n}\n",
-    )
-    .expect("the test repository is writable");
+    let (root, upstream) = git_library("lock-branch-remote", "    podman library=\"stable\"\n");
     generate(&root);
     podman_commit(&upstream, "b");
     forget_refreshes(&root);
@@ -6164,29 +6845,12 @@ fn update_reads_the_branch_of_a_library_again_and_moves_an_unpinned_component() 
 
 #[test]
 fn check_names_a_tag_pin_that_moved_and_leaves_it_out_of_the_version() {
-    let root = with_libraries(
-        "lock-tag-remote",
-        "",
-        &format!("{BASE}    podman pin=\"v2\"\n"),
-        &[],
-    );
-    let upstream = root.join("upstream");
-    std::fs::create_dir_all(upstream.join("components/podman"))
-        .expect("the test repository is writable");
-    std::fs::write(
-        upstream.join("buildc.kdl"),
-        "schema-version 1\nname \"Upstream\"\n",
-    )
-    .expect("the test repository is writable");
     // The upstream is a real Git repository. `moved` asks it where the branch and the tag point.
-    git(&upstream, &["init", "--quiet", "--initial-branch=main"]);
-    podman_commit(&upstream, "a");
+    let (root, upstream) = git_library(
+        "lock-tag-remote",
+        "    podman library=\"stable\" pin=\"v2\"\n",
+    );
     git(&upstream, &["tag", "v2"]);
-    std::fs::write(
-        root.join("buildc.kdl"),
-        "schema-version 1\nname \"Checked\"\nbuilds { checked }\nlibraries {\n    local {\n        local-library { source \".\" }\n    }\n    remote {\n        stable { source \"upstream\"; version \"main\" }\n    }\n}\n",
-    )
-    .expect("the test repository is writable");
     generate(&root);
     podman_commit(&upstream, "b");
     let version_moved = buildc::provenance::repo_lock::moved(
@@ -6215,8 +6879,231 @@ fn check_names_a_tag_pin_that_moved_and_leaves_it_out_of_the_version() {
 }
 
 #[test]
+fn a_new_clone_reads_a_library_at_the_commit_the_lock_records() {
+    let (root, upstream) = git_library("clone-locked", "    podman library=\"stable\"\n");
+    generate(&root);
+    podman_commit(&upstream, "b");
+    forget_cache(&root);
+    let found = problems(&root);
+    let read = why_of(&root, "podman");
+    forget_cache(&root);
+    let stale = buildc::run(Command::Verify, None, &root)
+        .problems
+        .issues
+        .plain();
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+    assert_eq!(stale, "");
+    assert!(read.contains("Podman a"), "{read}");
+}
+
+#[test]
+fn a_new_clone_reads_an_unlocked_component_at_the_commit_of_its_library() {
+    let (root, upstream) = git_library(
+        "clone-unlocked-component",
+        "    podman library=\"stable\"\n",
+    );
+    upstream_component(&upstream, "docker");
+    generate(&root);
+    forget_cache(&root);
+    list_components(
+        &root,
+        "    podman library=\"stable\"\n    docker library=\"stable\"\n",
+    );
+    let run = buildc::run(Command::Check, None, &root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(run.problems.issues.plain(), "");
+    assert!(
+        run.problems.unlocked[0].contains("does not record `docker`"),
+        "{:?}",
+        run.problems.unlocked
+    );
+}
+
+#[test]
+fn generate_in_a_new_clone_reads_the_library_version_after_a_check() {
+    let (root, upstream) = git_library("clone-generate", "    podman library=\"stable\"\n");
+    generate(&root);
+    upstream_component(&upstream, "docker");
+    forget_cache(&root);
+    let found = problems(&root);
+    list_components(
+        &root,
+        "    podman library=\"stable\"\n    docker library=\"stable\"\n",
+    );
+    generate(&root);
+    let read = why_of(&root, "docker");
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+    assert!(read.contains("Added docker"), "{read}");
+}
+
+#[test]
+fn a_component_that_only_its_locked_commit_holds_is_read_there() {
+    let (root, upstream) = git_library("clone-two-commits", "    podman library=\"stable\"\n");
+    generate(&root);
+    let cache = root.join(buildc::layout::SOURCES_CACHE);
+    let older = root.join("older-cache");
+    std::fs::rename(&cache, &older).expect("the cache exists");
+    upstream_component(&upstream, "docker");
+    list_components(
+        &root,
+        "    podman library=\"stable\"\n    docker library=\"stable\"\n",
+    );
+    generate(&root);
+    forget_cache(&root);
+    let new_clone = problems(&root);
+    forget_cache(&root);
+    std::fs::rename(&older, &cache).expect("the older cache exists");
+    let older_cache = problems(&root);
+    let read = why_of(&root, "docker");
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(new_clone, "");
+    assert_eq!(older_cache, "");
+    assert!(read.contains("Added docker"), "{read}");
+}
+
+#[test]
+fn update_refuses_a_locked_component_that_its_library_dropped() {
+    let (root, upstream) = git_library(
+        "clone-dropped",
+        "    podman library=\"stable\"\n    docker library=\"stable\"\n",
+    );
+    upstream_component(&upstream, "docker");
+    generate(&root);
+    git(&upstream, &["rm", "-r", "--quiet", "components/docker"]);
+    git(&upstream, &["commit", "--quiet", "-m", "drop"]);
+    forget_refreshes(&root);
+    let refused = update(&root, buildc::command::Verb::Update, &[], false).unwrap_err();
+    let read = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        refused.contains("reads `docker` from library `stable`"),
+        "{refused}"
+    );
+    assert_eq!(read, "");
+}
+
+#[test]
+fn a_library_that_cannot_be_fetched_is_the_one_problem_named() {
+    let (root, upstream) = git_library("clone-unreached", "    podman library=\"stable\"\n");
+    generate(&root);
+    forget_cache(&root);
+    std::fs::remove_dir_all(&upstream).expect("the upstream exists");
+    let run = buildc::run(Command::Check, None, &root);
+    let _ = std::fs::remove_dir_all(root);
+    let found = run.problems.issues.plain();
+    assert!(
+        found.contains("library `stable` cannot be fetched"),
+        "{found}"
+    );
+    assert!(!found.contains("no library holds"), "{found}");
+}
+
+#[test]
+fn a_new_clone_whose_lock_records_no_library_names_generate() {
+    let (root, _) = git_library("clone-unlocked", "    podman library=\"stable\"\n");
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        found.contains("`podman` from library `stable`, which has no"),
+        "{found}"
+    );
+    assert!(found.contains("`buildc generate`"), "{found}");
+}
+
+#[test]
+fn a_new_clone_reads_a_locked_plugin() {
+    let (root, upstream) = git_library("clone-plugin", "");
+    enable_upstream_disk(&root, &upstream);
+    generate(&root);
+    forget_cache(&root);
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+}
+
+#[test]
+fn a_plugin_that_only_its_locked_commit_holds_is_read_there() {
+    let (root, upstream) = git_library(
+        "clone-plugin-older-cache",
+        "    podman library=\"stable\"\n",
+    );
+    generate(&root);
+    let cache = root.join(buildc::layout::SOURCES_CACHE);
+    let older = root.join("older-cache");
+    std::fs::rename(&cache, &older).expect("the cache exists");
+    enable_upstream_disk(&root, &upstream);
+    generate(&root);
+    forget_cache(&root);
+    std::fs::rename(&older, &cache).expect("the older cache exists");
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+}
+
+#[test]
+fn a_library_that_names_another_repository_reads_it_at_its_locked_commit() {
+    let root = plugin_repo("clone-named-repository");
+    let commit = named_plugins_at(&root, 'a');
+    assert!(lock(&root));
+    let pointer = buildc::collection::cache_path(&root, PLUGINS, "v1").expect("the key hashes");
+    std::fs::remove_file(pointer.with_extension("commit")).expect("the pointer exists");
+    let found = problems(&root);
+    let held = buildc::provenance::repo_lock::Lock::read(&root)
+        .most_recorded_commit("stable", PLUGINS)
+        .map(str::to_string);
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(found, "");
+    assert_eq!(held, Some(commit));
+}
+
+#[test]
+fn a_component_that_another_build_locks_is_refused_when_the_cached_library_lacks_it() {
+    let root = remote_repo("clone-other-build", "    podman library=\"stable\"\n", &[]);
+    remote_at(&root, "v1", 'a');
+    std::fs::write(
+        root.join(buildc::provenance::repo_lock::FILE),
+        format!("build \"other\" {{\n    component \"docker\" library=\"stable\" source=\"{REMOTE}\" commit=\"{}\" content=\"sha256:0\"\n}}\n", "b".repeat(40)),
+    )
+    .expect("the test repository is writable");
+    list_components(
+        &root,
+        "    podman library=\"stable\"\n    docker library=\"stable\"\n",
+    );
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        found.contains("cached commit of library `stable` does not hold `docker`"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_component_that_neither_the_cache_nor_the_lock_holds_is_refused() {
+    let root = remote_repo("clone-unrecorded", "    podman library=\"stable\"\n", &[]);
+    remote_at(&root, "v1", 'a');
+    std::fs::write(
+        root.join(buildc::provenance::repo_lock::FILE),
+        format!("build \"other\" {{\n    component \"podman\" library=\"stable\" source=\"{REMOTE}\" commit=\"{}\" content=\"sha256:0\"\n}}\n", "b".repeat(40)),
+    )
+    .expect("the test repository is writable");
+    list_components(&root, "    docker library=\"stable\"\n");
+    let found = unwrapped(&problems(&root));
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        found.contains("reads `docker` from library `stable`, which does not hold it"),
+        "{found}"
+    );
+}
+
+#[test]
 fn a_locked_tag_pin_keeps_its_commit_until_update_moves_it() {
-    let root = remote_repo("lock-tag-moves", "    podman pin=\"v2\"\n", &[]);
+    let root = remote_repo(
+        "lock-tag-moves",
+        "    podman library=\"stable\" pin=\"v2\"\n",
+        &[],
+    );
     remote_at(&root, "v1", 'a');
     remote_at(&root, "refs/tags/v2", 'd');
     assert!(lock(&root));
@@ -6265,10 +7152,12 @@ fn a_pin_on_a_local_component_is_refused() {
 fn the_pin_nearer_the_build_wins_and_sibling_pins_are_refused() {
     let near = "c".repeat(40);
     let far = "d".repeat(40);
-    let apps = format!("description \"Apps\"\ntargets \"fedora\"\npodman pin=\"{far}\"\n");
+    let apps = format!(
+        "description \"Apps\"\ntargets \"fedora\"\npodman library=\"stable\" pin=\"{far}\"\n"
+    );
     let root = remote_repo(
         "lock-nearer-pin",
-        &format!("    apps\n    podman pin=\"{near}\"\n"),
+        &format!("    apps\n    podman library=\"stable\" pin=\"{near}\"\n"),
         &[("apps", &apps)],
     );
     remote_at(&root, "v1", 'a');
@@ -6281,7 +7170,9 @@ fn the_pin_nearer_the_build_wins_and_sibling_pins_are_refused() {
         format!("schema-version 1\n{BASE}    apps\n    tools\n"),
     )
     .expect("the test repository is writable");
-    let tools = format!("description \"Tools\"\ntargets \"fedora\"\npodman pin=\"{near}\"\n");
+    let tools = format!(
+        "description \"Tools\"\ntargets \"fedora\"\npodman library=\"stable\" pin=\"{near}\"\n"
+    );
     std::fs::create_dir_all(root.join("components/tools"))
         .expect("the test repository is writable");
     std::fs::write(root.join("components/tools/component.kdl"), tools)
@@ -6298,7 +7189,7 @@ fn the_pin_nearer_the_build_wins_and_sibling_pins_are_refused() {
 
 #[test]
 fn check_names_a_remote_component_the_lock_does_not_record() {
-    let root = remote_repo("lock-unlocked", "    podman\n", &[]);
+    let root = remote_repo("lock-unlocked", "    podman library=\"stable\"\n", &[]);
     remote_at(&root, "v1", 'a');
     let before = buildc::run(Command::Check, None, &root).problems.unlocked;
     lock(&root);
@@ -6314,7 +7205,7 @@ fn check_names_a_remote_component_the_lock_does_not_record() {
 
 #[test]
 fn check_names_a_remote_component_whose_content_cannot_be_hashed() {
-    let root = remote_repo("lock-unhashed", "    podman\n", &[]);
+    let root = remote_repo("lock-unhashed", "    podman library=\"stable\"\n", &[]);
     let commit = remote_at(&root, "v1", 'a');
     let cache = buildc::collection::cache_path(&root, REMOTE, &commit).expect("the key hashes");
     std::os::unix::fs::symlink("/nonexistent", cache.join("components/podman/dangling"))
@@ -6330,7 +7221,7 @@ fn check_names_a_remote_component_whose_content_cannot_be_hashed() {
 }
 
 #[test]
-fn a_rooted_reference_inside_a_library_reads_the_default_library() {
+fn a_bare_name_in_a_library_reads_that_library_and_not_the_default() {
     let root = with_libraries(
         "library-referrer",
         &two_libraries(" default=\"stable\""),
@@ -6354,8 +7245,8 @@ fn a_rooted_reference_inside_a_library_reads_the_default_library() {
     let why = why_of(&root, "cuda");
     let _ = std::fs::remove_dir_all(root);
     assert_eq!(found, "");
-    assert!(why.contains("CUDA from stable"), "{why}");
-    assert!(!why.contains("CUDA from tools"), "{why}");
+    assert!(why.contains("CUDA from tools"), "{why}");
+    assert!(!why.contains("CUDA from stable"), "{why}");
 }
 
 #[test]
@@ -6363,7 +7254,7 @@ fn a_seed_names_a_base_from_its_library() {
     let root = with_libraries(
         "library-seed-base",
         "schema-version 1\nname \"Checked\"\nbuilds { checked }\nseed \"checked\" collection=\"buildc-org\"\nlibraries default=\"buildc-org\" {\n    local {\n        buildc-org { source \".\" }\n        upstream { source \"components/upstream\" }\n    }\n}\n",
-        "fedora; tool\n",
+        "fedora library=\"upstream\"; tool library=\"upstream\"\n",
         &[
             (
                 "upstream/fedora",
@@ -6401,7 +7292,7 @@ fn a_library_component_runs_its_finalize_hook() {
     let root = with_libraries(
         "library-finalize",
         &tools_repo(),
-        &format!("{BASE}    podman\n"),
+        &format!("{BASE}    podman library=\"tools\"\n"),
         &[(
             "tools/podman",
             "description \"Podman\"\ntargets \"fedora\"\n",
@@ -6442,7 +7333,7 @@ fn a_root_image_file_reads_its_bare_children_from_the_library_root() {
     let root = with_libraries(
         "root-image-file",
         &repo,
-        &format!("{BASE}podman\n"),
+        &format!("{BASE}podman library=\"tools\"\n"),
         &[(
             "tools/podman",
             "description \"Podman from tools\"\ntargets \"fedora\"\n",
@@ -6551,23 +7442,24 @@ fn copied_for(
 
 #[test]
 fn a_copied_component_records_its_commit_and_the_build_reads_the_copy() {
-    let root = remote_repo("copy-plain", "    podman\n", &[]);
+    let root = remote_repo("copy-plain", "    podman library=\"stable\"\n", &[]);
     let commit = remote_at(&root, "v1", 'a');
     let shown = copied(&root, &["stable/podman"], None).expect("the copy is made");
     let again = copied(&root, &["stable/podman"], None).expect_err("the path is taken");
     let found = problems(&root);
     let why = why_of(&root, "podman");
+    let image = std::fs::read_to_string(root.join("components/checked.kdl")).unwrap();
     let recorded = buildc::provenance::origins::read(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(
         shown.contains("stable/podman > ./components/podman\n"),
         "{shown}"
     );
-    assert!(!shown.contains("references to update"), "{shown}");
     assert!(
         again.starts_with("`components/podman` already exists"),
         "{again}"
     );
+    assert!(image.contains("    podman\n"), "{image}");
     assert_eq!(found, "");
     assert!(why.contains("Podman a"), "{why}");
     assert!(!why.contains("read from library"), "{why}");
@@ -6581,7 +7473,7 @@ fn a_copy_into_a_local_library_records_an_origin_that_why_and_check_read() {
     let root = with_libraries(
         "copy-into-mine",
         &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries default=\"mine\" {{\n    local {{\n        mine {{ source \"mine\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\n"),
-        &format!("{BASE}    podman\n"),
+        &format!("{BASE}    podman library=\"stable\"\n"),
         &[],
     );
     std::fs::create_dir_all(root.join("mine")).expect("the test repository is writable");
@@ -6653,7 +7545,7 @@ fn a_pinned_reference_is_copied_at_its_pin_and_loses_its_library_and_pin() {
 fn a_library_from_an_enclosing_node_is_refused_and_nothing_is_copied() {
     let root = remote_repo(
         "copy-enclosed",
-        "    kit library=\"stable\" {\n        podman\n    }\n",
+        "    kit library=\"stable\" {\n        podman library=\"stable\"\n    }\n",
         &[],
     );
     remote_at(&root, "v1", 'a');
@@ -6671,7 +7563,7 @@ fn a_library_from_an_enclosing_node_is_refused_and_nothing_is_copied() {
 
 #[test]
 fn a_copy_brings_its_nested_components_and_refuses_an_inline_one_alone() {
-    let root = remote_repo("copy-nested", "    podman\n", &[]);
+    let root = remote_repo("copy-nested", "    podman library=\"stable\"\n", &[]);
     let commit = remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &commit).unwrap();
     std::fs::write(
@@ -6705,8 +7597,11 @@ fn a_copy_brings_its_nested_components_and_refuses_an_inline_one_alone() {
 fn a_path_that_a_remote_component_also_lists_is_refused() {
     let root = remote_repo(
         "copy-two-libraries",
-        "    podman library=\"stable\"\n    runner\n",
-        &[],
+        "    apps\n    runner library=\"stable\"\n",
+        &[(
+            "apps",
+            "description \"Apps\"\ntargets \"fedora\"\npodman library=\"stable\"\n",
+        )],
     );
     let commit = remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &commit).unwrap();
@@ -6718,7 +7613,7 @@ fn a_path_that_a_remote_component_also_lists_is_refused() {
     .unwrap();
     let refused = copied(&root, &["stable/podman"], None).expect_err("the copy is refused");
     let shown = copied(&root, &["stable/podman", "stable/runner"], None).expect("both are copied");
-    let image = std::fs::read_to_string(root.join("components/checked.kdl")).unwrap();
+    let image = std::fs::read_to_string(root.join("components/apps/component.kdl")).unwrap();
     let found = problems(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(
@@ -6729,13 +7624,39 @@ fn a_path_that_a_remote_component_also_lists_is_refused() {
         shown.contains("stable/runner > ./components/runner\n"),
         "{shown}"
     );
-    assert!(image.contains("    podman\n"), "{image}");
+    assert!(image.contains("\npodman\n"), "{image}");
     assert_eq!(found, "");
 }
 
 #[test]
+fn a_copy_replaces_a_component_that_a_remote_component_lists_when_a_nearer_file_lists_it() {
+    let root = remote_repo(
+        "copy-nearer",
+        "    apps\n",
+        &[(
+            "apps",
+            "description \"Apps\"\ntargets \"fedora\"\npodman library=\"stable\"\nrunner library=\"stable\"\n",
+        )],
+    );
+    let commit = remote_at(&root, "v1", 'a');
+    let cache = buildc::collection::seed(&root, REMOTE, "v1", &commit).unwrap();
+    std::fs::create_dir_all(cache.join("components/runner")).unwrap();
+    std::fs::write(
+        cache.join("components/runner/component.kdl"),
+        "schema-version 1\ndescription \"Runner\"\ntargets \"fedora\"\npodman\n",
+    )
+    .unwrap();
+    let copied = copied(&root, &["stable/podman"], None);
+    let (found, why) = (problems(&root), why_of(&root, "podman"));
+    let _ = std::fs::remove_dir_all(root);
+    copied.expect("the copy is made");
+    assert_eq!(found, "");
+    assert!(!why.contains("read from library"), "{why}");
+}
+
+#[test]
 fn a_build_copies_every_remote_component_it_reads_and_no_path_needs_a_choice() {
-    let root = remote_repo("copy-build", "    podman\n", &[]);
+    let root = remote_repo("copy-build", "    podman library=\"stable\"\n", &[]);
     let commit = remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &commit).unwrap();
     std::fs::write(
@@ -6752,14 +7673,14 @@ fn a_build_copies_every_remote_component_it_reads_and_no_path_needs_a_choice() {
     assert!(unnamed.contains("no build `other`"), "{unnamed}");
     assert_eq!(
         shown,
-        "Components to be copied:\nstable/podman > ./components/podman\n\n"
+        "Components to be copied:\nstable/podman > ./components/podman\nComponent references to update:\ncomponents/checked.kdl\n\n"
     );
     assert_eq!(found, "");
 }
 
 #[test]
 fn two_builds_at_different_commits_need_the_build_named() {
-    let root = remote_repo("copy-two-builds", "    podman\n", &[]);
+    let root = remote_repo("copy-two-builds", "    podman library=\"stable\"\n", &[]);
     std::fs::write(
         root.join("buildc.kdl"),
         format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked; other }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\n"),
@@ -6767,7 +7688,7 @@ fn two_builds_at_different_commits_need_the_build_named() {
     .unwrap();
     std::fs::write(
         root.join("components/other.kdl"),
-        format!("schema-version 1\n{BASE}    podman pin=\"v2\"\n"),
+        format!("schema-version 1\n{BASE}    podman library=\"stable\" pin=\"v2\"\n"),
     )
     .unwrap();
     remote_at(&root, "v1", 'a');
@@ -6829,7 +7750,7 @@ fn a_copy_that_leaves_a_build_unloadable_is_undone() {
 
 #[test]
 fn a_component_that_links_outside_its_library_is_not_copied() {
-    let root = remote_repo("copy-linked-out", "    podman\n", &[]);
+    let root = remote_repo("copy-linked-out", "    podman library=\"stable\"\n", &[]);
     let commit = remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &commit).unwrap();
     let outside = root.join("outside");
@@ -6850,7 +7771,7 @@ fn a_component_that_links_outside_its_library_is_not_copied() {
 
 // A link at a component's overlay or at any of its folders would bring host files into the image.
 fn linked_check(name: &str, link: &str) -> String {
-    let root = remote_repo(name, "    podman\n", &[]);
+    let root = remote_repo(name, "    podman library=\"stable\"\n", &[]);
     remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &"a".repeat(40))
         .expect("the source key is computed");
@@ -6880,7 +7801,11 @@ fn a_component_whose_family_folder_links_outside_its_library_is_refused() {
 
 #[test]
 fn a_component_that_links_through_its_own_library_is_refused() {
-    let root = remote_repo("check-linked-within", "    podman\n", &[]);
+    let root = remote_repo(
+        "check-linked-within",
+        "    podman library=\"stable\"\n",
+        &[],
+    );
     remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &"a".repeat(40)).unwrap();
     let shared = cache.join("shared");
@@ -6895,7 +7820,7 @@ fn a_component_that_links_through_its_own_library_is_refused() {
 
 #[test]
 fn a_link_inside_an_overlay_reaches_the_image_unrefused() {
-    let root = remote_repo("check-overlay-link", "    podman\n", &[]);
+    let root = remote_repo("check-overlay-link", "    podman library=\"stable\"\n", &[]);
     remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &"a".repeat(40)).unwrap();
     let systemd = cache.join("components/podman/files/etc/systemd/system");
@@ -6909,7 +7834,11 @@ fn a_link_inside_an_overlay_reaches_the_image_unrefused() {
 
 #[test]
 fn a_link_inside_a_manifestless_child_overlay_is_unrefused() {
-    let root = remote_repo("check-child-overlay-link", "    podman\n", &[]);
+    let root = remote_repo(
+        "check-child-overlay-link",
+        "    podman library=\"stable\"\n",
+        &[],
+    );
     remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &"a".repeat(40)).unwrap();
     let systemd = cache.join("components/podman/extra/files/etc/systemd/system");
@@ -6922,7 +7851,7 @@ fn a_link_inside_a_manifestless_child_overlay_is_unrefused() {
 
 // The build resolves each collected name below the component folder. A climb leaves the component.
 fn podman_declares(name: &str, line: &str, link: Option<&str>) -> String {
-    let root = remote_repo(name, "    podman\n", &[]);
+    let root = remote_repo(name, "    podman library=\"stable\"\n", &[]);
     remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &"a".repeat(40))
         .expect("the source key is computed");
@@ -6999,7 +7928,7 @@ fn a_helper_reached_through_a_link_is_refused() {
 
 #[test]
 fn a_file_component_that_links_outside_its_library_is_refused() {
-    let root = remote_repo("check-linked-file", "    podman\n", &[]);
+    let root = remote_repo("check-linked-file", "    podman library=\"stable\"\n", &[]);
     remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &"a".repeat(40)).unwrap();
     let outside = root.join("outside");
@@ -7026,7 +7955,7 @@ fn a_file_component_that_links_outside_its_library_is_refused() {
 
 #[test]
 fn a_link_to_a_shared_folder_of_its_library_is_refused() {
-    let root = remote_repo("check-shared-link", "    podman\n", &[]);
+    let root = remote_repo("check-shared-link", "    podman library=\"stable\"\n", &[]);
     remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &"a".repeat(40)).unwrap();
     // A component holds its own files. A shared folder outside it cannot change them.
@@ -7045,7 +7974,7 @@ fn a_link_to_a_shared_folder_of_its_library_is_refused() {
 
 #[test]
 fn a_link_that_leads_back_into_its_component_is_refused() {
-    let root = remote_repo("check-looping-link", "    podman\n", &[]);
+    let root = remote_repo("check-looping-link", "    podman library=\"stable\"\n", &[]);
     remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &"a".repeat(40)).unwrap();
     std::os::unix::fs::symlink(".", cache.join("components/podman/again")).unwrap();
@@ -7059,7 +7988,7 @@ fn a_link_that_leads_back_into_its_component_is_refused() {
 
 #[test]
 fn a_link_inside_its_own_component_is_followed_and_unrefused() {
-    let root = remote_repo("check-own-link", "    podman\n", &[]);
+    let root = remote_repo("check-own-link", "    podman library=\"stable\"\n", &[]);
     remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &"a".repeat(40)).unwrap();
     let podman = cache.join("components/podman");
@@ -7078,7 +8007,7 @@ fn a_link_inside_its_own_component_is_followed_and_unrefused() {
 
 #[test]
 fn a_link_into_a_component_it_holds_is_refused() {
-    let root = remote_repo("check-child-link", "    podman\n", &[]);
+    let root = remote_repo("check-child-link", "    podman library=\"stable\"\n", &[]);
     remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &"a".repeat(40)).unwrap();
     let podman = cache.join("components/podman");
@@ -7096,7 +8025,7 @@ fn a_link_into_a_component_it_holds_is_refused() {
 
 #[test]
 fn a_component_folder_that_aliases_another_component_is_refused() {
-    let root = remote_repo("check-aliased", "    podman\n", &[]);
+    let root = remote_repo("check-aliased", "    podman library=\"stable\"\n", &[]);
     remote_at(&root, "v1", 'a');
     let cache = buildc::collection::seed(&root, REMOTE, "v1", &"a".repeat(40)).unwrap();
     let components = cache.join("components");

@@ -667,6 +667,7 @@ fn a_repository_holding_its_components_reads_no_library_cache() {
     for held in ["base-image", "fedora-family"] {
         copy(&upstream.join(held), &root.join("components").join(held));
     }
+    crate::harness::relist(&root, " library=\"buildc\"", "");
     let run = || {
         (
             buildc::run(Command::Check, None, &root)

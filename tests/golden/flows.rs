@@ -228,6 +228,7 @@ impl Flow {
             ],
         ));
         std::fs::write(root.join("buildc.kdl"), repo).unwrap();
+        crate::harness::relist(&root, " library=\"buildc\"", " library=\"upstream\"");
         root
     }
 
@@ -248,6 +249,7 @@ impl Flow {
         for held in ["base-image/fedora", "fedora-family"] {
             copy(&upstream.join(held), &root.join("components").join(held));
         }
+        crate::harness::relist(&root, " library=\"buildc\"", "");
         root
     }
 
@@ -993,7 +995,7 @@ fn setup_set_conforms_pinned(flow: &Flow) {
     let image = std::fs::read_to_string(pinned.join("example.kdl")).unwrap();
     let pin = crate::harness::LIBRARY_COMMIT;
     assert!(
-        image.contains(&format!("\nsshd pin=\"{pin}\"\n")),
+        image.contains(&format!("\nsshd library=\"buildc\" pin=\"{pin}\"\n")),
         "{image}"
     );
     flow.buildc(&pinned, &["--no-tui", "--root", ".", "check"]);
@@ -1201,7 +1203,7 @@ fn setup_add_component_requires(flow: &Flow) {
     );
     let image = std::fs::read_to_string(requires.join("example.kdl")).unwrap();
     assert!(
-        image.contains("\nflatpak\nbrowser library=\"community\"\n"),
+        image.contains("\nflatpak library=\"upstream\"\nbrowser library=\"community\"\n"),
         "{image}"
     );
     assert!(!requires.join("components/flatpak").exists());
@@ -1691,7 +1693,7 @@ fn setup_add_component_pin(flow: &Flow) {
     );
     let image = std::fs::read_to_string(root.join("example.kdl")).unwrap();
     assert!(
-        image.contains(&format!("\nflatpak pin=\"{pin}\"\n")),
+        image.contains(&format!("\nflatpak library=\"buildc\" pin=\"{pin}\"\n")),
         "{image}"
     );
     flow.buildc(&root, &["--no-tui", "--root", ".", "check"]);
@@ -1725,7 +1727,7 @@ fn setup_add_component_nested(flow: &Flow) {
     );
     let image = std::fs::read_to_string(nested.join("example.kdl")).unwrap();
     assert!(
-        image.contains("\nhardening {\n    coredumps\n}\n"),
+        image.contains("\nhardening {\n    coredumps library=\"grouped\"\n}\n"),
         "{image}"
     );
     flow.buildc(&nested, &["--no-tui", "--root", ".", "check"]);

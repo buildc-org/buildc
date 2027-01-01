@@ -103,7 +103,7 @@ pub(crate) const LOCK_FILE: Node = Node::new("buildc.lock.kdl",
     .about("`buildc update` moves each unpinned remote component to the commit of its library \
         `version` and records the commit. `buildc generate` records an entry that is missing and \
         moves no entry. Every other command reads a remote component at the commit its entry \
-        records.")
+        records. If the cache lacks that commit, as in a new clone, then the command fetches it.")
     .children(&[BUILD, PLUGIN], Say::new("unknown node `{}` in the lock", "not part of the schema",
         "the lock holds one `build` block for each build and one `plugin` entry for each remote plugin"))
     .notes(&[
@@ -271,6 +271,40 @@ impl Lock {
             .get(build)?
             .iter()
             .find(|held| held.library == library && held.path == path && held.pin.as_deref() == pin)
+    }
+
+    pub fn most_recorded_commit(&self, library: &str, source: &str) -> Option<&str> {
+        let components = self
+            .components()
+            .filter(|held| held.library == library && held.source == source)
+            .map(|held| held.commit.as_str());
+        let plugins = self
+            .plugins
+            .iter()
+            .filter(|held| held.library.as_deref() == Some(library))
+            .filter_map(|held| held.remote.as_ref())
+            .filter(|remote| remote.source == source)
+            .map(|remote| remote.commit.as_str());
+        let mut entries: BTreeMap<&str, usize> = BTreeMap::new();
+        for commit in components.chain(plugins) {
+            *entries.entry(commit).or_default() += 1;
+        }
+        entries
+            .into_iter()
+            .max_by_key(|(_, count)| *count)
+            .map(|(commit, _)| commit)
+    }
+
+    pub fn names_library(&self, library: &str) -> bool {
+        self.components().any(|held| held.library == library)
+            || self
+                .plugins
+                .iter()
+                .any(|held| held.library.as_deref() == Some(library))
+    }
+
+    pub fn components(&self) -> impl Iterator<Item = &Locked> {
+        self.builds.values().flatten()
     }
 
     pub fn render(&self) -> String {
@@ -824,6 +858,55 @@ mod tests {
         assert!(!root.join(FILE).exists());
         assert_eq!(Lock::default().write(&root), Ok(false));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_most_recorded_commit_counts_one_library_at_one_source() {
+        let at = |library: &str, source: &str, commit: char| Locked {
+            library: library.into(),
+            source: source.into(),
+            commit: commit.to_string().repeat(40),
+            ..locked("browser")
+        };
+        let mut lock = Lock::default();
+        lock.builds.insert(
+            "workstation".into(),
+            vec![
+                at("stable", "here", 'a'),
+                at("stable", "here", 'a'),
+                at("stable", "here", 'b'),
+                at("stable", "there", 'c'),
+                at("stable", "there", 'c'),
+                at("stable", "there", 'c'),
+                at("testing", "here", 'd'),
+                at("testing", "here", 'd'),
+                at("testing", "here", 'd'),
+            ],
+        );
+        let commit = "a".repeat(40);
+        assert_eq!(
+            lock.most_recorded_commit("stable", "here"),
+            Some(commit.as_str())
+        );
+    }
+
+    #[test]
+    fn a_component_or_a_plugin_records_its_library() {
+        let mut lock = Lock {
+            plugins: vec![LockedPlugin {
+                name: "vm".into(),
+                library: Some("plugins".into()),
+                remote: None,
+                images: Vec::new(),
+                access: Vec::new(),
+            }],
+            ..Lock::default()
+        };
+        lock.builds
+            .insert("workstation".into(), vec![locked("browser")]);
+        assert!(lock.names_library("stable"));
+        assert!(lock.names_library("plugins"));
+        assert!(!lock.names_library("testing"));
     }
 
     #[test]

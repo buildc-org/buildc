@@ -772,7 +772,7 @@ impl Image {
                 true => None,
                 false => provider.owner.as_deref(),
             };
-            listed(&resolver, root_library.as_deref(), &provider.name, owner)
+            listed(&resolver, &provider.name, owner)
         };
         let seed = match take_wanted {
             true => seeded(&wanted, path, name.as_str(), url.as_deref()),
@@ -788,12 +788,7 @@ impl Image {
         };
         let (component, own, version, digest) = match known {
             Some(known) => (
-                listed(
-                    &resolver,
-                    root_library.as_deref(),
-                    &known.name,
-                    known.owner.as_deref(),
-                ),
+                listed(&resolver, &known.name, known.owner.as_deref()),
                 None,
                 known.version.clone(),
                 None,
@@ -1503,22 +1498,16 @@ fn seeded(
         .collect()
 }
 
-/// The image line names `library=` only when the bare path would read another library or fail to resolve.
 fn listed(
     resolver: &crate::resolve::library::Libraries,
-    root_library: Option<&str>,
     name: &str,
     owner: Option<&str>,
 ) -> String {
-    let reads = resolver
-        .resolve(name, None, true, None)
-        .ok()
-        .map(|held| held.map(|held| held.library));
-    match (
-        reads == Some(owner.map(str::to_string)),
-        owner.or(root_library),
-    ) {
-        (false, Some(library)) => format!("{name} library=\"{library}\""),
+    let reader = resolver.outside();
+    match resolver.spelled(owner, &reader) {
+        Ok(library) if reader.library.as_deref() != owner => {
+            format!("{name} library=\"{library}\"")
+        }
         _ => name.to_string(),
     }
 }
@@ -1838,7 +1827,7 @@ mod tests {
         let written = |default: Option<&str>, name: &str, owner: Option<&str>| {
             let resolver =
                 crate::resolve::library::Libraries::read(&root, &sources, own, default, Vec::new());
-            listed(&resolver, own, name, owner)
+            listed(&resolver, name, owner)
         };
         let lines = [
             written(None, "tool", Some("two")),
@@ -1854,9 +1843,9 @@ mod tests {
             lines,
             [
                 "tool library=\"two\"",
-                "only",
+                "only library=\"one\"",
                 "own library=\"one\"",
-                "own library=\"local-library\"",
+                "own",
                 "own",
                 "own library=\"local-library\"",
                 "own",

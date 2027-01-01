@@ -90,6 +90,12 @@ pub(super) fn copy(from: &Path, to: &Path) {
     }
 }
 
+pub(super) fn relist(root: &Path, from: &str, to: &str) {
+    let file = root.join("example.kdl");
+    let image = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, image.replace(from, to)).unwrap();
+}
+
 pub(super) const LIBRARY_COMMIT: &str = "1111111111111111111111111111111111111111";
 
 pub(super) fn library_url() -> String {

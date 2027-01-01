@@ -4,7 +4,7 @@
 
 Location: The root of the repository.
 
-`buildc update` moves each unpinned remote component to the commit of its library `version` and records the commit. `buildc generate` records an entry that is missing and moves no entry. Every other command reads a remote component at the commit its entry records.
+`buildc update` moves each unpinned remote component to the commit of its library `version` and records the commit. `buildc generate` records an entry that is missing and moves no entry. Every other command reads a remote component at the commit its entry records. If the cache lacks that commit, as in a new clone, then the command fetches it.
 
 ```kdl
 build "build-name" {

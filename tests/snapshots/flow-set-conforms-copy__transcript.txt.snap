@@ -13,6 +13,8 @@ components that claim rules in this profile [1-2, 0 for none]: 2
 
 Components to be copied:
 claims/sshd > ./components/sshd
+Component references to update:
+example.kdl
 
 Copy the components? (Confirm/Cancel)
 Confirm

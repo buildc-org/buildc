@@ -800,9 +800,9 @@ pinned tool mounted, and reads `generated/plan.json` for the target's
 contracts, verify exceptions, presets and LUKS witness."#;
 
 pub(super) const VALIDATE_NOTES: &str = r#"> [!NOTE]
-> Run `buildc build` first, because the check mounts the tool the build staged at
-> `out/buildc`. The CI build runs this against the image id it produced, before
-> the push step, so a failed check publishes nothing."#;
+> Run `buildc build` first because the check mounts the tool the build staged at
+> `out/buildc`. Before the push step, the CI build runs this check on the image id
+> it produced. A pull request runs the check too. A failed check publishes nothing."#;
 
 pub(super) const VERIFY: &str = r#"Writes every build file again in memory, and compares each one byte for byte
 with what the repository holds: `generated/`, the declared workflows and

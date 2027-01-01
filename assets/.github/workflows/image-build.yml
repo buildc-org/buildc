@@ -612,7 +612,6 @@ jobs:
           echo "tag=chunked" >> "$GITHUB_OUTPUT"
 
       - name: Validate the built image
-        if: env.PUBLISH == 'true'
         env:
           SOURCE_TAG: ${{ steps.rechunk.outputs.tag || 'raw' }}
           TARGET: ${{ matrix.target }}

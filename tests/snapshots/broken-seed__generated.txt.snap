@@ -7,6 +7,7 @@ source: tests/golden/harness.rs
 ==== generated/lib/kernel.helper.sh
 ==== generated/lib/selinux.helper.sh
 ==== generated/lib/sign.helper.sh
+==== generated/lib/witness.helper.sh
 ==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
@@ -613,6 +614,6 @@ component "buildc-org/core/hello"
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "01f50db91483449811010a77b194fe0541ea7bec720ee608e9d29bad5554c3a7",
-  "files": 18
+  "root": "fabf6104a9e9028ca3c3f2fe12d339e3b725bf1ffb636a0f60cfe34cd1c558d2",
+  "files": 19
 }

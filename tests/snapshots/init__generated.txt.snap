@@ -7,6 +7,7 @@ source: tests/golden/harness.rs
 ==== generated/lib/kernel.helper.sh
 ==== generated/lib/selinux.helper.sh
 ==== generated/lib/sign.helper.sh
+==== generated/lib/witness.helper.sh
 ==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
@@ -406,51 +407,23 @@ export COMPONENT_DIR
 
 export OPT_VERSION="44"
 
-# ---- witness for initramfs-generation ----
-if [ ! -e '/usr/bin/dracut' ]; then
-    echo "component base-image/fedora provides initramfs-generation, and its witness /usr/bin/dracut is missing" >&2
-    exit 1
-fi
-
-# ---- witness for selinux-policy ----
-if [ ! -e '/usr/sbin/semodule' ]; then
-    echo "component base-image/fedora provides selinux-policy, and its witness /usr/sbin/semodule is missing" >&2
-    exit 1
-fi
-
-# ---- witness for ssh ----
-if [ ! -e '/usr/sbin/sshd' ]; then
-    echo "component base-image/fedora provides ssh, and its witness /usr/sbin/sshd is missing" >&2
-    exit 1
-fi
-
-# ---- witness for bootc ----
-if [ ! -e '/usr/bin/bootc' ]; then
-    echo "component base-image/fedora provides bootc, and its witness /usr/bin/bootc is missing" >&2
-    exit 1
-fi
-
-# ---- witness for bootupctl ----
-if [ ! -e '/usr/bin/bootupctl' ]; then
-    echo "component base-image/fedora provides bootupctl, and its witness /usr/bin/bootupctl is missing" >&2
-    exit 1
-fi
-
-# ---- witness for podman ----
-if [ ! -e '/usr/bin/podman' ]; then
-    echo "component base-image/fedora provides podman, and its witness /usr/bin/podman is missing" >&2
-    exit 1
-fi
-
-# ---- witness for crun ----
-if [ ! -e '/usr/bin/crun' ]; then
-    echo "component base-image/fedora provides crun, and its witness /usr/bin/crun is missing" >&2
-    exit 1
-fi
+source /ctx/lib/witness.helper.sh
+keep_witness 'base-image/fedora' 'initramfs-generation' '/usr/bin/dracut'
+keep_witness 'base-image/fedora' 'selinux-policy' '/usr/sbin/semodule'
+keep_witness 'base-image/fedora' 'ssh' '/usr/sbin/sshd'
+keep_witness 'base-image/fedora' 'bootc' '/usr/bin/bootc'
+keep_witness 'base-image/fedora' 'bootupctl' '/usr/bin/bootupctl'
+keep_witness 'base-image/fedora' 'podman' '/usr/bin/podman'
+keep_witness 'base-image/fedora' 'crun' '/usr/bin/crun'
 ==== generated/example/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
 set -euxo pipefail
+
+# ---- witnesses ----
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'the finalize layer'
+rm -f "$WITNESS_LIST"
 
 # systemd-tmpfiles decodes C escapes and `%` specifiers in a path, so a literal path must spell those bytes as escapes.
 tmpfiles_escape() {
@@ -883,7 +856,7 @@ graph LR
 ==== .github/workflows/update-components.yml
 ==== generated/snapshot.json
 {
-  "root": "6f1e6d27d1b1fc49e1046d8b101347ebb2aff83928b4aa99f09a557d882b3f1f",
-  "files": 19
+  "root": "f277c89fc5262b015e5138623cc45b4b31da1027e344ca0cf8eefcdb21874241",
+  "files": 20
 }
 ==== generated/example/components/fedora-family/lib/packages.helper.sh

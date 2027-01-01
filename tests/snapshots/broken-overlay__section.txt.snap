@@ -23,7 +23,8 @@ COPY --from=ctx /generated/broken-overlay/components/core/first/files/ /
 COPY --from=ctx /generated/broken-overlay/components/core/second/files/ /
 
 # ---- core/second after the copies ----
-RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-overlay/components/core/second.sh.tail.sh,target=/generated/broken-overlay/components/core/second.sh.tail.sh \
+RUN --network=none --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
+    --mount=type=bind,from=ctx,source=/generated/broken-overlay/components/core/second.sh.tail.sh,target=/generated/broken-overlay/components/core/second.sh.tail.sh \
     --mount=type=tmpfs,target=/tmp \
     bash /generated/broken-overlay/components/core/second.sh.tail.sh
 

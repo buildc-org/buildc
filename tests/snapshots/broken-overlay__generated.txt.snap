@@ -7,6 +7,7 @@ source: tests/golden/harness.rs
 ==== generated/lib/kernel.helper.sh
 ==== generated/lib/selinux.helper.sh
 ==== generated/lib/sign.helper.sh
+==== generated/lib/witness.helper.sh
 ==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
@@ -327,7 +328,8 @@ COPY --from=ctx /generated/broken-overlay/components/core/first/files/ /
 COPY --from=ctx /generated/broken-overlay/components/core/second/files/ /
 
 # ---- core/second after the copies ----
-RUN --network=none --mount=type=bind,from=ctx,source=/generated/broken-overlay/components/core/second.sh.tail.sh,target=/generated/broken-overlay/components/core/second.sh.tail.sh \
+RUN --network=none --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
+    --mount=type=bind,from=ctx,source=/generated/broken-overlay/components/core/second.sh.tail.sh,target=/generated/broken-overlay/components/core/second.sh.tail.sh \
     --mount=type=tmpfs,target=/tmp \
     bash /generated/broken-overlay/components/core/second.sh.tail.sh
 
@@ -696,8 +698,8 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "668916c5e9d925bf9ef9c1656b35043dd20f8c45e3cc739804745fe2f65542f6",
-  "files": 23
+  "root": "dd96a92f80ac52001787bed403acf58c9d4abbf95a1a6b60a2203e0b8f8f15b5",
+  "files": 24
 }
 ==== generated/broken-overlay/components/core/first/files/etc/sudoers.d/99-hardening
 ==== generated/broken-overlay/components/core/second/files/etc/sudoers.d/99-hardening

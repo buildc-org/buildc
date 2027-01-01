@@ -202,7 +202,7 @@ pub fn sections(
             if !overlays.is_empty() {
                 blocks.push(overlays);
             }
-            if component_build::tail(entry, component, collection, root).is_some() {
+            if component_build::tail(entry, component, collection, image, root).is_some() {
                 let tail = component_build::tail_path(image, entry);
                 blocks.push(tail_layer(
                     entry,
@@ -215,7 +215,7 @@ pub fn sections(
         if let Some(body) = at(Position::After) {
             blocks.push(fragment(image, entry, body));
         }
-        if component_build::witness_step(root, entry, component) {
+        if component_build::witness_step(root, entry, component, collection, image) {
             let script = component_build::witness_path(image, entry);
             blocks.push(witness_layer(entry, &script));
         }
@@ -546,6 +546,7 @@ fn tail_layer(entry: &Entry, image: &Image, script: &Path, reads_dir: bool) -> S
     format!(
         "# ---- {path} after the copies ----\n\
          RUN --network=none {dir}\
+         --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \\\n    \
          --mount=type=bind,from=ctx,source=/{},target=/{} \\\n    \
          --mount=type=tmpfs,target=/tmp \\\n    \
          bash /{}",
@@ -560,7 +561,9 @@ fn witness_layer(entry: &Entry, script: &Path) -> String {
     let at = format!("/{}", script.display());
     format!(
         "# ---- {path} witnesses ----\n\
-         RUN --network=none --mount=type=bind,from=ctx,source={at},target={at} bash {at}"
+         RUN --network=none --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \\\n    \
+         --mount=type=bind,from=ctx,source={at},target={at} \\\n    \
+         bash {at}"
     )
 }
 

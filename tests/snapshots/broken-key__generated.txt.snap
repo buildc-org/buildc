@@ -7,6 +7,7 @@ source: tests/golden/harness.rs
 ==== generated/lib/kernel.helper.sh
 ==== generated/lib/selinux.helper.sh
 ==== generated/lib/sign.helper.sh
+==== generated/lib/witness.helper.sh
 ==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
@@ -408,15 +409,17 @@ export COMPONENT_DIR
 
 install -D -m 0644 -- '/ctx/keys/usr/share/secureboot/sb_cert.der' '/usr/share/secureboot/sb_cert.der'
 
-# ---- witness for secureboot-key ----
-if [ ! -e '/usr/share/secureboot/sb_cert.der' ]; then
-    echo "component core/keys provides secureboot-key, and its witness /usr/share/secureboot/sb_cert.der is missing" >&2
-    exit 1
-fi
+source /ctx/lib/witness.helper.sh
+keep_witness 'core/keys' 'secureboot-key' '/usr/share/secureboot/sb_cert.der'
 ==== generated/broken-key/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
 set -euxo pipefail
+
+# ---- witnesses ----
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'the finalize layer'
+rm -f "$WITNESS_LIST"
 
 # systemd-tmpfiles decodes C escapes and `%` specifiers in a path, so a literal path must spell those bytes as escapes.
 tmpfiles_escape() {
@@ -680,6 +683,6 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "57569332c9bbb23e78f4cb918d1ee2db7cbbed6f52c976888e469590f789b659",
-  "files": 18
+  "root": "74c16a65554fddf8d5e7505672bb3f595b566308fdf90bea48b6e3e8924d87d9",
+  "files": 19
 }

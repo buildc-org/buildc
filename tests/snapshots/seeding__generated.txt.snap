@@ -7,6 +7,7 @@ source: tests/golden/harness.rs
 ==== generated/lib/kernel.helper.sh
 ==== generated/lib/selinux.helper.sh
 ==== generated/lib/sign.helper.sh
+==== generated/lib/witness.helper.sh
 ==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
@@ -429,15 +430,17 @@ source /ctx/lib/packages.helper.sh
 
 install_packages 'flatpak'
 
-# ---- witness for flatpak ----
-if [ ! -e '/usr/bin/flatpak' ]; then
-    echo "component flatpak provides flatpak, and its witness /usr/bin/flatpak is missing" >&2
-    exit 1
-fi
+source /ctx/lib/witness.helper.sh
+keep_witness 'flatpak' 'flatpak' '/usr/bin/flatpak'
 ==== generated/example/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
 set -euxo pipefail
+
+# ---- witnesses ----
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'the finalize layer'
+rm -f "$WITNESS_LIST"
 
 # systemd-tmpfiles decodes C escapes and `%` specifiers in a path, so a literal path must spell those bytes as escapes.
 tmpfiles_escape() {
@@ -745,7 +748,7 @@ component "buildc-org/flatpak" variant="beta"
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "64e3f008fc323a2baa745ac01698290b44a6d69a1266fa09c7e5219c7a823e28",
-  "files": 21
+  "root": "68b632ce342fd06da286a6019cfbc26c39bbcbf369cac96621ef4c51b3d21a69",
+  "files": 22
 }
 ==== generated/example/components/fedora-family/lib/packages.helper.sh

@@ -215,7 +215,7 @@ Accepts: *list of strings*, or {&nbsp;[one name per line](#provides-fields)&nbsp
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `witness=` (optional) | *string* | The absolute path in the finished image that witnesses the capability. Without it, nothing witnesses the capability. The build checks the path at the end of the component's layer. If the component ships a finalize hook, then the build checks the path after the finalize hooks. |
+| `witness=` (optional) | *string* | The absolute path in the finished image that witnesses the capability. Without it, nothing witnesses the capability. The build checks the path at the end of the component's layer. It checks the path again at the end of each later component that runs a script or a fragment. If a later component removes the file, then the build stops and names that component. If the component ships a finalize hook, then the build checks the path only after the finalize hooks. If any component in the image `removes` the capability, then the build checks the path only once. A `tail` fragment runs after every witness check. |
 | `build-only=` (optional) | *boolean* | Whether the `witness` exists only while the build runs. |
 | `role=` (optional) | `exclusive` or `fallback` | What the component does if another component provides the capability too. With `"fallback"`, it builds only if nothing else in the image provides the capability. With `"exclusive"`, `buildc check` refuses a second provider. Without `role`, both components build. |
 | `version=` (optional) | *string* | The version that the base probe or the build measured for this capability. |
@@ -262,7 +262,7 @@ provides {
 
 | Property | Accepts | Description |
 | --- | --- | --- |
-| `witness=` (optional) | *string* | The absolute path in the finished image that witnesses the capability. Without it, nothing witnesses the capability. The build checks the path at the end of the component's layer. If the component ships a finalize hook, then the build checks the path after the finalize hooks. |
+| `witness=` (optional) | *string* | The absolute path in the finished image that witnesses the capability. Without it, nothing witnesses the capability. The build checks the path at the end of the component's layer. It checks the path again at the end of each later component that runs a script or a fragment. If a later component removes the file, then the build stops and names that component. If the component ships a finalize hook, then the build checks the path only after the finalize hooks. If any component in the image `removes` the capability, then the build checks the path only once. A `tail` fragment runs after every witness check. |
 | `build-only=` (optional) | *boolean* | Whether the `witness` exists only while the build runs. |
 | `role=` (optional) | `exclusive` or `fallback` | What the component does if another component provides the capability too. With `"fallback"`, it builds only if nothing else in the image provides the capability. With `"exclusive"`, `buildc check` refuses a second provider. Without `role`, both components build. |
 | `version=` (optional) | *string* | The version that the base probe or the build measured for this capability. |

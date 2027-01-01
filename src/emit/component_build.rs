@@ -113,31 +113,49 @@ pub fn scripts(image: &Image, collection: &Collection, root: &Path) -> Vec<(Path
             continue;
         };
         let prelude = prelude(entry, component);
-        if witness_step(root, entry, component) {
-            let body = witnesses(component);
-            out.push((witness_path(image, entry), format!("{prelude}{body}")));
+        let has_witness_step = witness_step(root, entry, component, collection, image);
+        if has_witness_step {
+            let own_witnesses = match super::finalize::runs_hook(root, entry) {
+                true => String::new(),
+                false => witnesses(image, component),
+            };
+            let block = witness_block(&recheck(image, entry, root), &own_witnesses);
+            out.push((witness_path(image, entry), format!("{prelude}{block}")));
         }
         if !component.standard_layer {
             continue;
         }
         let rest = rest(entry, component, collection, image, root);
+        let own_witnesses = match overlay_trees(root, entry).is_empty() {
+            true => witnesses_in_layer(root, entry, component, image),
+            false => String::new(),
+        };
+        let tail = tail(entry, component, collection, image, root);
+        let script_recheck = match has_witness_step || tail.is_some() {
+            true => String::new(),
+            false => recheck(image, entry, root),
+        };
+        let script_witnesses = witness_block(&script_recheck, &own_witnesses);
         match splits(image, entry, component, root) {
             true => {
                 let packages = split_packages(entry, component, image, root);
                 out.push((packages_path(image, entry), format!("{prelude}{packages}")));
                 out.push((
                     path(image, entry),
-                    format!("{prelude}{PACKAGE_HELPER_IF_SHIPPED}{rest}"),
+                    format!("{prelude}{PACKAGE_HELPER_IF_SHIPPED}{rest}{script_witnesses}"),
                 ));
             }
             false => {
                 let packages = package_step(entry, component, root);
-                if !packages.is_empty() || !rest.is_empty() {
-                    out.push((path(image, entry), format!("{prelude}{packages}{rest}")));
+                if runs(entry, component, collection, image, root) {
+                    out.push((
+                        path(image, entry),
+                        format!("{prelude}{packages}{rest}{script_witnesses}"),
+                    ));
                 }
             }
         }
-        if let Some(tail) = tail(entry, component, collection, root) {
+        if let Some(tail) = tail {
             out.push((tail_path(image, entry), format!("{prelude}{tail}")));
         }
     }
@@ -152,50 +170,151 @@ pub fn tail(
     entry: &Entry,
     component: &Component,
     collection: &Collection,
+    image: &Image,
     root: &Path,
 ) -> Option<String> {
     if overlay_trees(root, entry).is_empty() {
         return None;
     }
     let body = after_overlays(entry, component, collection, root);
-    (!body.is_empty()).then_some(body)
+    let own_witnesses = witnesses_in_layer(root, entry, component, image);
+    if body.is_empty() && own_witnesses.is_empty() {
+        return None;
+    }
+    let recheck = match component.fragment_position {
+        Position::After => String::new(),
+        Position::Before | Position::Tail => recheck(image, entry, root),
+    };
+    Some(format!("{body}{}", witness_block(&recheck, &own_witnesses)))
 }
 
 pub fn witness_path(image: &Image, entry: &Entry) -> PathBuf {
     dir(image).join(format!("{}.witness.sh", file_name(entry)))
 }
 
-pub(super) fn witnesses(component: &Component) -> String {
+fn witnesses(image: &Image, component: &Component) -> String {
+    witness_calls(component, |name| match withdrawn(image, name) {
+        true => "check_witness",
+        false => "keep_witness",
+    })
+}
+
+pub(super) fn hook_witnesses(component: &Component) -> String {
+    witness_calls(component, |_| "check_witness")
+}
+
+fn witness_calls(component: &Component, call: impl Fn(&str) -> &'static str) -> String {
     let mut out = String::new();
     for file in component.files.iter().filter(|file| !file.build_only) {
-        let path = shell(&file.file);
-        let _ = write!(
+        let _ = writeln!(
             out,
-            "\n# ---- witness for {} ----\n\
-             if [ ! -e {path} ]; then\n    \
-             echo \"component {} provides {}, and its witness {} is missing\" >&2\n    \
-             exit 1\n\
-             fi\n",
-            file.name, component.path, file.name, file.file
+            "{} {} {} {}",
+            call(&file.name),
+            shell(&component.path),
+            shell(&file.name),
+            shell(&file.file)
         );
     }
     out
 }
 
-pub fn witness_step(root: &Path, entry: &Entry, component: &Component) -> bool {
-    let after_fragment = match component.fragment_position {
-        Position::After => true,
-        Position::Before | Position::Tail => false,
-    };
-    !witnesses(component).is_empty()
-        && !super::finalize::runs_hook(root, entry)
-        && (!component.standard_layer || after_fragment)
+fn withdrawn(image: &Image, name: &str) -> bool {
+    image
+        .entries
+        .iter()
+        .filter_map(|entry| entry.component.as_ref())
+        .any(|component| component.withdraws(name))
 }
 
-fn witnesses_in_layer(root: &Path, entry: &Entry, component: &Component) -> String {
-    match witness_step(root, entry, component) || super::finalize::runs_hook(root, entry) {
+fn lists_witness(image: &Image, entry: &Entry, root: &Path) -> bool {
+    let Some(component) = entry.component.as_ref() else {
+        return false;
+    };
+    !super::finalize::runs_hook(root, entry)
+        && component
+            .files
+            .iter()
+            .any(|file| !file.build_only && !withdrawn(image, &file.name))
+}
+
+pub(super) fn any_listed(image: &Image, root: &Path) -> bool {
+    image
+        .entries
+        .iter()
+        .any(|entry| lists_witness(image, entry, root))
+}
+
+fn listed_before(image: &Image, entry: &Entry, root: &Path) -> bool {
+    image
+        .entries
+        .iter()
+        .take_while(|earlier| earlier.path != entry.path)
+        .any(|earlier| lists_witness(image, earlier, root))
+}
+
+pub(super) const WITNESS_HELPER: &str = "\nsource /ctx/lib/witness.helper.sh\n";
+
+/// Use this in the component's last step only because a component can restore a file in a later step of its own.
+/// Adding a component changes no other layer's script because each layer's script reads the promised paths from the image.
+fn recheck(image: &Image, entry: &Entry, root: &Path) -> String {
+    match listed_before(image, entry, root) {
+        true => format!("recheck_witnesses {}\n", shell(&entry.path)),
+        false => String::new(),
+    }
+}
+
+fn witness_block(recheck: &str, own: &str) -> String {
+    match recheck.is_empty() && own.is_empty() {
         true => String::new(),
-        false => witnesses(component),
+        false => format!("{WITNESS_HELPER}{recheck}{own}"),
+    }
+}
+
+pub fn witness_step(
+    root: &Path,
+    entry: &Entry,
+    component: &Component,
+    collection: &Collection,
+    image: &Image,
+) -> bool {
+    let own = !witnesses(image, component).is_empty()
+        && !super::finalize::runs_hook(root, entry)
+        && own_checks_in_witness_step(component);
+    own || (ends_in_fragment(root, entry, component, collection, image)
+        && listed_before(image, entry, root))
+}
+
+fn own_checks_in_witness_step(component: &Component) -> bool {
+    !component.standard_layer || component.fragment_position == Position::After
+}
+
+fn ends_in_fragment(
+    root: &Path,
+    entry: &Entry,
+    component: &Component,
+    collection: &Collection,
+    image: &Image,
+) -> bool {
+    if component.fragment.is_none() {
+        return false;
+    }
+    match component.fragment_position {
+        Position::After => true,
+        Position::Before => {
+            !component.standard_layer
+                || !(runs(entry, component, collection, image, root)
+                    || splits(image, entry, component, root)
+                    || tail(entry, component, collection, image, root).is_some())
+        }
+        // A `tail` fragment runs after the finalize layer and no witness check follows it.
+        Position::Tail => false,
+    }
+}
+
+fn witnesses_in_layer(root: &Path, entry: &Entry, component: &Component, image: &Image) -> String {
+    match own_checks_in_witness_step(component) || super::finalize::runs_hook(root, entry) {
+        true => String::new(),
+        false => witnesses(image, component),
     }
 }
 
@@ -286,6 +405,8 @@ pub fn runs(
 ) -> bool {
     !package_step(entry, component, root).is_empty()
         || !rest(entry, component, collection, image, root).is_empty()
+        || (overlay_trees(root, entry).is_empty()
+            && !witnesses_in_layer(root, entry, component, image).is_empty())
 }
 
 fn package_step(entry: &Entry, component: &Component, root: &Path) -> String {
@@ -397,7 +518,6 @@ fn rest(
 
     if overlay_trees(root, entry).is_empty() {
         out.push_str(&collected(entry, collection, &dir));
-        out.push_str(&witnesses_in_layer(root, entry, component));
     }
 
     out
@@ -435,7 +555,6 @@ fn after_overlays(
     }
 
     out.push_str(&collected(entry, collection, &dir));
-    out.push_str(&witnesses_in_layer(root, entry, component));
     out
 }
 

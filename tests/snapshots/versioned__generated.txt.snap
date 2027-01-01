@@ -7,6 +7,7 @@ source: tests/golden/harness.rs
 ==== generated/lib/kernel.helper.sh
 ==== generated/lib/selinux.helper.sh
 ==== generated/lib/sign.helper.sh
+==== generated/lib/witness.helper.sh
 ==== generated/lib/wrap.helper.sh
 ==== generated/lib/version.helper.sh
 ==== generated/lib/measure-base.sh
@@ -413,15 +414,17 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/core/tools
 export COMPONENT_DIR
 
-# ---- witness for package-manager/dnf5 ----
-if [ ! -e '/usr/bin/dnf5' ]; then
-    echo "component core/tools provides package-manager/dnf5, and its witness /usr/bin/dnf5 is missing" >&2
-    exit 1
-fi
+source /ctx/lib/witness.helper.sh
+keep_witness 'core/tools' 'package-manager/dnf5' '/usr/bin/dnf5'
 ==== generated/versioned/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
 set -euxo pipefail
+
+# ---- witnesses ----
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'the finalize layer'
+rm -f "$WITNESS_LIST"
 
 # systemd-tmpfiles decodes C escapes and `%` specifiers in a path, so a literal path must spell those bytes as escapes.
 tmpfiles_escape() {
@@ -813,15 +816,17 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/core/tools
 export COMPONENT_DIR
 
-# ---- witness for package-manager/dnf5 ----
-if [ ! -e '/usr/bin/dnf5' ]; then
-    echo "component core/tools provides package-manager/dnf5, and its witness /usr/bin/dnf5 is missing" >&2
-    exit 1
-fi
+source /ctx/lib/witness.helper.sh
+keep_witness 'core/tools' 'package-manager/dnf5' '/usr/bin/dnf5'
 ==== generated/measured/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
 set -euxo pipefail
+
+# ---- witnesses ----
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'the finalize layer'
+rm -f "$WITNESS_LIST"
 
 # systemd-tmpfiles decodes C escapes and `%` specifiers in a path, so a literal path must spell those bytes as escapes.
 tmpfiles_escape() {
@@ -1176,15 +1181,17 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/core/tools
 export COMPONENT_DIR
 
-# ---- witness for package-manager/dnf5 ----
-if [ ! -e '/usr/bin/dnf5' ]; then
-    echo "component core/tools provides package-manager/dnf5, and its witness /usr/bin/dnf5 is missing" >&2
-    exit 1
-fi
+source /ctx/lib/witness.helper.sh
+keep_witness 'core/tools' 'package-manager/dnf5' '/usr/bin/dnf5'
 ==== generated/recordonly/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
 set -euxo pipefail
+
+# ---- witnesses ----
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'the finalize layer'
+rm -f "$WITNESS_LIST"
 
 # systemd-tmpfiles decodes C escapes and `%` specifiers in a path, so a literal path must spell those bytes as escapes.
 tmpfiles_escape() {
@@ -1423,6 +1430,6 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "aaf5cabb37098246808412c219ac24eea86727c78ea8a67ec9570ea4c439c5b5",
-  "files": 31
+  "root": "dce005fd9705cc558cab9a2abf5adab50d559f070af299922578cf7e37c7c063",
+  "files": 32
 }

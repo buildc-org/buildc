@@ -59,6 +59,10 @@ pub(crate) const LIBRARIES: &[(&str, &str)] = &[
         include_str!("../../assets/lib/sign.helper.sh"),
     ),
     (
+        "witness.helper.sh",
+        include_str!("../../assets/lib/witness.helper.sh"),
+    ),
+    (
         "wrap.helper.sh",
         include_str!("../../assets/lib/wrap.helper.sh"),
     ),

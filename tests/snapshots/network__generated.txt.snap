@@ -7,6 +7,7 @@ source: tests/golden/harness.rs
 ==== generated/lib/kernel.helper.sh
 ==== generated/lib/selinux.helper.sh
 ==== generated/lib/sign.helper.sh
+==== generated/lib/witness.helper.sh
 ==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
@@ -363,6 +364,11 @@ COPY --from=ctx /generated/network/components/core/quiet/files/ /
 # verbatim from components/core/spliced/Containerfile.inc:
 RUN true
 
+# ---- core/spliced witnesses ----
+RUN --network=none --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
+    --mount=type=bind,from=ctx,source=/generated/network/components/core/spliced.sh.witness.sh,target=/generated/network/components/core/spliced.sh.witness.sh \
+    bash /generated/network/components/core/spliced.sh.witness.sh
+
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 
@@ -441,11 +447,8 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/base-image/fedora-bootc-44
 export COMPONENT_DIR
 
-# ---- witness for selinux-policy ----
-if [ ! -e '/usr/sbin/semodule' ]; then
-    echo "component base-image/fedora-bootc-44 provides selinux-policy, and its witness /usr/sbin/semodule is missing" >&2
-    exit 1
-fi
+source /ctx/lib/witness.helper.sh
+keep_witness 'base-image/fedora-bootc-44' 'selinux-policy' '/usr/sbin/semodule'
 ==== generated/network/packages/core/tools.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
@@ -477,6 +480,9 @@ source /ctx/components/core/tools/component.sh
 source /ctx/lib/selinux.helper.sh
 cp /ctx/components/core/tools/selinux/tools.te /tmp/tools.te
 install_selinux_module /tmp/tools.te
+
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'core/tools'
 ==== generated/network/components/core/fetcher.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
@@ -490,6 +496,19 @@ export ASSET_TOOL_URL="https://github.com/owner/tool/releases/download/v1.0.0/to
 export ASSET_TOOL_SHA256="b7c232b0e8249d8e55a40beb79c5c43a7d370f3f9408bd215deb0170daeaadf3"
 
 source /ctx/components/core/fetcher/component.sh
+
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'core/fetcher'
+==== generated/network/components/core/spliced.sh.witness.sh
+#!/usr/bin/env bash
+# GENERATED FILE, do not edit.
+set -euxo pipefail
+
+COMPONENT_DIR=/ctx/components/core/spliced
+export COMPONENT_DIR
+
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'core/spliced'
 ==== generated/network/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
@@ -499,6 +518,11 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/core/tools
 export COMPONENT_DIR
 source /ctx/components/core/tools/finalize.sh
+
+# ---- witnesses ----
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'the finalize layer'
+rm -f "$WITNESS_LIST"
 
 # systemd-tmpfiles decodes C escapes and `%` specifiers in a path, so a literal path must spell those bytes as escapes.
 tmpfiles_escape() {
@@ -805,8 +829,8 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "221f6d71c1ffa8630c9f312f3db01684273063af161b84f552973a94c994d344",
-  "files": 27
+  "root": "486f4fc5c0f513628141fd448dfa995a664934ba8decc1aaf4e984e95a866964",
+  "files": 29
 }
 ==== generated/network/components/fedora-family/lib/packages.helper.sh
 ==== generated/network/components/core/tools/component.sh

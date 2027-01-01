@@ -7,6 +7,7 @@ source: tests/golden/harness.rs
 ==== generated/lib/kernel.helper.sh
 ==== generated/lib/selinux.helper.sh
 ==== generated/lib/sign.helper.sh
+==== generated/lib/witness.helper.sh
 ==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
@@ -616,6 +617,6 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "c6045f0e9a59bce2d67efa8e6192035ef8f131f440b703c085f4703e93fa4999",
-  "files": 17
+  "root": "99efe7ec54ea0d282f616454c9ca946b58e8742e5634683d371edc92520ed3e6",
+  "files": 18
 }

@@ -7,6 +7,7 @@ source: tests/golden/harness.rs
 ==== generated/lib/kernel.helper.sh
 ==== generated/lib/selinux.helper.sh
 ==== generated/lib/sign.helper.sh
+==== generated/lib/witness.helper.sh
 ==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
@@ -405,15 +406,17 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/base-image/bazzite-stable
 export COMPONENT_DIR
 
-# ---- witness for flatpak ----
-if [ ! -e '/usr/bin/flatpak' ]; then
-    echo "component base-image/bazzite-stable provides flatpak, and its witness /usr/bin/flatpak is missing" >&2
-    exit 1
-fi
+source /ctx/lib/witness.helper.sh
+keep_witness 'base-image/bazzite-stable' 'flatpak' '/usr/bin/flatpak'
 ==== generated/skipped/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
 set -euxo pipefail
+
+# ---- witnesses ----
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'the finalize layer'
+rm -f "$WITNESS_LIST"
 
 # systemd-tmpfiles decodes C escapes and `%` specifiers in a path, so a literal path must spell those bytes as escapes.
 tmpfiles_escape() {
@@ -681,6 +684,6 @@ out a skipped component.
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "6995026e345876e48706408880a9e50eb005cafc9a406454ff7bf6ba5a04ede6",
-  "files": 18
+  "root": "62c80e6e2da7202fe83d23dd86dca05df3a732202f558d4a71f169a2897efe00",
+  "files": 19
 }

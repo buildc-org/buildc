@@ -59,6 +59,11 @@ COPY --from=ctx /generated/network/components/core/quiet/files/ /
 # verbatim from components/core/spliced/Containerfile.inc:
 RUN true
 
+# ---- core/spliced witnesses ----
+RUN --network=none --mount=type=bind,from=ctx,source=/generated/lib,target=/ctx/lib \
+    --mount=type=bind,from=ctx,source=/generated/network/components/core/spliced.sh.witness.sh,target=/generated/network/components/core/spliced.sh.witness.sh \
+    bash /generated/network/components/core/spliced.sh.witness.sh
+
 # ---- image version ----
 ARG IMAGE_VERSION=dev
 

@@ -7,6 +7,7 @@ source: tests/golden/harness.rs
 ==== generated/lib/kernel.helper.sh
 ==== generated/lib/selinux.helper.sh
 ==== generated/lib/sign.helper.sh
+==== generated/lib/witness.helper.sh
 ==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
@@ -419,11 +420,8 @@ set -euxo pipefail
 COMPONENT_DIR=/ctx/components/base-image/fedora-bootc-44
 export COMPONENT_DIR
 
-# ---- witness for initramfs-generation ----
-if [ ! -e '/usr/bin/dracut' ]; then
-    echo "component base-image/fedora-bootc-44 provides initramfs-generation, and its witness /usr/bin/dracut is missing" >&2
-    exit 1
-fi
+source /ctx/lib/witness.helper.sh
+keep_witness 'base-image/fedora-bootc-44' 'initramfs-generation' '/usr/bin/dracut'
 ==== generated/signing/components/kernel/signed-kernel.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
@@ -434,15 +432,18 @@ export COMPONENT_DIR
 
 install -D -m 0644 -- '/ctx/keys/usr/share/secureboot/sb_cert.der' '/usr/share/secureboot/sb_cert.der'
 
-# ---- witness for secureboot-key ----
-if [ ! -e '/usr/share/secureboot/sb_cert.der' ]; then
-    echo "component kernel/signed-kernel provides secureboot-key, and its witness /usr/share/secureboot/sb_cert.der is missing" >&2
-    exit 1
-fi
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'kernel/signed-kernel'
+keep_witness 'kernel/signed-kernel' 'secureboot-key' '/usr/share/secureboot/sb_cert.der'
 ==== generated/signing/finalize.sh
 #!/usr/bin/env bash
 # GENERATED FILE, do not edit.
 set -euxo pipefail
+
+# ---- witnesses ----
+source /ctx/lib/witness.helper.sh
+recheck_witnesses 'the finalize layer'
+rm -f "$WITNESS_LIST"
 
 # systemd-tmpfiles decodes C escapes and `%` specifiers in a path, so a literal path must spell those bytes as escapes.
 tmpfiles_escape() {
@@ -730,6 +731,6 @@ graph LR
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "9cfb4c51f56c8b9024bd08eb1cf37d65c23db07a5142a720284aa62a71613e38",
-  "files": 19
+  "root": "f97f821d7cecead81d165a2e729b68338d4d848bb8bf2a300053d4799fc8bd10",
+  "files": 20
 }

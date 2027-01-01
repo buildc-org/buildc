@@ -1428,9 +1428,9 @@ contracts, verify exceptions, presets and LUKS witness.
 | `--target <target>` | the target; the default target if absent |
 
 > [!NOTE]
-> Run `buildc build` first, because the check mounts the tool the build staged at
-> `out/buildc`. The CI build runs this against the image id it produced, before
-> the push step, so a failed check publishes nothing.
+> Run `buildc build` first because the check mounts the tool the build staged at
+> `out/buildc`. Before the push step, the CI build runs this check on the image id
+> it produced. A pull request runs the check too. A failed check publishes nothing.
 
 ## `buildc attribute`
 

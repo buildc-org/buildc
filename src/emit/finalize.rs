@@ -86,14 +86,22 @@ rm -rf {dest}.d
     }
 
     // Every hook runs before every witness check because a hook can create the file a witness checks.
-    for (entry, _) in &hooks {
-        let Some(component) = entry.component.as_ref() else {
-            continue;
-        };
-        let checks = super::component_build::witnesses(component);
-        if !checks.is_empty() {
-            let _ = write!(out, "\n# ---- {} witnesses ----\n{}", entry.path, checks);
-        }
+    let checks: String = hooks
+        .iter()
+        .filter_map(|(entry, _)| entry.component.as_ref())
+        .map(super::component_build::hook_witnesses)
+        .collect();
+    let listed = super::component_build::any_listed(image, root);
+    if listed || !checks.is_empty() {
+        let _ = write!(
+            out,
+            "\n# ---- witnesses ----{}{checks}",
+            super::component_build::WITNESS_HELPER
+        );
+    }
+    if listed {
+        out.push_str("recheck_witnesses 'the finalize layer'\n");
+        out.push_str("rm -f \"$WITNESS_LIST\"\n");
     }
 
     out.push('\n');

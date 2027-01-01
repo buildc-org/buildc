@@ -221,9 +221,14 @@ const FALLBACK: &str = "fallback";
 const PROVIDES_PROPS: &[Prop] = &[
     Prop { name: "witness", kind: Kind::Str,
         desc: "The absolute path in the finished image that witnesses the capability. \
-            Without it, nothing witnesses the capability. The build checks the path at the end \
-            of the component's layer. If the component ships a finalize hook, then the build \
-            checks the path after the finalize hooks.",
+            Without it, nothing witnesses the capability. \
+            The build checks the path at the end of the component's layer. It checks the \
+            path again at the end of each later component that runs a script or a \
+            fragment. If a later component removes the file, then the build stops and \
+            names that component. If the component ships a finalize hook, then the build \
+            checks the path only after the finalize hooks. If any component in the image \
+            `removes` the capability, then the build checks the path only once. A `tail` \
+            fragment runs after every witness check.",
         say: Say::new("`witness` must be a string", "not a path", ""),
         missing: Say::NONE },
     Prop { name: "build-only", kind: Kind::Bool,

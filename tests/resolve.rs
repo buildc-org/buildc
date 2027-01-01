@@ -3579,11 +3579,222 @@ fn a_component_witness_is_checked_in_its_own_layer() {
     );
     let script = files_named(&run, "components/checker.sh");
     assert!(
-        script.contains(
-            "component checker provides tool, and its witness /usr/share/tool is missing"
-        ),
+        script.contains("keep_witness 'checker' 'tool' '/usr/share/tool'"),
         "{script}"
     );
+}
+
+fn generated_with(
+    name: &str,
+    components: &[(&str, &str)],
+    files: &[(&str, &str)],
+) -> buildc::run::Run {
+    let listed: Vec<&str> = components.iter().map(|(name, _)| *name).collect();
+    let root = written(name, &listed.join("\n"), components);
+    for (path, text) in files {
+        let at = root.join("components").join(path);
+        let dir = at.parent().expect("a component file has a directory");
+        std::fs::create_dir_all(dir).expect("the test repository is writable");
+        std::fs::write(at, text).expect("the test repository is writable");
+    }
+    let run = buildc::run(Command::Generate, None, &root);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        run.problems.issues.is_empty(),
+        "{}",
+        run.problems.issues.plain()
+    );
+    run
+}
+
+#[test]
+fn a_layer_rechecks_the_witnesses_of_the_layers_before_it() {
+    let run = generated_with(
+        "witness-recheck",
+        &[("first", ""), PROVIDER, ("later", "")],
+        &[
+            ("first/component.sh", "true\n"),
+            ("later/component.sh", "true\n"),
+        ],
+    );
+    let first = files_named(&run, "components/first.sh");
+    assert!(!first.contains("recheck_witnesses"), "{first}");
+    let later = files_named(&run, "components/later.sh");
+    let script = later.find("source /ctx/components/later/component.sh");
+    let recheck = later.find("recheck_witnesses 'later'");
+    assert!(script.is_some() && script < recheck, "{later}");
+    let finalize = files_named(&run, "finalize.sh");
+    assert!(
+        finalize.contains("recheck_witnesses 'the finalize layer'\nrm -f \"$WITNESS_LIST\""),
+        "{finalize}"
+    );
+}
+
+#[test]
+fn a_component_that_ends_in_a_fragment_rechecks_in_its_own_step() {
+    for (name, position) in [("witness-before", "before"), ("witness-ends", "after")] {
+        let fragment = format!("fragment position=\"{position}\"");
+        let run = generated_with(
+            name,
+            &[PROVIDER, ("later", &fragment)],
+            &[("later/Containerfile.inc", "RUN true\n")],
+        );
+        let step = files_named(&run, "components/later.sh.witness.sh");
+        assert!(step.contains("recheck_witnesses 'later'"), "{step}");
+        let containerfile = files_named(&run, "Containerfile");
+        assert!(
+            containerfile.contains("bash /generated/checked/components/later.sh.witness.sh"),
+            "{containerfile}"
+        );
+    }
+}
+
+#[test]
+fn a_fragment_gets_a_recheck_step_only_if_no_script_follows_it() {
+    for (name, fragment, stepped) in [
+        ("witness-whole", "fragment standard-layer=#false", true),
+        ("witness-scripted", "fragment position=\"before\"", false),
+    ] {
+        let run = generated_with(
+            name,
+            &[PROVIDER, ("later", fragment)],
+            &[
+                ("later/Containerfile.inc", "RUN true\n"),
+                ("later/component.sh", "true\n"),
+            ],
+        );
+        let step = script_if_any(&run, "components/later.sh.witness.sh");
+        assert_eq!(!step.is_empty(), stepped, "{name}: {step}");
+    }
+}
+
+#[test]
+fn a_witness_that_another_component_withdraws_is_not_kept() {
+    let run = generated_with(
+        "witness-withdrawn",
+        &[PROVIDER, ("later", "removes \"tool\"")],
+        &[("later/component.sh", "true\n")],
+    );
+    let provider = files_named(&run, "components/provider.sh");
+    assert!(
+        provider.contains("\ncheck_witness 'provider' 'tool'"),
+        "{provider}"
+    );
+    let later = files_named(&run, "components/later.sh");
+    assert!(!later.contains("recheck_witnesses"), "{later}");
+}
+
+#[test]
+fn a_component_rechecks_only_in_its_last_step() {
+    let run = generated_with(
+        "witness-last-step",
+        &[
+            PROVIDER,
+            ("overlaid", "provides \"over\" witness=\"/usr/share/over\""),
+        ],
+        &[
+            ("overlaid/component.sh", "true\n"),
+            ("overlaid/files/usr/share/over", "true\n"),
+        ],
+    );
+    let before_copy = files_named(&run, "components/overlaid.sh");
+    assert!(!before_copy.contains("recheck_witnesses"), "{before_copy}");
+    let tail = files_named(&run, "components/overlaid.sh.tail.sh");
+    assert!(tail.contains("recheck_witnesses 'overlaid'"), "{tail}");
+}
+
+#[test]
+fn a_hook_or_build_only_witness_is_never_kept() {
+    let run = generated_with(
+        "witness-not-kept",
+        &[
+            ("hooked", "provides \"one\" witness=\"/usr/share/one\""),
+            (
+                "building",
+                "provides \"two\" witness=\"/usr/share/two\" build-only=#true",
+            ),
+            ("later", ""),
+        ],
+        &[
+            ("hooked/finalize.sh", "true\n"),
+            ("building/component.sh", "true\n"),
+            ("later/component.sh", "true\n"),
+        ],
+    );
+    for (path, script) in &run.files {
+        if path.ends_with("witness.helper.sh") {
+            continue;
+        }
+        assert!(!script.contains("keep_witness"), "{script}");
+        assert!(!script.contains("recheck_witnesses"), "{script}");
+    }
+}
+
+fn witness_helper(name: &str, files: &[&str], body: &str) -> (bool, String) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the test directory is writable");
+    for file in files {
+        std::fs::write(dir.join(file), "").expect("the test directory is writable");
+    }
+    let helper = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/lib/witness.helper.sh");
+    let script = format!(
+        "set -euxo pipefail\nsource '{helper}'\nWITNESS_LIST=list/witnesses\n{body}\necho done"
+    );
+    let out = std::process::Command::new("bash")
+        .args(["-c", &script])
+        .current_dir(&dir)
+        .output()
+        .expect("bash runs");
+    let _ = std::fs::remove_dir_all(&dir);
+    (
+        out.status.success(),
+        String::from_utf8(out.stderr).expect("bash prints UTF-8"),
+    )
+}
+
+#[test]
+fn the_witness_helper_refuses_a_witness_that_its_own_layer_lacks() {
+    let (kept, said) = witness_helper("witness-own", &[], "keep_witness cuda nvcc nvcc");
+    assert!(!kept);
+    assert!(
+        said.ends_with("component cuda provides nvcc, and its witness nvcc is missing\n"),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_witness_helper_names_the_layer_that_removed_each_file() {
+    let (kept, said) = witness_helper(
+        "witness-removed",
+        &["nvcc", "a tool"],
+        "keep_witness cuda nvcc nvcc; keep_witness other tool 'a tool'; rm nvcc 'a tool'; recheck_witnesses xone",
+    );
+    assert!(!kept);
+    assert!(
+        said.ends_with(
+            "xone removed nvcc, which cuda provides\nxone removed a tool, which other provides\n"
+        ),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_recheck_that_finds_every_file_keeps_the_build_log_short() {
+    let (kept, said) = witness_helper(
+        "witness-present",
+        &["nvcc"],
+        "keep_witness cuda nvcc nvcc; recheck_witnesses xone",
+    );
+    assert!(kept, "{said}");
+    assert!(!said.contains("read -r"), "{said}");
+    assert!(said.ends_with("+ echo done\n"), "{said}");
+}
+
+#[test]
+fn a_recheck_without_a_list_passes() {
+    let (kept, said) = witness_helper("witness-no-list", &[], "recheck_witnesses xone");
+    assert!(kept, "{said}");
 }
 
 #[test]
@@ -3607,10 +3818,10 @@ fn an_overlay_witness_is_checked_after_the_copy() {
         run.problems.issues.plain()
     );
     let script = script_if_any(&run, "components/overlay-check.sh");
-    assert!(!script.contains("witness for tool"), "{script}");
+    assert!(!script.contains("keep_witness"), "{script}");
     let tail = files_named(&run, "components/overlay-check.sh.tail.sh");
     assert!(
-        tail.contains("component overlay-check provides tool"),
+        tail.contains("keep_witness 'overlay-check' 'tool'"),
         "{tail}"
     );
 }
@@ -3638,7 +3849,7 @@ fn a_witness_created_by_an_after_fragment_is_checked_after_it() {
         run.problems.issues.plain()
     );
     let script = script_if_any(&run, "components/after-check.sh");
-    assert!(!script.contains("witness for tool"), "{script}");
+    assert!(!script.contains("keep_witness"), "{script}");
     let containerfile = files_named(&run, "Containerfile");
     let after = containerfile
         .find("verbatim from components/after-check/Containerfile.inc")
@@ -3755,15 +3966,15 @@ fn a_finalize_hook_witness_is_checked_after_the_hooks_and_before_the_tail() {
         run.problems.issues.plain()
     );
     let script = script_if_any(&run, "components/hook-check.sh");
-    assert!(!script.contains("witness for tool"), "{script}");
+    assert!(!script.contains("keep_witness"), "{script}");
     let containerfile = files_named(&run, "Containerfile");
-    assert!(!containerfile.contains("witness.sh"), "{containerfile}");
+    assert!(!containerfile.contains(".sh.witness.sh"), "{containerfile}");
     let finalize = files_named(&run, "finalize.sh");
     let hook = finalize
         .find("source /ctx/components/hook-check/finalize.sh")
         .expect("the finalize layer runs the hook");
     let witness = finalize
-        .find("component hook-check provides tool")
+        .find("check_witness 'hook-check' 'tool'")
         .expect("the finalize layer checks the witness");
     let tail = finalize
         .find("zz-opt-symlinks.conf")
@@ -3795,7 +4006,7 @@ fn a_tail_fragment_witness_is_checked_in_its_own_layer() {
     );
     let script = files_named(&run, "components/tail-check.sh");
     assert!(
-        script.contains("component tail-check provides tool"),
+        script.contains("keep_witness 'tail-check' 'tool'"),
         "{script}"
     );
     let containerfile = files_named(&run, "Containerfile");
@@ -3904,7 +4115,7 @@ fn a_fragment_witness_gets_its_own_step() {
     );
     let script = files_named(&run, "components/inc-check.sh.witness.sh");
     assert!(
-        script.contains("component inc-check provides tool"),
+        script.contains("keep_witness 'inc-check' 'tool'"),
         "{script}"
     );
 }

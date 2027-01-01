@@ -7,6 +7,7 @@ source: tests/golden/harness.rs
 ==== generated/lib/kernel.helper.sh
 ==== generated/lib/selinux.helper.sh
 ==== generated/lib/sign.helper.sh
+==== generated/lib/witness.helper.sh
 ==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
@@ -669,7 +670,7 @@ component "buildc-org/fedora-family"
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "64384104a97748ac482eace869f6ebae92cac92cb2f0b6f929f364669fb81904",
-  "files": 19
+  "root": "798848e23f58ea07388b737954273c356d70bc9818df846705ea4b7c19711f8c",
+  "files": 20
 }
 ==== generated/example/components/fedora-family/lib/packages.helper.sh

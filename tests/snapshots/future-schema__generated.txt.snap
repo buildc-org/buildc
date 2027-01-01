@@ -7,6 +7,7 @@ source: tests/golden/harness.rs
 ==== generated/lib/kernel.helper.sh
 ==== generated/lib/selinux.helper.sh
 ==== generated/lib/sign.helper.sh
+==== generated/lib/witness.helper.sh
 ==== generated/lib/wrap.helper.sh
 ==== generated/lib/build-record.sh
 ==== generated/scripts/lint.sh
@@ -298,6 +299,6 @@ die "ssh did not answer in ten minutes; the serial console is ${dir}/console.log
 ==== generated/plan.json
 ==== generated/snapshot.json
 {
-  "root": "e1dcd2713f47dc656a6c3060a9d1163d69e9ee2b2d5adc6b3f8b06b0badea900",
-  "files": 13
+  "root": "10fd497db4db59630747368b94878cc2ce6b9e90cccae7a6c6383ef3f474c10d",
+  "files": 14
 }

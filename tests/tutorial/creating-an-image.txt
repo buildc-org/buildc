@@ -21,7 +21,7 @@ A thick arrow points from a component to what it lists or imports.
 
 ```mermaid
 graph LR
-    base["quay.io/fedora/fedora-bootc:44"]
+    base["quay.io/fedora/fedora-bootc:45"]
     m0["kde"]
     m1["workstation-1"]
     m1 ==>|"lists"| base

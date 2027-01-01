@@ -1357,7 +1357,7 @@ mod tests {
                 ("components/two.kdl", &build_on("alma")),
                 (
                     "components/editor/component.kdl",
-                    "schema-version 1\n\nprovides \"extra\" replace=#false\npackages \"nano\"\n",
+                    "schema-version 1\n\nprovides \"extra\" role=\"fallback\"\npackages \"nano\"\n",
                 ),
                 (
                     "components/base-image/alma/component.kdl",

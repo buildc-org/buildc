@@ -1983,7 +1983,7 @@ mod tests {
         .unwrap();
         crate::init::put(
             &root.join("components/os-release/component.kdl"),
-            "schema-version 1\n\ndescription \"Image name and URLs\"\n\nprovides \"os-release\" exclusive=#true\n\noption \"name\" type=\"string\" {\n    default \"\"\n}\n\noption \"home-url\" type=\"string\" {\n    default \"\"\n}\n\noption \"bug-report-url\" type=\"string\" {\n    default \"\"\n}\n",
+            "schema-version 1\n\ndescription \"Image name and URLs\"\n\nprovides \"os-release\" role=\"exclusive\"\n\noption \"name\" type=\"string\" {\n    default \"\"\n}\n\noption \"home-url\" type=\"string\" {\n    default \"\"\n}\n\noption \"bug-report-url\" type=\"string\" {\n    default \"\"\n}\n",
         )
         .unwrap();
         let image = Image::collect(

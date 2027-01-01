@@ -409,6 +409,7 @@ pub fn expand(
 ) -> Issues {
     let mut seeded = Settled::default();
     let mut pass = 0;
+    let mut stepped_aside = std::collections::BTreeSet::new();
     let mut issues = loop {
         pass += 1;
         let mut issues = Issues::default();
@@ -435,7 +436,16 @@ pub fn expand(
             });
         let placed = reorder(image);
         let order = crate::resolve::order::sort(image, &mut Issues::default());
-        let (presence, _) = crate::resolve::graph::walk(image, &order);
+        let (presence, yielded) = crate::resolve::graph::walk(image, &order, &[]);
+        let aside: std::collections::BTreeSet<String> = yielded
+            .iter()
+            .map(|(at, _)| image.entries[*at].path.clone())
+            .collect();
+        let wavering: Vec<String> = aside
+            .symmetric_difference(&stepped_aside)
+            .map(|path| format!("`{path}`"))
+            .collect();
+        stepped_aside = aside;
         restore(image, &placed);
         // A gate can change the listed components and the listed components change presence. The pass repeats until presence stops changing.
         let present = presence == image.presence;
@@ -453,11 +463,19 @@ pub fn expand(
                     &image.src,
                 )
                 .at(image.span, "presence keeps changing")
-                .help(
-                    "a gate reads a capability that a component it lists in turn provides or \
+                .help(match wavering.is_empty() {
+                    true => {
+                        "a gate reads a capability that a component it lists in turn provides or \
                          removes; move the gate so that it reads a capability from an earlier \
-                         component",
-                ),
+                         component"
+                            .to_string()
+                    }
+                    false => format!(
+                        "a gate reads a capability of the fallback {} and lists another provider of \
+                         it; move that provider out of the gate",
+                        crate::said(&wavering)
+                    ),
+                }),
             );
             break issues;
         }

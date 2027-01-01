@@ -214,6 +214,9 @@ const GATED: &[Node] = &[
     crate::parse::tree::SEGMENT,
 ];
 
+const EXCLUSIVE: &str = "exclusive";
+const FALLBACK: &str = "fallback";
+
 #[rustfmt::skip]
 const PROVIDES_PROPS: &[Prop] = &[
     Prop { name: "witness", kind: Kind::Str,
@@ -227,15 +230,13 @@ const PROVIDES_PROPS: &[Prop] = &[
         desc: "Whether the `witness` exists only while the build runs.",
         say: Say::new("`build-only` takes #true or #false", "not a boolean", ""),
         missing: Say::NONE },
-    Prop { name: "exclusive", kind: Kind::Bool,
-        desc: "Whether a second enabled provider of the capability conflicts with this one.",
-        say: Say::new("`exclusive` takes #true or #false", "not a boolean", ""),
-        missing: Say::NONE },
-    Prop { name: "replace", kind: Kind::Bool,
-        desc: "Whether the component builds when an earlier component already provides the \
-            capability. With `#false`, the component is skipped when every capability that it \
-            marks this way is present from the base or an earlier component in build order.",
-        say: Say::new("`replace` takes #true or #false", "not a boolean", ""),
+    Prop { name: "role", kind: Kind::One(&[EXCLUSIVE, FALLBACK]),
+        desc: "What the component does if another component provides the capability too. \
+            With `\"fallback\"`, it builds only if nothing else in the image provides the \
+            capability. With `\"exclusive\"`, `buildc check` refuses a second provider. Without \
+            `role`, both components build.",
+        say: Say::new("`{}` is not a role", "not fallback or exclusive",
+            "`role=\"fallback\"` or `role=\"exclusive\"`"),
         missing: Say::NONE },
     Prop { name: "version", kind: Kind::Str,
         desc: "The version that the base probe or the build measured for this capability.",
@@ -253,7 +254,7 @@ const PROVIDED: Node = Node::new("",
     .arg(Arg::None, Say::new("`{}` is a second name on one line of the block", "one name per line",
         "give each name its own line"))
     .props(PROVIDES_PROPS, Say::new("unknown `provides` property `{}`", "not part of the schema",
-        "a provided name accepts `witness`, `build-only`, `exclusive`, `replace`, `version` and `package`"))
+        "a provided name accepts `witness`, `build-only`, `role`, `version` and `package`"))
     .children(&[], Say::new("a provided name holds no `{}`", "not part of the schema", ""));
 
 #[rustfmt::skip]
@@ -453,7 +454,7 @@ pub const COMPONENT: Node = Node::new("component",
         Node::new("provides", "A capability that this component provides for the components that require it.").about("A name is one or more lowercase segments joined by `/`. Each segment starts with a lowercase letter. `base-image` is provided by a `base` node. A manifest cannot declare it. A provided name also counts as each name above it. `provides \"build-environment/dnf\"` meets `requires \"build-environment\"`, `targets \"build-environment\"` and `on \"build-environment\"`. A component provides a name below another name only where it supplies that capability too.").example("\"flatpak\"")
             .arg(Arg::Names, Say::new("`{}` needs a capability name", "nothing named", ""))
             .props(PROVIDES_PROPS, Say::new("unknown `provides` property `{}`", "not part of the schema",
-                "`provides` accepts `witness`, `build-only`, `exclusive`, `replace`, `version` and `package`"))
+                "`provides` accepts `witness`, `build-only`, `role`, `version` and `package`"))
             .children(&[PROVIDED], Say::NONE)
             .notes(&[
                 "The build checks the finished image for the witness file.",
@@ -474,9 +475,18 @@ pub const COMPONENT: Node = Node::new("component",
                  unlocks LUKS. `buildc build` then proves that the binary is present before the \
                  installer offers it.",
                 "Many enabled components may provide one capability. If one of them declares it \
-                 `exclusive=#true`, then `buildc check` refuses a second provider that builds \
+                 `role=\"exclusive\"`, then `buildc check` refuses a second provider that builds \
                  into the same image. `buildc add component` asks whether to replace the \
                  first.",
+                "A component with `role=\"fallback\"` steps aside for the base and for any \
+                 component of the image that is no fallback. The place where the image lists that \
+                 component does not matter. If two fallbacks provide one capability, then the \
+                 first one in build order builds. A provider that the fallback itself lists does \
+                 not count.",
+                "A component with more than one fallback capability steps aside only if each of \
+                 them has another provider. The components that it lists still build. `buildc \
+                 why` and the plan name the skipped component and the provider that took its \
+                 place.",
                 "A capability name is lowercase letters, digits and dashes, and starts with a \
                  letter. The generated graph writes the name unquoted into a mermaid label and a \
                  markdown table cell.",
@@ -1599,7 +1609,7 @@ impl Component {
             hidden: false,
             provides: Vec::new(),
             exclusive: Vec::new(),
-            yields: Vec::new(),
+            fallback: Vec::new(),
             declared: Vec::new(),
             requires: Vec::new(),
             base: None,
@@ -2273,11 +2283,10 @@ impl Component {
                         _ => version,
                     };
                     self.locate(named.node, &name, decl.span, src, issues);
-                    if flag(named.node, "exclusive") {
-                        self.exclusive.push(name.clone());
-                    }
-                    if boolean(named.node, "replace") == Some(false) {
-                        self.yields.push(name.clone());
+                    match prop(named.node, "role") {
+                        Some(EXCLUSIVE) => self.exclusive.push(name.clone()),
+                        Some(FALLBACK) => self.fallback.push(name.clone()),
+                        _ => {}
                     }
                     self.provides.push(Capability {
                         name,
@@ -3204,7 +3213,7 @@ pub struct Summary {
     pub hidden: bool,
     pub provides: Vec<String>,
     pub exclusive: Vec<String>,
-    pub yields: Vec<String>,
+    pub fallback: Vec<String>,
     pub targets: Vec<String>,
     pub requires: Vec<String>,
     pub prefers: std::collections::BTreeMap<String, String>,
@@ -3253,27 +3262,24 @@ pub fn summary(file: &Path, at: &str) -> Summary {
     let mut provides = listed("provides");
     provides.extend(strings("key").iter().map(|kind| key_capability(kind)));
     provides.extend(based.then(|| BASE_IMAGE.to_string()));
-    let mut exclusive: Vec<String> = nodes
-        .iter()
-        .filter(|node| node.name().value() == "provides")
-        .flat_map(|node| names(node))
-        .filter(|named| flag(named.node, "exclusive"))
-        .map(|named| named.name.to_string())
-        .collect();
+    let with_role = |role: &str| -> Vec<String> {
+        nodes
+            .iter()
+            .filter(|node| node.name().value() == "provides")
+            .flat_map(|node| names(node))
+            .filter(|named| prop(named.node, "role") == Some(role))
+            .map(|named| named.name.to_string())
+            .collect()
+    };
+    let mut exclusive = with_role(EXCLUSIVE);
     exclusive.extend(based.then(|| BASE_IMAGE.to_string()));
-    let yields = nodes
-        .iter()
-        .filter(|node| node.name().value() == "provides")
-        .flat_map(|node| names(node))
-        .filter(|named| boolean(named.node, "replace") == Some(false))
-        .map(|named| named.name.to_string())
-        .collect();
+    let fallback = with_role(FALLBACK);
     Summary {
         description: strings("description").join(" "),
         hidden: hidden_nodes(nodes.iter().copied()),
         provides,
         exclusive,
-        yields,
+        fallback,
         targets: strings("targets"),
         requires: nodes
             .iter()
@@ -3690,7 +3696,7 @@ mod tests {
 
     #[test]
     fn a_block_gives_each_name_its_own_properties() {
-        let text = "schema-version 1\nprovides {\n    \"one\"\n    \"two\" witness=\"/usr/bin/two\" exclusive=#true\n}\nrequires { \"three\"; \"four\"; }\n";
+        let text = "schema-version 1\nprovides {\n    \"one\"\n    \"two\" witness=\"/usr/bin/two\" role=\"exclusive\"\n}\nrequires { \"three\"; \"four\"; }\n";
         let mut issues = Issues::default();
         let component = Component::parse(
             "block",
@@ -3715,10 +3721,10 @@ mod tests {
     fn a_block_refuses_a_property_on_itself_and_two_names_on_one_line() {
         let found = parsed(
             "block-refused",
-            "provides exclusive=#true {\n    \"one\"\n}\nrequires {\n    \"a\" \"b\"\n}\n",
+            "provides role=\"exclusive\" {\n    \"one\"\n}\nrequires {\n    \"a\" \"b\"\n}\n",
         );
         assert!(
-            found.contains(&"`exclusive` describes one name of the `provides` block".to_string()),
+            found.contains(&"`role` describes one name of the `provides` block".to_string()),
             "{found:?}"
         );
         assert!(
@@ -3957,7 +3963,7 @@ refuses "grub2_nousb_argument" because="two"
         let file = dir.join(layout::MANIFEST_FILE);
         std::fs::write(
             &file,
-            "provides \"one\" exclusive=#true\nprovides \"two\"\nkey \"cosign\" { generator \"cosign\" }\n",
+            "provides \"one\" role=\"exclusive\"\nprovides \"two\"\nkey \"cosign\" { generator \"cosign\" }\n",
         )
         .unwrap();
         let read = summary(&file, "");
@@ -3971,12 +3977,12 @@ refuses "grub2_nousb_argument" because="two"
             std::env::temp_dir().join(format!("buildc-summary-yields-{}.kdl", std::process::id()));
         std::fs::write(
             &file,
-            "provides \"one\" replace=#false\nprovides \"two\"\nrequires \"three\" replace=#false\n",
+            "provides \"one\" role=\"fallback\"\nprovides \"two\"\nrequires \"three\" role=\"fallback\"\n",
         )
         .unwrap();
         let read = summary(&file, "");
         std::fs::remove_file(&file).unwrap();
-        assert_eq!(read.yields, ["one"]);
+        assert_eq!(read.fallback, ["one"]);
     }
 
     #[test]

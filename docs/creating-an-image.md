@@ -433,7 +433,7 @@ provides {
     "plasma-desktop" witness="/usr/bin/plasmashell"
 }
 
-provides "display-manager" exclusive=#true
+provides "display-manager" role="exclusive"
 
 requires "build-environment"
 
@@ -451,7 +451,7 @@ on "distro/fedora" {
 }
 ```
 
-`targets` restricts a component to images where one of the capabilities that `targets` lists is present before the component builds. KDE Plasma builds on Fedora and on every distribution of the Debian lineage. `provides` and `requires` name capabilities that a component supplies or needs. A graphical app requires `graphical-session` and a desktop provides it. `exclusive=#true` means a second provider conflicts and `buildc check` refuses a build that would hold two display managers.
+`targets` restricts a component to images where one of the capabilities that `targets` lists is present before the component builds. KDE Plasma builds on Fedora and on every distribution of the Debian lineage. `provides` and `requires` name capabilities that a component supplies or needs. A graphical app requires `graphical-session` and a desktop provides it. `role="exclusive"` means a second provider conflicts and `buildc check` refuses a build that would hold two display managers. A component with `role="fallback"` builds only if nothing else in the image provides the capability.
 
 `packages` installs through the `install_packages` helper that the `build-environment` component defines. On this base that component is `build-environment/dnf`. The packages therefore install with dnf. A short list goes on one line. A long one goes in a block with one name per line. Each `packages` node installs as one batch. `on "distro/fedora"` applies the declarations inside it where the named capability is present. One component therefore handles the differences between distributions.
 

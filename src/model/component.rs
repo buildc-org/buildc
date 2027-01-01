@@ -258,8 +258,7 @@ pub struct Component {
     pub hidden: bool,
     pub provides: Vec<Capability>,
     pub exclusive: Vec<String>,
-    /// The capabilities that the manifest marks `replace=#false`.
-    pub yields: Vec<String>,
+    pub fallback: Vec<String>,
     pub declared: Vec<Declared>,
     pub requires: Vec<Requirement>,
     pub base: Option<BaseFacts>,

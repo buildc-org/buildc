@@ -38,7 +38,7 @@ source: tests/golden/harness.rs
   x `shell-tools` is provided by more than one enabled component
     ,-[tests/repos/broken-graph/components/core/two/component.kdl:10:5]
   9 |     "rechunking"
- 10 |     "shell-tools" exclusive=#true
+ 10 |     "shell-tools" role="exclusive"
     :     ^^^^^^|^^^^^^
     :           `-- also provided elsewhere
  11 | }

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub fn skip(image: &mut Image) {
-    let (_, yielded) = walk(image, &(0..image.entries.len()).collect::<Vec<_>>());
+    let (_, yielded) = walk(image, &in_order(image), &[]);
     let mut kept: Vec<Entry> = Vec::new();
     for (at, entry) in std::mem::take(&mut image.entries).into_iter().enumerate() {
         match yielded.iter().find(|(skipped, _)| *skipped == at) {
@@ -21,13 +21,61 @@ pub fn skip(image: &mut Image) {
     image.entries = kept;
 }
 
+pub fn replaced(image: &Image) -> Vec<String> {
+    let mut lines = Vec::new();
+    for skipped in &image.skipped {
+        let fallback = &skipped.entry;
+        for held in &skipped.by {
+            let Some(other) = image
+                .entries
+                .iter()
+                .find(|entry| entry.path == held.provider && !image.is_base(&entry.path))
+            else {
+                continue;
+            };
+            for setter in &fallback.setters {
+                let file = setter.src.name();
+                let lists =
+                    |entry: &Entry| entry.setters.iter().any(|setter| setter.src.name() == file);
+                let nests = image.entries.iter().any(|entry| {
+                    crate::parse::tree::below(&fallback.path, &entry.path).is_some() && lists(entry)
+                });
+                if lists(other) && !nests {
+                    lines.push(format!(
+                        "`{file}` lists `{}` and `{}`. `{}` is a fallback for `{}` and does not build",
+                        fallback.path, other.path, fallback.path, held.capability
+                    ));
+                }
+            }
+        }
+    }
+    lines.dedup();
+    lines
+}
+
 pub type Yielded = Vec<(usize, Vec<Provided>)>;
 
-pub fn walk(image: &Image, order: &[usize]) -> (BTreeMap<String, Vec<Provided>>, Yielded) {
+fn in_order(image: &Image) -> Vec<usize> {
+    (0..image.entries.len()).collect()
+}
+
+pub fn aside(image: &Image, joining: &[Provided]) -> Vec<String> {
+    let (_, yielded) = walk(image, &in_order(image), joining);
+    yielded
+        .into_iter()
+        .map(|(at, _)| image.entries[at].path.clone())
+        .collect()
+}
+
+pub fn walk(
+    image: &Image,
+    order: &[usize],
+    joining: &[Provided],
+) -> (BTreeMap<String, Vec<Provided>>, Yielded) {
     let mut held = image.base_held();
     let mut presence = BTreeMap::new();
     let mut yielded = Vec::new();
-    for &at in order {
+    for (place, &at) in order.iter().enumerate() {
         let entry = &image.entries[at];
         // The base and the components it imports are present for every component, including the component that lists the base.
         let in_base = |provider: &str| {
@@ -51,18 +99,48 @@ pub fn walk(image: &Image, order: &[usize]) -> (BTreeMap<String, Vec<Provided>>,
         let Some(component) = &entry.component else {
             continue;
         };
-        let providers: Option<Vec<Provided>> = match component.yields.is_empty() {
+        // If the build file writes its own base, then the file lists every component of the image.
+        // Those components are not part of the base.
+        let own = |provider: &str| {
+            (image.is_base(&image.component) || !in_base(provider))
+                && crate::resolve::imports::adds(&image.entries, &entry.path, provider)
+        };
+        // Only a later component that is no fallback takes this fallback's place because a later fallback can itself step aside.
+        let later = |name: &str| {
+            order[place + 1..]
+                .iter()
+                .filter_map(|&at| image.entries[at].component.as_ref())
+                .filter(|other| other.fallback.is_empty() && !own(&other.path))
+                .find(|other| {
+                    other
+                        .provides
+                        .iter()
+                        .any(|decl| crate::resolve::meets(&decl.name, name))
+                })
+                .map(|other| other.path.clone())
+                .or_else(|| {
+                    joining
+                        .iter()
+                        .find(|held| crate::resolve::meets(&held.capability, name))
+                        .map(|held| held.provider.clone())
+                })
+        };
+        let providers: Option<Vec<Provided>> = match component.fallback.is_empty() {
             true => None,
             false => component
-                .yields
+                .fallback
                 .iter()
                 .map(|name| {
-                    held.iter()
+                    let provider = held
+                        .iter()
+                        .filter(|held| !own(&held.provider))
                         .find(|held| crate::resolve::meets(&held.capability, name))
-                        .map(|held| Provided {
-                            capability: name.clone(),
-                            provider: held.provider.clone(),
-                        })
+                        .map(|held| held.provider.clone())
+                        .or_else(|| later(name))?;
+                    Some(Provided {
+                        capability: name.clone(),
+                        provider,
+                    })
                 })
                 .collect(),
         };
@@ -118,6 +196,22 @@ fn nowhere(index: &Index, capability: &str, image: &Image) -> String {
 }
 
 fn satisfied_by(index: &Index, image: &Image, name: &str) -> String {
+    let aside = image.skipped.iter().find(|skipped| {
+        let component = skipped.entry.component.as_ref();
+        component.is_some_and(|component| component.answers(name))
+    });
+    if let Some(skipped) = aside {
+        let by: Vec<String> = skipped
+            .by
+            .iter()
+            .map(|held| format!("`{}` provides `{}`", held.provider, held.capability))
+            .collect();
+        return format!(
+            "`{}` would satisfy it. That component is a fallback and does not build because {}",
+            skipped.entry.path,
+            crate::said(&by)
+        );
+    }
     let present: Vec<&str> = image.capabilities().collect();
     let fits = index.fitting(name, &present);
     let named = |candidates: &[&crate::provider::Provider]| -> Vec<String> {

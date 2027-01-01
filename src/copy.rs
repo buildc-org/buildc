@@ -124,14 +124,16 @@ pub fn exclusive_to(capability: &str, holder: &str) -> String {
     format!("`{capability}` is exclusive to `{holder}`")
 }
 
-pub fn exclusive_clash(capability: &str, holder: &str, image: &str) -> String {
-    format!("`{capability}` is exclusive. `{holder}` already provides it in `{image}`.")
+pub fn already_in(held: &[&str], image: &str) -> String {
+    let named: Vec<String> = held.iter().map(|name| format!("`{name}`")).collect();
+    let verb = match held.len() {
+        1 => "is",
+        _ => "are",
+    };
+    format!("{} {verb} already in `{image}`.", crate::said(&named))
 }
 
-pub fn replace(holder: &str) -> String {
-    format!("Replace `{holder}`")
-}
-
+pub const REPLACE: &str = "Replace";
 pub const CANCEL: &str = "Cancel";
 pub const CONTINUE: &str = "Continue";
 pub const RUN: &str = "Run";

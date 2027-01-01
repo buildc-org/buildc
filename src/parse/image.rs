@@ -141,41 +141,50 @@ pub fn chain(path: &str) -> Vec<&str> {
     path.split('/').filter(|part| !part.is_empty()).collect()
 }
 
-pub(crate) fn trail<'a>(nodes: &'a [KdlNode], chain: &[&str]) -> Option<Vec<&'a KdlNode>> {
-    let dotted = chain.join(".");
-    if let Some(node) = nodes.iter().find(|kid| kid.name().value() == dotted) {
-        return Some(vec![node]);
-    }
-    // A quoted name is matched before the walk over the parent segments because it holds the whole path at once.
-    let quoted = format!("/{}", chain.join("/"));
-    if let Some(node) = nodes.iter().find(|kid| kid.name().value() == quoted) {
-        return Some(vec![node]);
-    }
-    let Some((name, rest)) = chain.split_first() else {
+fn trail<'a>(nodes: &'a [KdlNode], chain: &[&str]) -> Option<Vec<(&'a KdlNode, usize)>> {
+    if chain.is_empty() {
         return Some(Vec::new());
-    };
-    let leading = format!("/{name}");
-    let matching: Vec<&KdlNode> = nodes
-        .iter()
-        .filter(|kid| {
-            let value = kid.name().value();
-            value == *name || value == leading
-        })
-        .collect();
-    let blocks = matching.iter().filter(|kid| kid.children().is_some());
-    let bare = matching.iter().filter(|kid| kid.children().is_none());
-    blocks.chain(bare).find_map(|kid| {
-        let mut found = trail(kids(kid), rest)?;
-        found.insert(0, kid);
+    }
+    nodes.iter().find_map(|node| {
+        let rest = crate::parse::tree::past(node.name().value(), chain)?;
+        let mut found = trail(kids(node), rest)?;
+        found.insert(0, (node, chain.len() - rest.len()));
         Some(found)
     })
 }
 
-pub fn unlisted(kdl: &str, chain: &[&str], held: impl Fn(&str) -> bool) -> Result<String, String> {
+pub(crate) fn lists(kdl: &str, chain: &[&str]) -> bool {
+    kdl.parse::<KdlDocument>().is_ok_and(|doc| {
+        trail(doc.nodes(), chain).is_some() || passing_name(doc.nodes(), chain).is_some()
+    })
+}
+
+fn passing_name<'a>(nodes: &'a [KdlNode], chain: &[&str]) -> Option<&'a str> {
+    nodes.iter().find_map(|node| {
+        let name = node.name().value();
+        if crate::parse::tree::segments(name).starts_with(chain) {
+            return Some(name);
+        }
+        passing_name(kids(node), crate::parse::tree::past(name, chain)?)
+    })
+}
+
+pub(crate) fn unlisted(
+    kdl: &str,
+    chain: &[&str],
+    listed_above: &[String],
+) -> Result<String, String> {
     let doc: KdlDocument = kdl.parse().map_err(|_| "is not valid KDL".to_string())?;
     let named = chain.join("/");
-    let nodes = trail(doc.nodes(), chain).ok_or_else(|| format!("does not list `{named}`"))?;
-    let target = nodes
+    let steps = trail(doc.nodes(), chain).ok_or_else(|| {
+        passing_name(doc.nodes(), chain).map_or_else(
+            || format!("does not list `{named}`"),
+            |name| {
+                format!("lists `{named}` in `{name}`, so unlisting it would unlist that path too")
+            },
+        )
+    })?;
+    let (target, _) = steps
         .last()
         .ok_or_else(|| format!("does not list `{named}`"))?;
     let below: Vec<&str> = kids(target)
@@ -189,31 +198,27 @@ pub fn unlisted(kdl: &str, chain: &[&str], held: impl Fn(&str) -> bool) -> Resul
             below.join(", ")
         ));
     }
-    let ancestors: Vec<(usize, String)> = nodes[..nodes.len() - 1]
-        .iter()
-        .zip(chain)
-        .scan(Vec::new(), |parts: &mut Vec<&str>, (node, name)| {
-            parts.push(name);
-            Some((Span::from(node.span()).offset, parts.join("/")))
-        })
-        .collect();
     let mut out = kdl.to_string();
-    cut(&mut out, target.span().into());
-    for (offset, path) in ancestors.iter().rev() {
+    let mut end = chain.len();
+    for (at, (node, links)) in steps.iter().enumerate().rev() {
+        let start = end - links;
+        let offset = Span::from(node.span()).offset;
         let Some(doc) = out.parse::<KdlDocument>().ok() else {
             break;
         };
-        let Some(node) = starting_at(doc.nodes(), *offset) else {
+        let Some(node) = starting_at(doc.nodes(), offset) else {
             break;
         };
-        if node
-            .children()
-            .is_none_or(|block| !block.nodes().is_empty())
+        let own = at + 1 == steps.len();
+        if !own
+            && node
+                .children()
+                .is_none_or(|block| !block.nodes().is_empty())
         {
             break;
         }
         let span: Span = node.span().into();
-        if held(path) {
+        if !own && listed_above.contains(&chain[..end].join("/")) {
             let end = span.offset + span.len;
             let open = out[span.offset..end]
                 .rfind('{')
@@ -222,9 +227,34 @@ pub fn unlisted(kdl: &str, chain: &[&str], held: impl Fn(&str) -> bool) -> Resul
             out.replace_range(from..end, "");
             break;
         }
+        let shortenable = !crate::parse::tree::is_explicit_path(node.name().value());
+        let kept = (start + 1..end)
+            .rev()
+            .filter(|_| shortenable)
+            .find(|upto| listed_above.contains(&chain[..*upto].join("/")));
+        if let Some(upto) = kept {
+            let text = inherited(node, &chain[start..upto]);
+            out.replace_range(span.offset..span.offset + span.len, &text);
+            break;
+        }
         cut(&mut out, span);
+        end = start;
     }
     Ok(out)
+}
+
+/// Only `library=` and `pin=` belong to the first segment of a dotted name.
+fn inherited(node: &KdlNode, segments: &[&str]) -> String {
+    let mut out = segments.join(".");
+    for entry in node.entries() {
+        if entry
+            .name()
+            .is_some_and(|key| ["library", "pin"].contains(&key.value()))
+        {
+            out.push_str(&format!(" {}", entry.to_string().trim()));
+        }
+    }
+    out
 }
 
 fn starting_at(nodes: &[KdlNode], offset: usize) -> Option<&KdlNode> {
@@ -260,7 +290,7 @@ fn cut(text: &mut String, span: Span) {
 pub fn block_close(kdl: &str, chain: &[&str]) -> Option<usize> {
     let doc: KdlDocument = kdl.parse().ok()?;
     match trail(doc.nodes(), chain)?.last() {
-        Some(node) => super::block_close(node, kdl),
+        Some((node, _)) => super::block_close(node, kdl),
         None => Some(kdl.len()),
     }
 }

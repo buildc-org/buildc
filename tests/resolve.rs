@@ -1291,13 +1291,13 @@ fn a_default_variant_names_a_declared_variant() {
 }
 
 #[test]
-fn a_quoted_option_valued_child_is_refused() {
+fn an_option_segment_with_no_segment_above_it_is_refused() {
     let issues = checked(
         "option-child-refused",
         "        consumer",
         &[(
             "consumer",
-            "option \"repo\" type=\"string\" { default \"fast\"; }\nrepos { \"{repo}\" }",
+            "option \"repo\" type=\"string\" { default \"fast\"; }\n\"{repo}\"",
         )],
     );
     assert!(issues.contains("is not a component path"), "{issues}");
@@ -2670,15 +2670,143 @@ fn a_component_directory_name_with_a_dot_is_refused() {
 }
 
 #[test]
-fn a_dotted_name_cannot_define_an_inline_component() {
-    let issues = checked(
-        "dotted-inline",
-        "        tools.vim {\n            packages \"htop\"\n        }",
-        &[],
+fn a_dotted_name_is_the_short_form_of_nested_nodes() {
+    let manifests = [
+        ("holder", "provides \"holder\""),
+        (
+            "holder/inner",
+            "requires \"holder\"\noption \"size\" type=\"string\" { default \"1\"; }",
+        ),
+        ("holder/inner/deep", ""),
+        ("folder/inner", ""),
+        ("tools/apps", ""),
+        (
+            "tools/apps/editor",
+            "option \"size\" type=\"string\" { default \"1\"; }",
+        ),
+    ];
+    let planned = |image: &str| {
+        let root = with_libraries(
+            "dotted-short-form",
+            &tools_repo(),
+            &format!("{BASE}{image}"),
+            &manifests,
+        );
+        let issues = problems(&root);
+        let plan = buildc::run(Command::Plan, None, &root).report.stdout;
+        let _ = std::fs::remove_dir_all(root);
+        assert!(issues.is_empty(), "{image}: {issues}");
+        plan
+    };
+    for (dotted, nested, listed) in [
+        (
+            "holder.inner\n",
+            "holder { inner }\n",
+            &["holder", "holder/inner"][..],
+        ),
+        ("folder.inner\n", "folder { inner }\n", &["folder/inner"]),
+        (
+            "holder.inner { size \"2\"; }\n",
+            "holder { inner { size \"2\"; }; }\n",
+            &["holder", "holder/inner"],
+        ),
+        (
+            "holder.inner { deep; }\n",
+            "holder { inner { deep; }; }\n",
+            &["holder", "holder/inner", "holder/inner/deep"],
+        ),
+        (
+            "holder.inner.deep\n",
+            "holder { inner { deep; }; }\n",
+            &["holder", "holder/inner", "holder/inner/deep"],
+        ),
+        (
+            "apps.editor library=\"tools\" { size \"2\"; }\n",
+            "apps library=\"tools\" { editor { size \"2\"; }; }\n",
+            &["apps", "apps/editor"],
+        ),
+        (
+            "holder.local { requires \"holder\"; }\n",
+            "holder { local { requires \"holder\"; }; }\n",
+            &["holder", "holder/local"],
+        ),
+        (
+            "\"/holder\" { inner.deep; }\n",
+            "\"/holder\" { inner { deep; }; }\n",
+            &["holder", "holder/inner", "holder/inner/deep"],
+        ),
+    ] {
+        let plan = planned(dotted);
+        assert_eq!(plan, planned(nested), "{dotted}");
+        for path in listed {
+            assert!(
+                plan.contains(&format!("\"path\": \"{path}\"")),
+                "{path} in {dotted}: {plan}"
+            );
+        }
+    }
+}
+
+#[test]
+fn two_dotted_names_with_one_parent_list_it_once() {
+    let root = written(
+        "dotted-siblings",
+        "holder.one\nholder.two",
+        &[("holder", ""), ("holder/one", ""), ("holder/two", "")],
     );
-    assert!(issues.contains("`tools.vim` is a dotted name"), "{issues}");
-    assert!(issues.contains("cannot define"), "{issues}");
-    assert!(issues.contains("use an undotted name"), "{issues}");
+    let issues = problems(&root);
+    let plan = buildc::run(Command::Plan, None, &root).report.stdout;
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(issues, "");
+    assert_eq!(plan.matches("\"path\": \"holder\"").count(), 1, "{plan}");
+}
+
+#[test]
+fn a_library_component_lists_the_same_paths_in_both_forms() {
+    let listed = |name: &str, source: &str| -> Vec<String> {
+        let media = format!("option \"repo\" type=\"string\" {{ default \"one\"; }}\n{source}");
+        let root = written(
+            name,
+            "media",
+            &[
+                ("media", media.as_str()),
+                ("media/sub", ""),
+                ("media/sub/leaf", ""),
+                ("sources/one", ""),
+            ],
+        );
+        let issues = problems(&root);
+        let plan = buildc::run(Command::Plan, None, &root).report.stdout;
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(issues, "", "{source}");
+        plan.lines()
+            .filter_map(|line| line.trim().strip_prefix("\"path\": "))
+            .map(str::to_string)
+            .collect()
+    };
+    for (case, dotted, nested, path) in [
+        ("own", "sub.leaf", "sub { leaf; }", "media/sub/leaf"),
+        ("root", "sources.one", "sources { one; }", "sources/one"),
+        (
+            "option",
+            "\"sources.{repo}\"",
+            "sources { \"{repo}\"; }",
+            "sources/one",
+        ),
+    ] {
+        let short = listed(&format!("library-form-dotted-{case}"), dotted);
+        assert!(
+            short
+                .iter()
+                .any(|line| line.contains(&format!("\"{path}\""))),
+            "{path}: {short:?}"
+        );
+        assert_eq!(
+            short,
+            listed(&format!("library-form-nested-{case}"), nested),
+            "{dotted}"
+        );
+    }
 }
 
 #[test]
@@ -5256,7 +5384,6 @@ fn a_child_library_leaves_a_parent_segment_of_another_library_refused() {
         found.contains("lists `kit`. The path is in `tools` and `stable`"),
         "{found}"
     );
-    assert!(found.contains("without its parent"), "{found}");
 }
 
 #[test]
@@ -7594,6 +7721,30 @@ fn a_copy_brings_its_nested_components_and_refuses_an_inline_one_alone() {
 }
 
 #[test]
+fn a_copy_of_the_end_of_a_dotted_name_is_refused_until_its_parent_is_copied() {
+    let root = remote_repo("copy-dotted", "    podman.extra library=\"stable\"\n", &[]);
+    let commit = remote_at(&root, "v1", 'a');
+    let cache = buildc::collection::seed(&root, REMOTE, "v1", &commit).unwrap();
+    std::fs::create_dir_all(cache.join("components/podman/extra")).unwrap();
+    std::fs::write(
+        cache.join("components/podman/extra/component.kdl"),
+        "schema-version 1\ndescription \"Extra\"\ntargets \"fedora\"\n",
+    )
+    .unwrap();
+    let refused = copied(&root, &["stable/podman/extra"], None).expect_err("the parent stays");
+    copied(&root, &["stable/podman"], None).expect("the copy is made");
+    let image = std::fs::read_to_string(root.join("components/checked.kdl")).unwrap();
+    let found = problems(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        refused.contains("lists `podman` and `podman/extra` in one name"),
+        "{refused}"
+    );
+    assert!(image.contains("    podman.extra\n"), "{image}");
+    assert_eq!(found, "");
+}
+
+#[test]
 fn a_path_that_a_remote_component_also_lists_is_refused() {
     let root = remote_repo(
         "copy-two-libraries",
@@ -9242,29 +9393,36 @@ fn local_vm(name: &str, repo: &str, gpu: &str) -> (PathBuf, String, buildc::mode
 }
 
 #[test]
-fn a_block_enables_the_plugin_and_its_child_and_a_dotted_name_the_child_alone() {
-    let (block_root, block, both) = local_vm(
-        "plugin-vm-block",
-        "plugins {\n    vm {\n        gpu\n    }\n}\n",
-        "",
-    );
-    let (dotted_root, dotted, alone) =
-        local_vm("plugin-vm-dotted", "plugins {\n    vm.gpu\n}\n", "");
-    let _ = std::fs::remove_dir_all(block_root);
-    let _ = std::fs::remove_dir_all(dotted_root);
-    assert_eq!(block, "");
-    let commands = |list: &buildc::model::image::List| -> Vec<String> {
-        buildc::plugin::command::listed(&list.plugins)
+fn a_dotted_plugin_name_enables_what_its_block_enables() {
+    for (case, plugins) in [
+        ("block", "vm {\n        gpu\n    }"),
+        ("dotted", "vm.gpu"),
+        (
+            "block-release",
+            "vm library=\"here\" version=\"0.1.0\" {\n        gpu\n    }",
+        ),
+        (
+            "dotted-release",
+            "vm.gpu library=\"here\" version=\"0.1.0\"",
+        ),
+    ] {
+        let (root, said, list) = local_vm(
+            &format!("plugin-vm-{case}"),
+            &format!(
+                "libraries default=\"here\" {{\n    local {{\n        here {{ source \".\" }}\n    }}\n}}\nplugins {{\n    {plugins}\n}}\n"
+            ),
+            "",
+        );
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(said, "", "{case}");
+        let commands: Vec<String> = buildc::plugin::command::listed(&list.plugins)
             .into_iter()
             .map(|(shape, _)| shape)
-            .collect()
-    };
-    assert_eq!(commands(&both), ["machine", "gpu"]);
-    let provided: Vec<&str> = both.plugins[0].provides().collect();
-    assert_eq!(provided, ["plugin:vm", "plugin:gpu"]);
-    assert_eq!(commands(&alone), ["gpu"]);
-    assert!(!alone.plugins[0].parent_on);
-    assert!(dotted.contains("`vm.gpu` requires `plugin:vm`"), "{dotted}");
+            .collect();
+        assert_eq!(commands, ["machine", "gpu"], "{case}");
+        let provided: Vec<&str> = list.plugins[0].provides().collect();
+        assert_eq!(provided, ["plugin:vm", "plugin:gpu"], "{case}");
+    }
 }
 
 #[test]

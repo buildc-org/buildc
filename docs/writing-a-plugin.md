@@ -20,13 +20,13 @@ A subdirectory of a plugin with its own `plugin.kdl` is a child plugin. Most chi
 
 A child may declare `private`. `buildc.kdl` can never name a private child; only a selection node reaches it. Any other child, including a non-private backend, can be named in `buildc.kdl`.
 
-Naming follows a build's component tree. `vm` enables the plugin and every child that extends it. `vm { gpu }` enables the plugin and `gpu`. `vm.gpu` enables `gpu` alone and the parent's commands, hooks and `provides` stay off.
+Naming follows a build's component tree. `vm` enables the plugin and every child that extends it. `vm { gpu }` enables the plugin and, of its children, only `gpu`. `vm.gpu` is the short form of that block.
 
 Offer a capability with `provides "plugin:<name>"`, for example `provides "plugin:vm"`. A plugin's name provides nothing by itself and `provides` takes only `plugin:` names. An enabled plugin provides to every image of the repository.
 
 Depend on a capability with `requires "plugin:<name>"`. A child that needs its parent declares it the same way, for example `gpu` with `requires "plugin:vm"`.
 
-`buildc check` refuses a plugin whose requirement no enabled plugin provides. `vm.gpu` alone therefore fails when `gpu` requires `plugin:vm`.
+`buildc check` refuses a plugin whose requirement no enabled plugin provides.
 
 ## Giving the plugin its image
 

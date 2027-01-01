@@ -440,7 +440,8 @@ fn add_backend(
                 .map_err(|err| Error::Operation(format!("{}: {err}", file.display())))?;
         }
         None => {
-            declaration::append_inside(&file, want.span, &setting).map_err(Error::Operation)?;
+            declaration::append_inside(&file, want.span, &[], &setting)
+                .map_err(Error::Operation)?;
         }
     }
     let (mut reread, issues) = List::load(root);

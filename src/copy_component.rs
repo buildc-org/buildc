@@ -2,7 +2,7 @@ use crate::create::Change;
 use crate::diag::Span;
 use crate::error::Error;
 use crate::layout;
-use crate::model::image::{Image, List, Setter};
+use crate::model::image::{Entry, Image, List, Setter};
 use crate::model::remote::{At, Collection};
 use crate::parse::declaration::{carried, Carried};
 use crate::provenance::origins;
@@ -779,15 +779,50 @@ fn rewrites(
                         )));
                     }
                     Carried::Bare => {}
-                    Carried::Own => out.push(Rewrite {
-                        file,
-                        node: setter.span,
-                    }),
+                    Carried::Own => {
+                        if let Some(stays) = named_with(image, entry, setter, pieces) {
+                            return Err(Error::Operation(format!(
+                                "{} lists `{stays}` and `{}` in one name, so `{stays}` would leave library `{}` too; copy `{stays}` instead, which brings `{}`",
+                                layout::under(root, Path::new(setter.src.name())).display(),
+                                entry.path,
+                                piece.library,
+                                entry.path
+                            )));
+                        }
+                        out.push(Rewrite {
+                            file,
+                            node: setter.span,
+                        });
+                    }
                 }
             }
         }
     }
     Ok(out)
+}
+
+fn named_with<'a>(
+    image: &'a Image,
+    entry: &Entry,
+    setter: &Setter,
+    pieces: &[Piece],
+) -> Option<&'a str> {
+    image
+        .entries
+        .iter()
+        .filter(|other| other.path != entry.path)
+        .filter(|other| {
+            !pieces
+                .iter()
+                .any(|piece| piece.paths().any(|path| *path == other.path))
+        })
+        .find(|other| {
+            other
+                .setters
+                .iter()
+                .any(|held| held.src.name() == setter.src.name() && held.span == setter.span)
+        })
+        .map(|other| other.path.as_str())
 }
 
 fn first_missing(path: &Path) -> PathBuf {

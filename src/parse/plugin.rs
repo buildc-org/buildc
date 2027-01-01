@@ -358,9 +358,11 @@ const COMMAND_GROUP: Node = Node::new("group", "Options of the command that the 
 #[rustfmt::skip]
 const ENABLED: Node = Node::new("", "One plugin to enable, named by its directory.")
     .about("A block under the plugin enables the plugin and the children that the block names. If the \
-        block names no child, then every child that extends the plugin is enabled. A dotted name \
-        such as `parent.child` enables the child alone, as a dotted component path lists the child \
-        alone. `buildc.kdl` never names a private child because the plugin reaches it through its own \
+        block names no child, then every child that extends the plugin is enabled. \
+        `parent.child` is the short form of `parent { child }`. `library=` and `version=` on a \
+        dotted name belong to the parent. Every other setting on the dotted name belongs to the \
+        child. \
+        `buildc.kdl` never names a private child because the plugin reaches it through its own \
         options. A child node with a value sets an option of the plugin or of the child that \
         holds the node. A setting that names a backend from another library resolves it from \
         the one library that holds it, or from the default library when several do. `library=` on the setting names the library. A child node that names a \
@@ -1926,7 +1928,11 @@ fn one(node: &KdlNode, written: &str, top: bool, src: &Source, issues: &mut Issu
                 .help("a dotted name joins a plugin and one child, as `parent.child`"),
             );
         }
-        let inner = one(node, child, false, src, issues);
+        let inner = Wanted {
+            library: None,
+            version: None,
+            ..one(node, child, false, src, issues)
+        };
         return Wanted {
             name: parent.to_string(),
             library: prop(node, "library").map(str::to_string),
@@ -1934,7 +1940,6 @@ fn one(node: &KdlNode, written: &str, top: bool, src: &Source, issues: &mut Issu
             span,
             children: vec![inner],
             settings: Vec::new(),
-            alone: true,
         };
     }
     let name = written.to_string();
@@ -1963,7 +1968,6 @@ fn one(node: &KdlNode, written: &str, top: bool, src: &Source, issues: &mut Issu
         span,
         children: Vec::new(),
         settings: Vec::new(),
-        alone: false,
     };
     for kid in kids(node) {
         match is_setting(kid) {

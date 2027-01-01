@@ -5,5 +5,7 @@ Buildc v{version}
 
 
 example/
-└── ~ example.kdl  `flatpak` added to `example`, and `browser` added to `example`
+└── ~ example.kdl
+    ├── + flatpak    Flatpak client and a daily update timer
+    └── + browser    A browser, from the second collection
 ==== exit 0

@@ -20,5 +20,10 @@ Yes
 
 
 example/
-└── ~ example.kdl  `flatpak` added to `example`, and `apps/client` added to `example`, and `desktop/client` added to `example`
+└── ~ example.kdl
+    ├── + flatpak       The provider for both namesake clients
+    ├── apps
+    │   └── + client    An app client with a namesake
+    └── desktop
+        └── + client    A desktop client with a namesake
 ==== exit 0

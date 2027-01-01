@@ -9,5 +9,7 @@ components [1-2, several, 0 for none]: 2
 
 
 example/
-└── ~ example.kdl  `hardening/coredumps` added to `example`
+└── ~ example.kdl
+    └── hardening
+        └── + coredumps    Coredump lockdown, from a collection that groups what it holds
 ==== exit 0

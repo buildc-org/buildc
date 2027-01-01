@@ -272,10 +272,6 @@ fn unresolved(want: &Wanted, why: Unresolved, importer: &Importer, libraries: &L
                 true => unnamed.into_iter().filter_map(Result::err).collect::<Vec<_>>().join("; "),
                 false => format!("add {}", names.join(" or ")),
             };
-            let alone = match want.organises {
-                true => ". A dotted name, as in `parent.child`, lists the child without its parent",
-                false => "",
-            };
             Issue::new(
                 format!(
                     "`{by}` lists `{path}`. The path is in {} and not in {}",
@@ -286,7 +282,7 @@ fn unresolved(want: &Wanted, why: Unresolved, importer: &Importer, libraries: &L
             )
             .at(span, "in another library")
             .help(format!(
-                "{fix}; a name with no `library=` reads the library of the file that lists it{alone}"
+                "{fix}; a name with no `library=` reads the library of the file that lists it"
             ))
         }
         Unresolved::Absent {
@@ -326,8 +322,7 @@ fn unresolved(want: &Wanted, why: Unresolved, importer: &Importer, libraries: &L
             .help(
                 "a name is a component path below the components folder of a library. \
                  `libraries` in buildc.kdl declares the libraries, and without it the repository \
-                 root is the only one. A dotted name is never an inline component. An inline \
-                 component takes an undotted name.",
+                 root is the only one.",
             ),
             (_, names) => {
                 let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();

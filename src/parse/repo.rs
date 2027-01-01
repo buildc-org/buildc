@@ -2236,6 +2236,26 @@ mod tests {
     }
 
     #[test]
+    fn a_dotted_plugin_name_gives_its_library_and_version_to_the_parent_alone() {
+        for text in [
+            "vm.gpu library=\"up\" version=\"1.0.0\"\n",
+            "vm library=\"up\" version=\"1.0.0\" {\n    gpu\n}\n",
+        ] {
+            let block: kdl::KdlNode = format!("plugins {{\n{text}}}").parse().unwrap();
+            let src = Source::new("buildc.kdl", text);
+            let wanted = crate::parse::plugin::wanted(&block, &src, &mut Issues::default());
+            let given = |one: &crate::plugin::Wanted| {
+                (one.name.clone(), one.library.clone(), one.version.clone())
+            };
+            assert_eq!(
+                given(&wanted[0]),
+                ("vm".into(), Some("up".into()), Some("1.0.0".into()))
+            );
+            assert_eq!(given(&wanted[0].children[0]), ("gpu".into(), None, None));
+        }
+    }
+
+    #[test]
     fn a_pin_naming_another_release_is_reported_and_this_one_is_not() {
         let other = root("other", "schema-version 1\nbuildc-version \"0.0.1\"\n");
         assert_eq!(pinned_elsewhere(&other).as_deref(), Some("0.0.1"));

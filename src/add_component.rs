@@ -2,10 +2,10 @@ use crate::error::Error;
 use crate::layout;
 use crate::model::image::{Image, List};
 use crate::parse::component::Summary;
-use crate::parse::declaration::{append, append_inside, wrap};
+use crate::parse::declaration::{append, append_inside};
 use crate::parse::local::{Listed, Place};
 use common::prompt::Prompt;
-use common::ui::tree::Change;
+use common::ui::tree::{Change, Item};
 use common::ui::{Answer, Choice};
 use std::path::{Path, PathBuf};
 
@@ -45,7 +45,7 @@ struct Reference {
     library: Option<String>,
     written: Option<String>,
     pin: Option<String>,
-    requires: Vec<String>,
+    description: String,
 }
 
 struct Owed {
@@ -59,7 +59,7 @@ struct Owed {
 struct Unlisted {
     file: PathBuf,
     name: String,
-    outside: bool,
+    listed_above: Vec<String>,
 }
 
 pub struct Add {
@@ -108,7 +108,7 @@ impl Add {
             let offer = &offers[at];
             let refused: Vec<(&Target, String)> = targets
                 .iter()
-                .filter_map(|target| Some((target, unfit_in(list, target, &offer.declares)?)))
+                .filter_map(|target| Some((target, unfit_in(list, target, &offers, at)?)))
                 .collect();
             if refused.len() == targets.len() {
                 let (target, why) = &refused[0];
@@ -134,7 +134,14 @@ impl Add {
                     continue;
                 }
                 refuse_listed(list, target, &offer.path)?;
-                placed.push((into, at));
+                for at in unlisted_parents(list, target, &offers, at)
+                    .into_iter()
+                    .chain([at])
+                {
+                    if !placed.contains(&(into, at)) {
+                        placed.push((into, at));
+                    }
+                }
             }
         }
         let owed = owed(list, &targets, &offers, &placed);
@@ -147,30 +154,33 @@ impl Add {
             say,
         )?;
         // Each provider goes above the component that requires it because the order of a component tree is its build order.
-        let mut order: Vec<(usize, usize, bool)> = Vec::new();
+        let mut order: Vec<(usize, usize)> = Vec::new();
         for (into, from) in brought {
-            let provider = (into, from, false);
-            if !placed.contains(&(into, from)) && !order.contains(&provider) {
-                order.push(provider);
+            for from in unlisted_parents(list, &targets[into], &offers, from)
+                .into_iter()
+                .chain([from])
+            {
+                if !placed.contains(&(into, from)) && !order.contains(&(into, from)) {
+                    order.push((into, from));
+                }
             }
         }
-        order.extend(placed.iter().map(|&(into, from)| (into, from, true)));
-        let all: Vec<(usize, usize)> = order.iter().map(|&(into, from, _)| (into, from)).collect();
-        let unlisted = clashes(list, &targets, &offers, &all, prompt)?;
+        order.extend(placed);
+        let unlisted = clashes(list, &targets, &offers, &order, prompt)?;
         let references = order
             .iter()
-            .map(|&(into, from, chosen)| {
+            .map(|&(into, from)| {
                 let offer = &offers[from];
                 Ok(Reference {
                     target: targets[into].listed.path.clone(),
                     path: offer.path.clone(),
                     library: offer.library.clone(),
                     written: written(list, &targets[into].listed, offer)?,
-                    pin: match (chosen, &request.pin) {
-                        (true, Some(pin)) => Some(pinned(list, offer, pin)?),
+                    pin: match &request.pin {
+                        Some(pin) if picked.contains(&from) => Some(pinned(list, offer, pin)?),
                         _ => None,
                     },
-                    requires: offer.declares.requires.clone(),
+                    description: offer.declares.description.clone(),
                 })
             })
             .collect::<Result<_, Error>>()?;
@@ -208,7 +218,12 @@ impl Add {
                 library: library.clone(),
                 written: written(list, &target.listed, &offer)?,
                 pin: pin.clone(),
-                requires: Vec::new(),
+                description: list
+                    .resolver
+                    .components_folder(library.as_deref())
+                    .map(|components| layout::manifest_at(&components.join(path)))
+                    .map(|file| crate::parse::component::summary(&file, path).description)
+                    .unwrap_or_default(),
             });
         }
         Ok(Self {
@@ -256,18 +271,25 @@ impl Add {
                 kept.push((gone.file.clone(), text.clone()));
             }
             let out = crate::parse::declaration::unlisting(
-                root,
                 &gone.file,
                 &text,
                 &gone.name,
-                gone.outside,
+                &gone.listed_above,
             )?;
             std::fs::write(&gone.file, out)
                 .map_err(|err| format!("{}: {err}", gone.file.display()))?;
-            wrote.push((
+            list_in(
+                &mut wrote,
                 layout::under(root, &gone.file),
-                Change::Updated(format!("`{}` removed", gone.name)),
-            ));
+                Item {
+                    path: crate::parse::image::segments(&gone.name)
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect(),
+                    description: String::new(),
+                    removed: true,
+                },
+            );
         }
         for reference in &self.references {
             // Each reference reloads the repository because the reference before it moved the spans in the target file.
@@ -284,14 +306,14 @@ impl Add {
                 kept.push((file.clone(), text));
             }
             let reader = list.resolver.reader_of(&file);
-            let below = crate::parse::tree::below(&target.context, &reference.path)
-                .filter(|_| reader.library == reference.library);
-            let (mut chain, leaf_name, carried) = form(&list, &target, reference, below)?;
+            let below = relative(&list, &target, reference.library.as_ref(), &reference.path);
+            let (mut chain, leaf_name) = chain_to(&target, &reference.path, below);
             let chain_refs: Vec<&str> = chain.iter().map(String::as_str).collect();
-            let (held, inherited) = match &target.place {
-                Place::Directory { .. } => crate::parse::declaration::held(&file, &chain_refs)?,
-                Place::Inline { .. } => (0, None),
+            let inside = match &target.place {
+                Place::Directory { .. } => None,
+                Place::Inline { node, .. } => Some(*node),
             };
+            let (held, inherited) = crate::parse::declaration::held(&file, inside, &chain_refs)?;
             let context = match below {
                 Some(_) => target.context.as_str(),
                 None => "",
@@ -302,16 +324,11 @@ impl Add {
             let library = match parent_library {
                 Some(_) => None,
                 None => leaf_library(&list, reference, &reader, inherited)?,
-            }
-            .or_else(|| carried.as_ref().and_then(|shown| shown.library.clone()));
+            };
             if let Some(library) = library {
                 props.push_str(&format!(" library=\"{library}\""));
             }
-            let pin = reference
-                .pin
-                .as_ref()
-                .or_else(|| carried.as_ref().and_then(|shown| shown.pin.as_ref()));
-            if let Some(pin) = pin {
+            if let Some(pin) = &reference.pin {
                 props.push_str(&format!(" pin=\"{pin}\""));
             }
             for link in chain.iter_mut().skip(held) {
@@ -322,19 +339,24 @@ impl Add {
                 chain[at] = format!("{} library=\"{library}\"", chain[at]);
             }
             let chain: Vec<&str> = chain.iter().map(String::as_str).collect();
-            match &target.place {
-                Place::Directory { .. } => append(&file, &chain, &leaf)?,
-                Place::Inline { node, .. } => append_inside(&file, *node, &wrap(&chain, &leaf))?,
+            match inside {
+                None => append(&file, &chain, &leaf)?,
+                Some(node) => append_inside(&file, node, &chain, &leaf)?,
             }
             let shown = layout::under(root, &file);
-            let said = format!("`{}` added to `{}`", reference.path, reference.target);
-            match wrote.iter_mut().find(|(path, _)| *path == shown) {
-                Some((_, Change::Updated(held))) => {
-                    held.push_str(", and ");
-                    held.push_str(&said);
-                }
-                _ => wrote.push((shown, Change::Updated(said))),
-            }
+            let item = Item {
+                path: target
+                    .inline_segments()
+                    .into_iter()
+                    .chain(crate::parse::image::segments(
+                        below.unwrap_or(&reference.path),
+                    ))
+                    .map(str::to_string)
+                    .collect(),
+                description: reference.description.clone(),
+                removed: false,
+            };
+            list_in(&mut wrote, shown, item);
         }
         Ok(wrote)
     }
@@ -557,11 +579,74 @@ fn unfit(image: &Image, declares: &Summary) -> Option<String> {
         .then(|| crate::copy::unsupported(&declares.targets))
 }
 
-fn unfit_in(list: &List, target: &Target, declares: &Summary) -> Option<String> {
-    target
-        .images
+fn unfit_in(list: &List, target: &Target, offers: &[Offer], at: usize) -> Option<String> {
+    let refused = |at: usize| {
+        target
+            .images
+            .iter()
+            .find_map(|image| unfit(&list.images[*image], &offers[at].declares))
+    };
+    refused(at).or_else(|| {
+        unlisted_parents(list, target, offers, at)
+            .into_iter()
+            .find_map(|parent| {
+                let why = refused(parent)?;
+                Some(format!(
+                    "needs its parent `{}` and that parent {why}",
+                    offers[parent].path
+                ))
+            })
+    })
+}
+
+fn unlisted_parents(list: &List, target: &Target, offers: &[Offer], at: usize) -> Vec<usize> {
+    let offer = &offers[at];
+    let below = |path| relative(list, &target.listed, offer.library.as_ref(), path).is_some();
+    let in_receiver = below(&offer.path);
+    let mut above: Vec<usize> = offers
         .iter()
-        .find_map(|at| unfit(&list.images[*at], declares))
+        .enumerate()
+        .filter(|(_, parent)| {
+            parent.library == offer.library
+                && crate::parse::tree::below(&parent.path, &offer.path).is_some()
+                && (!in_receiver || below(&parent.path))
+        })
+        .map(|(at, _)| at)
+        .collect();
+    above.sort_by_key(|at| offers[*at].path.len());
+    let listed = above
+        .iter()
+        .rposition(|at| lists_outside_gates(list, target, &offers[*at]));
+    above.split_off(listed.map_or(0, |at| at + 1))
+}
+
+fn lists_outside_gates(list: &List, target: &Target, offer: &Offer) -> bool {
+    let below = relative(list, &target.listed, offer.library.as_ref(), &offer.path);
+    let (mut blocks, leaf) = chain_to(&target.listed, &offer.path, below);
+    blocks.push(leaf);
+    let chain: Vec<&str> = target
+        .listed
+        .inline_segments()
+        .into_iter()
+        .chain(blocks.iter().map(String::as_str))
+        .collect();
+    listing(list, target, &offer.path)
+        .is_some_and(|src| crate::parse::image::lists(src.text(), &chain))
+}
+
+fn relative<'a>(
+    list: &List,
+    target: &Listed,
+    library: Option<&String>,
+    path: &'a str,
+) -> Option<&'a str> {
+    crate::parse::tree::below(&target.context, path).filter(|_| {
+        list.resolver
+            .reader_of(target.place.file())
+            .library
+            .as_ref()
+            == library
+    })
 }
 
 fn chosen(
@@ -580,7 +665,7 @@ fn chosen(
     for (at, offer) in offers.iter().enumerate() {
         let refused: Vec<&str> = targets
             .iter()
-            .filter(|target| unfit_in(list, target, &offer.declares).is_some())
+            .filter(|target| unfit_in(list, target, offers, at).is_some())
             .map(|target| target.listed.path.as_str())
             .collect();
         let listed = targets
@@ -667,18 +752,19 @@ fn pinned(list: &List, offer: &Offer, pin: &str) -> Result<String, Error> {
     Ok(crate::parse::declaration::quotable(pin)?.to_string())
 }
 
-fn refuse_listed(list: &List, target: &Target, path: &str) -> Result<(), Error> {
+fn listing<'a>(list: &'a List, target: &Target, path: &str) -> Option<&'a crate::diag::Source> {
     let file = target.listed.place.file();
-    let listed = list.images.iter().any(|image| {
-        image.entries.iter().any(|entry| {
-            entry.path == path
-                && entry
-                    .setters
-                    .iter()
-                    .any(|setter| Path::new(setter.src.name()) == file)
-        })
-    });
-    match listed {
+    list.images
+        .iter()
+        .flat_map(|image| &image.entries)
+        .filter(|entry| entry.path == path)
+        .flat_map(|entry| &entry.setters)
+        .map(|setter| &setter.src)
+        .find(|src| Path::new(src.name()) == file)
+}
+
+fn refuse_listed(list: &List, target: &Target, path: &str) -> Result<(), Error> {
+    match listing(list, target, path).is_some() {
         true => Err(Error::Operation(format!(
             "`{}` already lists `{path}`",
             target.listed.path
@@ -705,90 +791,16 @@ fn quoted(name: &str) -> String {
     }
 }
 
-/// The block names that a reference opens above its leaf, the leaf's written name,
-/// and the listed node a dotted prefix already holds.
-fn form(
-    list: &List,
-    target: &Listed,
-    reference: &Reference,
-    below: Option<&str>,
-) -> Result<
-    (
-        Vec<String>,
-        String,
-        Option<crate::parse::declaration::Shown>,
-    ),
-    String,
-> {
-    let name = below.unwrap_or(&reference.path);
-    let segments: Vec<&str> = name.split('/').filter(|part| !part.is_empty()).collect();
-    let rooted = below.is_none() && !target.context.is_empty();
-    let mut chain: Vec<String> = Vec::new();
-    let mut carried = None;
-    for at in 0..segments.len().saturating_sub(1) {
-        let prefix = segments[..=at].join("/");
-        if let Some(shown) = crate::parse::declaration::shown(target.place.file(), &prefix) {
-            if shown.name.contains('.') && !shown.name.starts_with('/') {
-                carried = Some(shown);
-                break;
-            }
-        }
-        if !opens(list, target, reference, below, &prefix)? {
-            break;
-        }
-        // A rooted reference is quoted on its first block because a bare name would read the receiving component's directory first.
-        chain.push(match chain.is_empty() && rooted {
-            true => format!("/{prefix}"),
-            false => segments[at].to_string(),
-        });
+fn chain_to(target: &Listed, path: &str, below: Option<&str>) -> (Vec<String>, String) {
+    let mut chain: Vec<String> = crate::parse::image::segments(below.unwrap_or(path))
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    if below.is_none() && !target.context.is_empty() {
+        chain[0].insert(0, '/');
     }
-    let leaf = match chain.is_empty() && rooted && carried.is_none() {
-        true => format!("/{}", segments.join("/")),
-        false => segments[chain.len()..].join("."),
-    };
-    Ok((chain, leaf, carried))
-}
-
-fn opens(
-    list: &List,
-    target: &Listed,
-    reference: &Reference,
-    below: Option<&str>,
-    prefix: &str,
-) -> Result<bool, String> {
-    if crate::parse::declaration::lists_path(target.place.file(), prefix) {
-        return Ok(true);
-    }
-    let local = match below {
-        Some(_) => crate::parse::tree::join(&target.context, prefix),
-        None => prefix.to_string(),
-    };
-    let Some(components) = list
-        .resolver
-        .components_folder(reference.library.as_deref())
-    else {
-        return Ok(false);
-    };
-    let mut dir = components.join(&local);
-    // A prefix is tested at either place because a bare name reads the component's directory first and the library root second.
-    if !dir.is_dir() && local != prefix {
-        dir = components.join(prefix);
-    }
-    if !dir.is_dir() {
-        return Ok(false);
-    }
-    if !layout::is_component(&dir) {
-        return Ok(true);
-    }
-    let summary = crate::parse::component::summary(&layout::manifest_at(&dir), prefix);
-    // A component on the path opens a block only when it provides something the added component requires.
-    // The block lists that parent as well as the child.
-    Ok(summary.provides.iter().any(|name| {
-        reference
-            .requires
-            .iter()
-            .any(|want| crate::resolve::meets(name, want))
-    }))
+    let leaf = chain.pop().unwrap_or_default();
+    (chain, leaf)
 }
 
 fn parent_library(
@@ -876,11 +888,8 @@ fn owed(list: &List, targets: &[Target], offers: &[Offer], placed: &[(usize, usi
             let fits: Vec<usize> = offers
                 .iter()
                 .enumerate()
-                .filter(|(_, offer)| {
-                    provides(offer, want)
-                        && images
-                            .iter()
-                            .all(|at| unfit(&list.images[*at], &offer.declares).is_none())
+                .filter(|(at, offer)| {
+                    provides(offer, want) && unfit_in(list, &targets[into], offers, *at).is_none()
                 })
                 .map(|(at, _)| at)
                 .collect();
@@ -1107,21 +1116,18 @@ fn clashes(
                 let named: Vec<String> = held.iter().map(ToString::to_string).collect();
                 let holder = crate::said(&named);
                 let options = [
-                    Choice::new(crate::copy::replace(&holder), ""),
+                    Choice::new(crate::copy::REPLACE, ""),
                     Choice::new(crate::copy::CANCEL, ""),
                 ];
                 let answer = match prompt.asks() {
-                    true => prompt.choose(
-                        &crate::copy::exclusive_clash(capability, &holder, &image.id),
-                        &options,
-                    )?,
+                    true => prompt.choose(&crate::copy::already_in(&held, &image.id), &options)?,
                     false => None,
                 };
                 match answer {
                     Some(0) => out.extend(held.into_iter().map(|name| Unlisted {
                         file: PathBuf::from(image.src.name()),
                         name: name.to_string(),
-                        outside: image.outside,
+                        listed_above: listed_above(image, name),
                     })),
                     Some(_) => {
                         return Err(Error::Operation(format!(
@@ -1140,6 +1146,28 @@ fn clashes(
         }
     }
     Ok(out)
+}
+
+fn list_in(wrote: &mut Vec<(PathBuf, Change)>, file: PathBuf, item: Item) {
+    match wrote.iter_mut().find(|(path, _)| *path == file) {
+        Some((_, Change::Listed(items))) => items.push(item),
+        _ => wrote.push((file, Change::Listed(vec![item]))),
+    }
+}
+
+fn listed_above(image: &Image, name: &str) -> Vec<String> {
+    image
+        .entries
+        .iter()
+        .filter(|entry| {
+            crate::parse::tree::below(&entry.path, name).is_some()
+                && entry
+                    .setters
+                    .iter()
+                    .any(|setter| setter.src.name() == image.src.name())
+        })
+        .map(|entry| entry.path.clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -1235,6 +1263,132 @@ mod tests {
         );
     }
 
+    fn shelved(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let root = repo(name);
+        for (path, text) in files {
+            crate::init::put(&root.join(path), &format!("schema-version 1\n{text}\n")).unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn a_replaced_component_leaves_the_parent_that_its_dotted_name_lists() {
+        let root = shelved(
+            "replace-dotted",
+            &[
+                (
+                    "components/ws.kdl",
+                    "base \"quay.io/fedora/fedora-bootc:44\"\n\nmedia.fast",
+                ),
+                ("components/media/component.kdl", ""),
+                (
+                    "components/media/fast/component.kdl",
+                    "provides \"codec\" exclusive=#true",
+                ),
+                ("shelf/other/component.kdl", "provides \"codec\""),
+            ],
+        );
+        let prompt = Prompt::scripted(vec!["1".to_string()]);
+        let added = Add::collect(silent("other", false), &root, &prompt, &mut |_| {})
+            .map(|add| add.apply(&root).unwrap());
+        let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(
+            added.is_ok(),
+            "{:?}",
+            added.err().map(|err| err.message().to_string())
+        );
+        assert!(
+            text.ends_with("\nmedia\nother library=\"shelf\"\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn one_answer_replaces_every_provider_of_an_exclusive_capability() {
+        let root = shelved(
+            "replace-two",
+            &[
+                (
+                    "components/ws.kdl",
+                    "base \"quay.io/fedora/fedora-bootc:44\"\n\nmedia.fast\nslow",
+                ),
+                ("components/media/component.kdl", ""),
+                ("components/media/fast/component.kdl", "provides \"codec\""),
+                ("components/slow/component.kdl", "provides \"codec\""),
+                (
+                    "shelf/other/component.kdl",
+                    "provides \"codec\" exclusive=#true",
+                ),
+            ],
+        );
+        let prompt = Prompt::scripted(vec!["1".to_string()]);
+        let wrote = Add::collect(silent("other", false), &root, &prompt, &mut |_| {})
+            .map(|add| add.apply(&root).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+        let wrote = wrote.map_err(|err| err.message().to_string()).unwrap();
+        let [(_, Change::Listed(items))] = &wrote[..] else {
+            panic!("one file lists every change");
+        };
+        let shown: Vec<(String, bool)> = items
+            .iter()
+            .map(|item| (item.path.join("/"), item.removed))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("media/fast".to_string(), true),
+                ("slow".to_string(), true),
+                ("other".to_string(), false)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_provider_whose_parent_the_build_cannot_use_is_not_offered() {
+        let root = shelved(
+            "provider-parent-unfit",
+            &[
+                ("shelf/apt/component.kdl", "targets \"distro/debian\""),
+                ("shelf/apt/extra/component.kdl", "provides \"extra\""),
+                ("shelf/tool/component.kdl", "requires \"extra\""),
+            ],
+        );
+        let listed = listed_by(&root, silent("tool", true));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            listed.map_err(|err| err.message().to_string()).unwrap(),
+            [("tool".to_string(), String::new())]
+        );
+    }
+
+    #[test]
+    fn a_parent_that_only_a_gate_lists_is_added_with_its_child() {
+        let root = shelved(
+            "gated-parent",
+            &[
+                (
+                    "components/ws.kdl",
+                    "base \"quay.io/fedora/fedora-bootc:44\" {\n    provides \"distro/fedora\"\n}\n\non \"distro/fedora\" {\n    media library=\"shelf\"\n}",
+                ),
+                ("shelf/media/component.kdl", "description \"Codecs\""),
+                ("shelf/media/fast/component.kdl", "description \"Fast codecs\""),
+            ],
+        );
+        let listed = listed_by(&root, silent("media/fast", false));
+        let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let item = |path: &str, about: &str| (path.to_string(), about.to_string());
+        assert_eq!(
+            listed.map_err(|err| err.message().to_string()).unwrap(),
+            [item("media", "Codecs"), item("media/fast", "Fast codecs")]
+        );
+        assert!(
+            text.ends_with("media library=\"shelf\" {\n    fast\n}\n"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn a_component_whose_targets_the_build_lacks_is_refused() {
         let root = repo("unsupported");
@@ -1264,7 +1418,7 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             text,
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\n\nhardware {\n    nvidia.cuda library=\"shelf\"\n}\n"
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\n\nhardware {\n    nvidia library=\"shelf\" {\n        cuda\n    }\n}\n"
         );
     }
 
@@ -1350,7 +1504,7 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             text,
-            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\ntools.podman library=\"up\"\n"
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ndesktop\ntools library=\"up\" {\n    podman\n}\n"
         );
     }
 
@@ -1415,16 +1569,11 @@ mod tests {
     }
 
     #[test]
-    fn a_listed_dotted_prefix_takes_the_child_without_a_second_listing() {
+    fn a_listed_dotted_name_takes_the_child_in_its_block() {
         let root = repo("dotted-listed");
         crate::init::put(
             &root.join("components/ws.kdl"),
             "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\nhardware.nvidia library=\"shelf\"\n",
-        )
-        .unwrap();
-        crate::init::put(
-            &root.join("shelf/hardware/nvidia/cuda/component.kdl"),
-            "schema-version 1\n",
         )
         .unwrap();
         add(&root, "hardware/nvidia/cuda", &[], None).unwrap();
@@ -1432,15 +1581,192 @@ mod tests {
         let loaded = loaded(&root);
         std::fs::remove_dir_all(&root).unwrap();
         assert!(
-            text.contains("hardware.nvidia library=\"shelf\"\n"),
+            text.ends_with("\nhardware.nvidia library=\"shelf\" {\n    cuda\n}\n"),
             "{text}"
+        );
+        assert!(loaded.is_ok(), "{:?}", loaded.err());
+    }
+
+    fn listed_by(root: &Path, request: Request) -> Result<Vec<(String, String)>, Error> {
+        let wrote = Add::collect(request, root, &Prompt::silent(), &mut |_| {})?.apply(root)?;
+        Ok(wrote
+            .into_iter()
+            .filter_map(|(_, change)| match change {
+                Change::Listed(items) => Some(items),
+                Change::Created | Change::Updated(_) => None,
+            })
+            .flatten()
+            .map(|item| (item.path.join("/"), item.description))
+            .collect())
+    }
+
+    fn silent(path: &str, dependencies: bool) -> Request {
+        Request {
+            paths: vec![path.to_string()],
+            inside: Vec::new(),
+            library: None,
+            pin: None,
+            dependencies,
+            providers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_child_brings_its_parent_and_the_providers_that_the_parent_requires() {
+        let root = repo("brings-parent");
+        for (path, text) in [
+            (
+                "shelf/media/component.kdl",
+                "schema-version 1\ndescription \"Codecs\"\nprovides \"media\"\nrequires \"repos\"\n",
+            ),
+            (
+                "shelf/media/fast/component.kdl",
+                "schema-version 1\ndescription \"Fast codecs\"\nrequires \"media\"\n",
+            ),
+            (
+                "shelf/repos/component.kdl",
+                "schema-version 1\ndescription \"Repositories\"\n",
+            ),
+        ] {
+            crate::init::put(&root.join(path), text).unwrap();
+        }
+        let refused = listed_by(&root, silent("media/fast", false));
+        let listed = listed_by(&root, silent("media/fast", true));
+        let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let Err(refused) = refused else {
+            panic!("the parent's requirement is owed");
+        };
+        assert!(
+            refused.message().contains("`shelf/media` requires `repos`")
+                && !refused.message().contains("requires `media`"),
+            "{}",
+            refused.message()
+        );
+        let item = |path: &str, about: &str| (path.to_string(), about.to_string());
+        assert_eq!(
+            listed.map_err(|err| err.message().to_string()).unwrap(),
+            [
+                item("repos", "Repositories"),
+                item("media", "Codecs"),
+                item("media/fast", "Fast codecs"),
+            ]
         );
         assert!(
-            text.contains("hardware {\n    nvidia.cuda library=\"shelf\"\n}\n"),
+            text.ends_with("repos library=\"shelf\"\nmedia library=\"shelf\" {\n    fast\n}\n"),
             "{text}"
         );
-        assert!(!text.contains("nvidia {\n        cuda\n    }\n"), "{text}");
-        assert!(loaded.is_ok(), "{:?}", loaded.err());
+    }
+
+    #[test]
+    fn a_listed_parent_is_not_added_again() {
+        let root = two_tools(
+            "parent-item",
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\ntools library=\"up\"\n",
+        );
+        let request = Request {
+            library: Some("up".to_string()),
+            ..silent("tools/podman", false)
+        };
+        let listed = listed_by(&root, request);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            listed.map_err(|err| err.message().to_string()).unwrap(),
+            [("tools/podman".to_string(), String::new())]
+        );
+    }
+
+    #[test]
+    fn a_child_added_to_an_inline_component_goes_in_the_block_of_its_parent() {
+        let head = "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\napps {\n    description \"Apps\"\n";
+        for (case, listed, added) in [
+            (
+                "inline-parent-listed",
+                "    \"/hardware\" {\n        nvidia library=\"shelf\"\n    }\n",
+                &["apps/hardware/nvidia/cuda"][..],
+            ),
+            (
+                "inline-parent-new",
+                "",
+                &["apps/hardware/nvidia", "apps/hardware/nvidia/cuda"],
+            ),
+        ] {
+            let root = repo(case);
+            crate::init::put(
+                &root.join("components/ws.kdl"),
+                &format!("{head}{listed}}}\n"),
+            )
+            .unwrap();
+            let request = Request {
+                inside: vec!["apps".to_string()],
+                ..silent("hardware/nvidia/cuda", false)
+            };
+            let items = listed_by(&root, request).map_err(|err| err.message().to_string());
+            let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
+            std::fs::remove_dir_all(&root).unwrap();
+            let shown: Vec<String> = items.unwrap().into_iter().map(|(path, _)| path).collect();
+            assert_eq!(shown, added, "{case}");
+            assert_eq!(
+                text,
+                format!("{head}    \"/hardware\" {{\n        nvidia library=\"shelf\" {{\n            cuda\n        }}\n    }}\n}}\n"),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_child_of_a_quoted_path_goes_in_its_block_without_the_parent_above_it() {
+        let root = two_tools(
+            "quoted-parent",
+            "schema-version 1\nbase \"quay.io/fedora/fedora-bootc:44\"\n\n\"/tools/podman\" library=\"up\"\n",
+        );
+        crate::init::put(
+            &root.join("up/tools/podman/compose/component.kdl"),
+            "schema-version 1\n",
+        )
+        .unwrap();
+        let request = Request {
+            library: Some("up".to_string()),
+            ..silent("tools/podman/compose", false)
+        };
+        let listed = listed_by(&root, request);
+        let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            listed.map_err(|err| err.message().to_string()).unwrap(),
+            [("tools/podman/compose".to_string(), String::new())]
+        );
+        assert!(
+            text.ends_with("\n\"/tools/podman\" library=\"up\" {\n    compose\n}\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_child_whose_parent_the_build_cannot_use_is_refused() {
+        let root = repo("parent-unfit");
+        crate::init::put(
+            &root.join("shelf/apt/component.kdl"),
+            "schema-version 1\ntargets \"distro/debian\"\n",
+        )
+        .unwrap();
+        crate::init::put(
+            &root.join("shelf/apt/extra/component.kdl"),
+            "schema-version 1\n",
+        )
+        .unwrap();
+        let refused = listed_by(&root, silent("apt/extra", false));
+        std::fs::remove_dir_all(&root).unwrap();
+        let Err(refused) = refused else {
+            panic!("the parent does not fit the build");
+        };
+        assert!(
+            refused
+                .message()
+                .contains("it needs its parent `apt` and that parent targets distro/debian"),
+            "{}",
+            refused.message()
+        );
     }
 
     #[test]

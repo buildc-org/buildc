@@ -211,7 +211,6 @@ mod tests {
             }),
             env: Vec::new(),
             options: Vec::new(),
-            parent_on: true,
             active: Vec::new(),
             child_options: Vec::new(),
             unagreed: Vec::new(),

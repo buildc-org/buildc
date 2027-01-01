@@ -36,6 +36,7 @@ pub struct Requirement {
     pub prefer: Option<String>,
 }
 
+#[derive(Default)]
 pub struct Import {
     pub path: String,
     pub variant: Option<String>,

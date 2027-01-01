@@ -23,5 +23,8 @@ Yes
 
 
 example/
-└── ~ example.kdl  `flatpak` added to `example`, and `browser` added to `example`, and `custom-kernel` added to `example`
+└── ~ example.kdl
+    ├── + flatpak          Flatpak client and a daily update timer
+    ├── + browser          A browser, from the second collection
+    └── + custom-kernel    A kernel the image pins, swapped in over the base's own
 ==== exit 0

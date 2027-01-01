@@ -868,14 +868,39 @@ fn provides(offer: &Offer, want: &str) -> bool {
     )
 }
 
+/// A component under a gate does not count because the gate can be off in the receiving image.
+/// A component of another library does not count because its path can name a different component here.
+fn brings(list: &List, target: &Target, offers: &[Offer], from: usize, want: &str) -> bool {
+    let mut brought = vec![from];
+    let mut next = 0;
+    while let Some(&at) = brought.get(next) {
+        next += 1;
+        if provides(&offers[at], want) {
+            return true;
+        }
+        for path in &offers[at].declares.own_imports {
+            let child = offers
+                .iter()
+                .position(|offer| offer.path == *path && offer.library == offers[at].library);
+            brought.extend(child.filter(|child| {
+                !brought.contains(child)
+                    && target.images.iter().all(|image| {
+                        unfit(&list.images[*image], &offers[*child].declares).is_none()
+                    })
+            }));
+        }
+    }
+    false
+}
+
 fn owed(list: &List, targets: &[Target], offers: &[Offer], placed: &[(usize, usize)]) -> Vec<Owed> {
     let mut out: Vec<Owed> = Vec::new();
     for &(into, by) in placed {
         let images = &targets[into].images;
         for want in &offers[by].declares.requires {
-            let met = placed
-                .iter()
-                .any(|&(held, from)| held == into && provides(&offers[from], want));
+            let met = placed.iter().any(|&(held, from)| {
+                held == into && brings(list, &targets[into], offers, from, want)
+            });
             if met
                 || images.is_empty()
                 || images.iter().all(|at| list.images[*at].answers(want))
@@ -2083,6 +2108,93 @@ mod tests {
         assert!(
             text.contains("flat {\n    b library=\"shelf\"\n}\n"),
             "{text}"
+        );
+    }
+
+    fn add_codecs(name: &str, codecs: &str, free: &str) -> (Result<(), Error>, String) {
+        let root = shelved(
+            name,
+            &[
+                ("shelf/codecs/component.kdl", codecs),
+                (
+                    "shelf/codecs/free/component.kdl",
+                    &format!("{free}\nprovides \"codec-source\" role=\"fallback\""),
+                ),
+                (
+                    "shelf/codecs/other/component.kdl",
+                    "provides \"codec-source\" role=\"exclusive\"",
+                ),
+            ],
+        );
+        let request = Request {
+            paths: vec!["codecs".to_string()],
+            inside: Vec::new(),
+            library: None,
+            pin: None,
+            dependencies: true,
+            providers: Vec::new(),
+        };
+        let added = Add::collect(request, &root, &Prompt::silent(), &mut |_| {})
+            .and_then(|add| Ok(add.apply(&root).map(|_| ())?));
+        let text = std::fs::read_to_string(root.join("components/ws.kdl")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        (added, text)
+    }
+
+    #[test]
+    fn a_component_that_lists_its_own_provider_asks_for_no_other() {
+        let (added, text) = add_codecs("own-provider", "free\nrequires \"codec-source\"", "");
+        added.unwrap();
+        assert!(text.ends_with("codecs library=\"shelf\"\n"), "{text}");
+    }
+
+    #[test]
+    fn a_listed_provider_that_the_build_cannot_use_does_not_meet_a_requirement() {
+        let (added, text) = add_codecs(
+            "unfit-provider",
+            "free\nrequires \"codec-source\"",
+            "targets \"distro/debian\"",
+        );
+        added.unwrap();
+        assert!(
+            text.contains("codecs library=\"shelf\" {\n    other\n}\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_listed_component_of_another_library_does_not_meet_a_requirement() {
+        for codecs in ["free library=\"me\"", "codecs { free library=\"me\" }"] {
+            let (added, _) = add_codecs(
+                "other-library",
+                &format!("{codecs}\nrequires \"codec-source\""),
+                "",
+            );
+            let Err(err) = added else {
+                panic!("the other library's component met the requirement");
+            };
+            assert!(
+                err.message().contains("each provide it"),
+                "{}",
+                err.message()
+            );
+        }
+    }
+
+    #[test]
+    fn a_provider_that_a_gate_lists_does_not_meet_a_requirement() {
+        let (added, _) = add_codecs(
+            "gated-provider",
+            "on \"distro/debian\" { free }\nrequires \"codec-source\"",
+            "",
+        );
+        let Err(err) = added else {
+            panic!("the gated provider met the requirement");
+        };
+        assert!(
+            err.message().contains("each provide it"),
+            "{}",
+            err.message()
         );
     }
 

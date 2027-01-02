@@ -274,9 +274,24 @@ impl Lock {
     }
 
     pub fn most_recorded_commit(&self, library: &str, source: &str) -> Option<&str> {
+        self.library_commit(library, source)
+            .or_else(|| self.most_recorded(library, source, |_| true))
+    }
+
+    /// A component with its own pin does not move with its library.
+    pub fn library_commit(&self, library: &str, source: &str) -> Option<&str> {
+        self.most_recorded(library, source, |held| held.pin.is_none())
+    }
+
+    fn most_recorded(
+        &self,
+        library: &str,
+        source: &str,
+        counts: impl Fn(&Locked) -> bool,
+    ) -> Option<&str> {
         let components = self
             .components()
-            .filter(|held| held.library == library && held.source == source)
+            .filter(|held| held.library == library && held.source == source && counts(held))
             .map(|held| held.commit.as_str());
         let plugins = self
             .plugins
@@ -887,6 +902,37 @@ mod tests {
         assert_eq!(
             lock.most_recorded_commit("stable", "here"),
             Some(commit.as_str())
+        );
+    }
+
+    #[test]
+    fn a_component_with_its_own_pin_does_not_set_the_library_commit() {
+        let at = |pin: Option<&str>, commit: char| Locked {
+            pin: pin.map(Into::into),
+            commit: commit.to_string().repeat(40),
+            ..locked("browser")
+        };
+        let mut lock = Lock::default();
+        lock.builds.insert(
+            "workstation".into(),
+            vec![at(Some("v1"), 'a'), at(Some("v1"), 'a'), at(None, 'b')],
+        );
+        let Locked {
+            library, source, ..
+        } = at(None, 'b');
+        let (pinned, unpinned) = ("a".repeat(40), "b".repeat(40));
+        for commit in [
+            lock.library_commit(&library, &source),
+            lock.most_recorded_commit(&library, &source),
+        ] {
+            assert_eq!(commit, Some(unpinned.as_str()));
+        }
+        lock.builds
+            .insert("workstation".into(), vec![at(Some("v1"), 'a')]);
+        assert_eq!(lock.library_commit(&library, &source), None);
+        assert_eq!(
+            lock.most_recorded_commit(&library, &source),
+            Some(pinned.as_str())
         );
     }
 

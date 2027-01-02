@@ -119,17 +119,61 @@ pub(crate) fn tree(root: &Path, collection: &Collection) -> Result<PathBuf, Stri
 }
 
 /// The run stamp holds the process id so that buildc fetches a library at most once in each run.
+fn stamped(pointer: &Path) -> bool {
+    holds(
+        &pointer.with_extension("run"),
+        &std::process::id().to_string(),
+    )
+}
+
+fn stamp(pointer: &Path) -> Result<(), String> {
+    crate::init::put(
+        &pointer.with_extension("run"),
+        &format!("{}\n", std::process::id()),
+    )
+}
+
 fn refreshed(root: &Path, url: &str, selector: &str) -> Result<(String, PathBuf), String> {
-    let run = pointer(root, url, selector)?.with_extension("run");
-    let this_run = std::process::id().to_string();
-    if std::fs::read_to_string(&run).is_ok_and(|found| found.trim() == this_run) {
+    let pointer = pointer(root, url, selector)?;
+    if stamped(&pointer) {
         if let Some(held) = cached_at(root, url, selector)? {
             return Ok(held);
         }
     }
     let found = resolve(root, url, selector)?;
-    crate::init::put(&run, &format!("{this_run}\n"))?;
+    stamp(&pointer)?;
     Ok(found)
+}
+
+/// Moves the cached commit to the lock's commit unless the cache already followed that commit.
+/// `git pull` can change the lock while the cache stays at an older commit.
+/// A cached commit can also be newer than the lock because only `buildc generate` and `buildc update` write the lock.
+pub(crate) fn follow_lock(root: &Path, url: &str, selector: &str, locked: &str) {
+    if is_commit(selector) {
+        return;
+    }
+    let Ok(pointer) = pointer(root, url, selector) else {
+        return;
+    };
+    let seen = pointer.with_extension("locked");
+    if holds(&seen, locked) {
+        return;
+    }
+    let moves =
+        cached_commit(root, url, selector).is_some_and(|held| held != locked) && !stamped(&pointer);
+    // The cache can be read-only or the network can be down.
+    // The cached commit then stays and the next run tries again.
+    if moves
+        && (at_commit(root, url, locked).is_err()
+            || crate::init::put(&pointer, &format!("{locked}\n")).is_err())
+    {
+        return;
+    }
+    let _ = crate::init::put(&seen, &format!("{locked}\n"));
+}
+
+fn holds(file: &Path, text: &str) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|found| found.trim() == text)
 }
 
 pub fn resolve(root: &Path, url: &str, selector: &str) -> Result<(String, PathBuf), String> {
@@ -293,10 +337,7 @@ pub fn cache_path(root: &Path, url: &str, selector: &str) -> Result<PathBuf, Str
 pub fn seed(root: &Path, url: &str, selector: &str, commit: &str) -> Result<PathBuf, String> {
     let pointer = pointer(root, url, selector)?;
     crate::init::put(&pointer, &format!("{commit}\n"))?;
-    crate::init::put(
-        &pointer.with_extension("run"),
-        &format!("{}\n", std::process::id()),
-    )?;
+    stamp(&pointer)?;
     let dir = commit_path(root, url, commit)?;
     std::fs::create_dir_all(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
     Ok(dir)
@@ -488,6 +529,62 @@ mod tests {
         assert_eq!(branch, second);
         assert_eq!(cached_commit(&root, &url, "main"), Some(second));
         assert!(at_tag(&root, &url, "main", false).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn end_run(root: &Path, url: &str, selector: &str) {
+        let run = pointer(root, url, selector).unwrap().with_extension("run");
+        let _ = std::fs::remove_file(run);
+    }
+
+    #[test]
+    fn the_cached_commit_follows_a_lock_that_another_clone_changed() {
+        let root = std::env::temp_dir().join(format!("buildc-cache-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (url, first, second) = upstream(&root);
+        let held = || cached_commit(&root, &url, "main").unwrap();
+
+        resolve(&root, &url, "main").unwrap();
+        follow_lock(&root, &url, "main", &first);
+        assert_eq!(held(), first, "a cache from before the stamp follows");
+
+        refreshed(&root, &url, "main").unwrap();
+        end_run(&root, &url, "main");
+        follow_lock(&root, &url, "main", &first);
+        assert_eq!(held(), second, "an unchanged lock keeps a newer cache");
+
+        follow_lock(&root, &url, "main", &second);
+        follow_lock(&root, &url, "main", &first);
+        assert_eq!(held(), first, "a changed lock moves the cache");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_cached_commit_stays_where_the_lock_cannot_move_it() {
+        let root = std::env::temp_dir().join(format!("buildc-cache-stay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (url, first, second) = upstream(&root);
+
+        refreshed(&root, &url, "main").unwrap();
+        follow_lock(&root, &url, "main", &first);
+        assert_eq!(
+            cached_commit(&root, &url, "main").as_ref(),
+            Some(&second),
+            "this run fetched the library"
+        );
+
+        let missing = "f".repeat(40);
+        end_run(&root, &url, "main");
+        follow_lock(&root, &url, "main", &missing);
+        assert_eq!(cached_commit(&root, &url, "main").as_ref(), Some(&second));
+        let seen = pointer(&root, &url, "main")
+            .unwrap()
+            .with_extension("locked");
+        assert!(!holds(&seen, &missing), "the next run tries again");
+
+        resolve(&root, &url, &second).unwrap();
+        follow_lock(&root, &url, &second, &first);
+        assert_eq!(cached_commit(&root, &url, &second), Some(second));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -176,6 +176,9 @@ impl Reach {
         let Some(url) = layout::named_repository(tree, kind.name()) else {
             return Ok(Some(Self::at(kind, false, tree.to_path_buf(), remote)));
         };
+        if let Some(commit) = lock.library_commit(&library.name, &url) {
+            crate::collection::follow_lock(root, &url, selector, commit);
+        }
         let named = match crate::collection::cached_tree(root, &url, selector) {
             Some(named) => named,
             None => match lock.most_recorded_commit(&library.name, &url) {
@@ -1198,6 +1201,12 @@ fn tree(root: &Path, library: &Collection, lock: &Lock) -> Result<Option<PathBuf
         At::Dir(dir) => return Ok(Some(root.join(dir)).filter(|dir| dir.is_dir())),
         At::Git(remote) => remote.url.as_deref(),
     };
+    if let Some((url, commit)) =
+        url.and_then(|url| Some((url, lock.library_commit(&library.name, url)?)))
+    {
+        let selector = crate::collection::selector(library);
+        crate::collection::follow_lock(root, url, selector, commit);
+    }
     if let Some(tree) = crate::collection::cached(root, library) {
         return Ok(Some(tree));
     }

@@ -123,7 +123,9 @@ const PLUGIN: Item = Item {
     reach: |shelf| shelf.plugins.as_ref(),
     folder: layout::plugins,
     file: layout::PLUGIN_FILE,
-    accepts: crate::model::image::is_name,
+    accepts: |path| {
+        path.split('/').count() <= 2 && path.split('/').all(crate::model::image::is_name)
+    },
 };
 
 const PIPELINE: Item = Item {
@@ -713,16 +715,57 @@ impl Libraries {
         name: &str,
         written: Option<&str>,
     ) -> Result<(Option<String>, PathBuf), Unresolved> {
-        self.item(&PLUGIN, name, written).or_else(|why| match why {
-            Unresolved::Absent { .. } => self.plugin_at_locked_commit(name, written).ok_or(why),
-            Unresolved::Undeclared { .. } | Unresolved::Ambiguous(_) => Err(why),
-        })
+        let library = match written {
+            Some(library) => self.written(library).map(str::to_string),
+            None => self.outside().library,
+        };
+        self.item_in(&PLUGIN, name, library.as_deref())
+            .or_else(|why| match why {
+                Unresolved::Absent {
+                    library: absent,
+                    unread,
+                    ..
+                } => match self.plugin_at_locked_commit(name, library.as_deref()) {
+                    Some(found) => Ok(found),
+                    None if written.is_some() => Err(Unresolved::Absent {
+                        library: absent.or_else(|| written.map(str::to_string)),
+                        elsewhere: Vec::new(),
+                        unread,
+                    }),
+                    None => Err(Unresolved::Absent {
+                        library: absent,
+                        elsewhere: self
+                            .folders(&PLUGIN)
+                            .into_iter()
+                            .map(|(holder, _)| holder)
+                            .filter(|holder| {
+                                self.item_dir(&PLUGIN, holder.as_deref(), name).is_some()
+                            })
+                            .collect(),
+                        unread: self
+                            .declared
+                            .iter()
+                            .filter(|shelf| shelf.plugins.is_none())
+                            .map(|shelf| shelf.name.clone())
+                            .collect(),
+                    }),
+                },
+                Unresolved::Undeclared { .. } | Unresolved::Ambiguous(_) => Err(why),
+            })
+    }
+
+    pub fn plugin_in_any(
+        &self,
+        name: &str,
+        written: Option<&str>,
+    ) -> Result<(Option<String>, PathBuf), Unresolved> {
+        self.item(&PLUGIN, name, written)
     }
 
     fn plugin_at_locked_commit(
         &self,
         name: &str,
-        written: Option<&str>,
+        library: Option<&str>,
     ) -> Option<(Option<String>, PathBuf)> {
         if self.follow.plugin(name) {
             return None;
@@ -731,7 +774,7 @@ impl Libraries {
             .plugins
             .iter()
             .filter(|held| held.name == name)
-            .filter(|held| written.is_none() || held.library.as_deref() == written)
+            .filter(|held| held.library.as_deref() == library)
             .find_map(|held| {
                 let shelf = self
                     .declared
@@ -796,6 +839,15 @@ impl Libraries {
                 |shelf| (kind.reach)(shelf).is_none(),
             )?,
         };
+        self.item_in(kind, path, library)
+    }
+
+    fn item_in(
+        &self,
+        kind: &Item,
+        path: &str,
+        library: Option<&str>,
+    ) -> Result<(Option<String>, PathBuf), Unresolved> {
         if let Some(found) = self.item_dir(kind, library, path) {
             return Ok((library.map(str::to_string), found));
         }

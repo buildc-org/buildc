@@ -31,8 +31,8 @@ Every command takes these options, before or after its own words. [`buildc`](#bu
 | [`buildc create repo [name]`](#buildc-create-repo) | write a repository and its first image | [repository&nbsp;layout](schema/repository.md) |
 | [`buildc create git`](#buildc-create-git) | put a directory under git control |  |
 | [`buildc create scripts [name]...`](#buildc-create-scripts) | copy the scripts that buildc supplies into scripts/ | [`scripts/`](schema/repository.md) |
-| [`buildc add plugin [name]`](#buildc-add-plugin) | enable a plugin from a declared library | [`buildc.kdl`&nbsp;›&nbsp;`plugins`](schema/buildc.md#plugins) |
-| [`buildc copy plugin [name]`](#buildc-copy-plugin) | copy a plugin into a local library and point its node at the copy | [`buildc.kdl`&nbsp;›&nbsp;`plugins`](schema/buildc.md#plugins) |
+| [`buildc add plugin [name]`](#buildc-add-plugin) | enable a plugin from a declared library | [`buildc.kdl`&nbsp;›&nbsp;`<name>`](schema/buildc.md#plugin-name) |
+| [`buildc copy plugin [name]`](#buildc-copy-plugin) | copy a plugin into a local library and point its node at the copy | [`buildc.kdl`&nbsp;›&nbsp;`<name>`](schema/buildc.md#plugin-name) |
 | [`buildc set library [name]`](#buildc-set-library) | add a component library to the repository | [`buildc.kdl`&nbsp;›&nbsp;`libraries`](schema/buildc.md#libraries) |
 
 ### Image
@@ -738,8 +738,9 @@ example/
 ## `buildc add plugin`
 
 Enables a plugin from a declared library. The command writes the plugin's node
-in `plugins` in `buildc.kdl` with the library and version that apply, records the plugin in
-`buildc.lock.kdl`, and pulls the plugin's images by their digests.
+at the end of `buildc.kdl` with the library and version that apply, records the plugin in
+`buildc.lock.kdl`, and pulls the plugin's images by their digests. A path such as
+`disk/image-builder` enables a child plugin without its parent.
 
 It asks for:
 
@@ -763,7 +764,7 @@ It asks for:
 | `--library <name>` | the library to read the plugin from |
 | `--agree` | agree to the plugin's access without a terminal |
 
-**Schema:** [`buildc.kdl`&nbsp;›&nbsp;`plugins`](schema/buildc.md#plugins)
+**Schema:** [`buildc.kdl`&nbsp;›&nbsp;`<name>`](schema/buildc.md#plugin-name)
 
 > [!NOTE]
 > Without a terminal the command refuses unless `--agree` agrees to the access.
@@ -828,9 +829,9 @@ alone, and `buildc add component` adds it to a build.
 
 ## `buildc copy plugin`
 
-Copies a plugin from a library into a `local` library. If `plugins` in
-`buildc.kdl` enables the plugin, then its node reads the copy. The copy is the
-repository's own, and the user may edit it. No fetch changes it.
+Copies a plugin from a library into a `local` library. If `buildc.kdl` enables
+the plugin, then its node reads the copy. The copy is the repository's own and
+the user may edit it. No fetch changes it.
 
 The command copies the plugin at the commit that `buildc.lock.kdl` records, or at
 the cached commit of its library if the lock records none. It refuses a plugin
@@ -847,7 +848,7 @@ then pulls the plugin's images by their digests.
 | --- | --- |
 | `--from <library>` | the library to copy from |
 
-**Schema:** [`buildc.kdl`&nbsp;›&nbsp;`plugins`](schema/buildc.md#plugins)
+**Schema:** [`buildc.kdl`&nbsp;›&nbsp;`<name>`](schema/buildc.md#plugin-name)
 
 ## `buildc set workflows`
 

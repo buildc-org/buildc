@@ -57,12 +57,12 @@ libraries default="stable" {
 | [`github`](#github) (optional) | optionally {&nbsp;[fields](#github-fields)&nbsp;} | Everything that runs on GitHub. |
 | [`renovate`](#renovate) (optional) | optionally {&nbsp;[fields](#renovate-fields)&nbsp;} | The Renovate policy that `buildc generate` writes into `.github/renovate.json5`. |
 | [`libraries`](#libraries) (optional) | {&nbsp;[fields](#libraries-fields)&nbsp;} | The libraries this repository reads components from. |
-| [`plugins`](#plugins) (optional) | {&nbsp;[fields](#plugins-fields)&nbsp;} | The plugins that this repository enables. |
 | [`pipelines`](#pipelines) (optional) | {&nbsp;[fields](#pipelines-fields)&nbsp;} | The pipelines that run for this repository. |
 | [`library`](#library) (optional) | {&nbsp;[fields](#library-fields)&nbsp;} | Where this repository keeps the components, plugins and pipelines it offers as a library. |
 | [`manifest`](#manifest) (optional) | {&nbsp;[fields](#manifest-fields)&nbsp;} | Whether a build stamps the generated manifest onto the image as an OCI label. |
 | [`audit`](#audit) (optional) | {&nbsp;[fields](#audit-fields)&nbsp;} | How the repository treats a provenance check that fails. |
 | [`security-policy`](#security-policy) (optional) | optionally {&nbsp;[fields](#security-policy-fields)&nbsp;} | The security rules that the repository sets for every image it defines. |
+| [`<name>`](#plugin-name) (optional,&nbsp;repeatable) |  | A plugin that this repository enables, named by its directory. |
 
 <a id="schema-version"></a>
 
@@ -807,48 +807,6 @@ libraries default="stable" {
 
 Accepts: *string*
 
-<a id="plugins"></a>
-
-## `plugins` (optional)
-
-A plugin runs only when this block names it. Its tree follows the plugin's directories, as a build's tree follows the component directories.
-
-```kdl
-plugins {
-    plugin-name version="0.1.0"
-}
-```
-
-Accepts: {&nbsp;[fields](#plugins-fields)&nbsp;}
-
-<a id="plugins-fields"></a>
-
-| Field | Accepts | Description |
-| --- | --- | --- |
-| [`<name>`](#plugins-name) (optional,&nbsp;repeatable) |  | One plugin to enable, named by its directory. |
-
-> [!NOTE]
-> An enabled plugin provides each `plugin:` name of its `provides`, and of each enabled child's, to every image of the repository.
->
-> `buildc check` names each enabled plugin with its version, its library, its licence and its pin.
-
-<a id="plugins-name"></a>
-
-### `<name>` (optional, repeatable)
-
-A block under the plugin enables the plugin and the children that the block names. If the block names no child, then every child that extends the plugin is enabled. `parent.child` is the short form of `parent { child }`. `library=` and `version=` on a dotted name belong to the parent. Every other setting on the dotted name belongs to the child. `buildc.kdl` never names a private child because the plugin reaches it through its own options. A child node with a value sets an option of the plugin or of the child that holds the node. A setting that names a backend from another library resolves it from the one library that holds it, or from the default library when several do. `library=` on the setting names the library. A child node that names a backend from another library makes the backend available without choosing it. A call then runs it when the call's flag names it, as `--iso=bootc-anywhere`.
-
-```kdl
-plugins {
-    plugin-name version="0.1.0"
-}
-```
-
-| Property | Accepts | Description |
-| --- | --- | --- |
-| `library=` (optional) | *string* | The library that holds the plugin. If it is absent, then the plugin resolves from the one library that holds it, or from the default library when several do. On a setting or a child node that names a backend from another library, it names the library that holds the backend. |
-| `version=` (optional) | *string* | The release that the plugin's `plugin.kdl` must declare. If it is absent, then the plugin follows the commit of its library. |
-
 <a id="pipelines"></a>
 
 ## `pipelines` (optional)
@@ -1145,3 +1103,27 @@ Accepts: `allow` or `strict` or `deny`
 
 > [!NOTE]
 > If the rule is `strict` or `deny`, then `buildc check` names each component that ships a Containerfile fragment. The rule does not reach the `RUN` lines of a fragment.
+
+<a id="plugin-name"></a>
+
+## `<name>` (optional, repeatable)
+
+Every other node at the root of `buildc.kdl` names a plugin. A name that is neither a node of `buildc.kdl` nor a plugin is refused. A plugin adds its commands to `buildc`. A name without `library=` reads the default library. A child node with a value sets an option of the plugin. A child node without a value names a child plugin. If the block names no child, then every child that extends the plugin is enabled. `parent.child` is the short form of `parent { child }`. The `library=` and `version=` of the short form belong to the parent. A quoted path, such as `"parent/child"`, enables the child without its parent. The commands of a child join `buildc` only through its path.
+
+```kdl
+plugin-name version="0.1.0"
+```
+
+| Property | Accepts | Description |
+| --- | --- | --- |
+| `library=` (optional) | *string* | The library that holds the plugin. If it is absent, then the plugin is in the default library. On a setting or a child node, it names the library that holds the backend. If it is absent there, then the backend is in the library of its parent. |
+| `version=` (optional) | *string* | The release that the plugin's `plugin.kdl` must declare. If it is absent, then the plugin follows the commit of its library. A child takes the release of its parent. |
+
+> [!NOTE]
+> A child node that names a backend from another library makes the backend available without choosing it. A call then runs the backend when the call's flag names it, as `--iso=bootc-anywhere`.
+>
+> An enabled plugin gives every image of the repository each `plugin:` name in its own `provides` and in the `provides` of each enabled child.
+>
+> `buildc check` names each enabled plugin with its version, its library, its licence and its pin.
+>
+> `buildc.kdl` cannot name a child that its parent lists as `private`.

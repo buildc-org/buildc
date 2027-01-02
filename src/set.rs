@@ -894,7 +894,7 @@ mod tests {
             "schema-version 1\n\nlibraries { local { one { source \"one\" } } }\n",
             &library,
         );
-        let issues = crate::parse::schema::check_text(&out, &crate::parse::repo::REPO, false)
+        let issues = crate::parse::repo::check_without_plugins(&out)
             .unwrap_or_else(|err| panic!("{err}: {out:?}"));
         assert!(issues.is_empty(), "{out}\n{}", issues.plain());
         let held = crate::parse::repo::libraries_in(&out);

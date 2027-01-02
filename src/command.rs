@@ -74,9 +74,11 @@ impl Verb {
             }
             Self::CreateScripts => Some(("`scripts/`", Area::Repository, "")),
             Self::CopyComponent => Some(("`origins.kdl`", Area::Origins, "")),
-            Self::AddPlugin | Self::CopyPlugin => {
-                Some(("`buildc.kdl`&nbsp;›&nbsp;`plugins`", Area::Repo, "plugins"))
-            }
+            Self::AddPlugin | Self::CopyPlugin => Some((
+                "`buildc.kdl`&nbsp;›&nbsp;`<name>`",
+                Area::Repo,
+                "plugin-name",
+            )),
             Self::SetWorkflows => Some(("`buildc.kdl`&nbsp;›&nbsp;`github`", Area::Repo, "github")),
             Self::SetPipelines => Some((
                 "`buildc.kdl`&nbsp;›&nbsp;`pipelines`",
@@ -1977,11 +1979,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("buildc-usage-plugins-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\

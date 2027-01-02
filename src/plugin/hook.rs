@@ -887,7 +887,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
             &root.join("buildc.kdl"),
-            "schema-version 1\nname \"Root\"\nbuilds {\n    one \"./one\"\n}\nplugins {\n    reader\n}\n",
+            "schema-version 1\nname \"Root\"\nbuilds {\n    one \"./one\"\n}\nreader\n",
         )
         .unwrap();
         crate::init::put(

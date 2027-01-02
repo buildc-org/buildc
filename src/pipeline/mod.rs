@@ -482,7 +482,7 @@ fn order(
 fn unmet(name: &str, capability: &str, span: Span, src: &Source) -> Issue {
     let help = match capability.starts_with("plugin:") {
         true => {
-            format!("enable a plugin that provides `{capability}` under `plugins` in buildc.kdl")
+            format!("enable a plugin that provides `{capability}` in buildc.kdl")
         }
         false => format!(
             "name a fragment that provides `{capability}` under pipeline `{name}` in `pipelines`"

@@ -193,7 +193,11 @@ pub(crate) fn run_of(plugin: &Plugin) -> Result<&Run, String> {
 }
 
 fn init_name(plugin: &Plugin) -> String {
-    format!("buildc-plugin-{}-{}", plugin.name, std::process::id())
+    format!(
+        "buildc-plugin-{}-{}",
+        plugin.name.replace('/', "-"),
+        std::process::id()
+    )
 }
 
 pub fn run_argv(tool: Tool, launch: &Launch, host: &Host) -> Result<Vec<String>, String> {

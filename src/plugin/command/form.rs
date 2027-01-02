@@ -359,7 +359,7 @@ fn needs_of(found: &Found, name: &str) -> Option<String> {
         .path
         .iter()
         .flat_map(|command| &command.options)
-        .chain(&found.owner.options)
+        .chain(&found.enabled.plugin.options)
         .find(|option| option.name == name)
         .and_then(|option| option.needs.clone())
 }
@@ -805,8 +805,10 @@ mod tests {
                 when: Vec::new(),
                 settings: Vec::new(),
                 span: crate::diag::Span::default(),
+                ..Selection::default()
             }],
             commands: Vec::new(),
+            ..Command::default()
         };
         let mut run = run;
         for param in &mut run.params {
@@ -841,6 +843,7 @@ mod tests {
             from_install: Vec::new(),
             selections: Vec::new(),
             commands: vec![run],
+            ..Command::default()
         }];
         for name in ["qemu", "vmspawn"] {
             let mut child = probe(Access::default(), false);
@@ -875,6 +878,7 @@ mod tests {
                 span: crate::diag::Span::default(),
             }],
             span: crate::diag::Span::default(),
+            ..Selection::default()
         };
         let mut kind = param("type", false, OptType::String, "The disk image to build");
         kind.choices = vec!["qcow2".into(), "raw".into(), "iso".into()];
@@ -916,6 +920,7 @@ mod tests {
                 typed("iso", Some("iso")),
             ],
             commands: Vec::new(),
+            ..Command::default()
         };
         let mut plugin = probe(Access::default(), false);
         plugin.name = "disk".into();
@@ -929,6 +934,7 @@ mod tests {
             from_install: Vec::new(),
             selections: Vec::new(),
             commands: vec![build],
+            ..Command::default()
         }];
         // `bootc` builds no installer ISO.
         // Only `image-builder` then accepts `type` `iso`.
@@ -938,7 +944,7 @@ mod tests {
         ] {
             let mut child = probe(Access::default(), false);
             child.name = name.into();
-            child.options = vec![crate::model::options::Opt {
+            let kind = crate::model::options::Opt {
                 name: "type".into(),
                 ty: OptType::String,
                 description: String::new(),
@@ -948,7 +954,8 @@ mod tests {
                 renovate: None,
                 needs: None,
                 group: None,
-            }];
+            };
+            crate::plugin::takes(&mut child, vec![kind], Vec::new());
             plugin.children.push(child);
         }
         let mut enabled = vm();

@@ -397,7 +397,6 @@ pub const REPO: Node = Node::new("repo",
                 "`buildc` never reads the `libraries` block of a library, so the repository declares \
                  every library its builds use.",
             ]),
-        crate::parse::plugin::PLUGINS,
         crate::parse::pipeline::PIPELINES,
         Node::new("library", "Where this repository keeps the components, plugins and pipelines it offers as a library.")
             .about("A repository that another repository declares as a library offers the \
@@ -509,12 +508,27 @@ pub const REPO: Node = Node::new("repo",
             .notes(&[
                 "If the `security-policy` block is absent, then every step keeps the network.",
             ]),
-    ], Say::new("unknown node `{}` in buildc.kdl", "not part of the schema",
-        "buildc.kdl holds `schema-version`, `buildc-version`, `name`, `base-url`, `registry`, \
-         `backend`, `seed`, a `builds` block, a `github` block, \
-         a `libraries` block, a `library` block, a `plugins` block, a `pipelines` block, a `renovate` block, a `manifest` block, an `audit` block and a \
-         `security-policy` block. These nodes state what is true of the repository. An image \
-         is the component that a build in `builds` names"));
+        crate::parse::plugin::ENABLED,
+    ], Say::NONE);
+
+pub(crate) fn is_root_node(name: &str) -> bool {
+    REPO.children
+        .iter()
+        .any(|node| !node.name.is_empty() && node.name == name)
+}
+
+#[cfg(test)]
+pub(crate) fn check_without_plugins(text: &str) -> Result<Issues, String> {
+    let doc: KdlDocument = text.parse().map_err(|err| format!("{err}"))?;
+    if let Some(node) = doc
+        .nodes()
+        .iter()
+        .find(|node| !is_root_node(node.name().value()))
+    {
+        return Err(format!("`{}` is no node of buildc", node.name().value()));
+    }
+    crate::parse::schema::check_text(text, &REPO, false)
+}
 
 fn network(node: &KdlNode) -> Network {
     let both = string_arg(node).and_then(NetRule::of).unwrap_or_default();
@@ -940,7 +954,7 @@ impl List {
         );
         list.resolver.follow = follow;
         list.plugins = crate::plugin::enable(
-            &list.wanted_plugins,
+            &mut list.wanted_plugins,
             &list.resolver,
             list.schema_version,
             &list.repo_src,
@@ -1080,6 +1094,11 @@ impl List {
         };
 
         check_doc(&doc, &REPO, src, issues);
+        let plugins = doc
+            .nodes()
+            .iter()
+            .filter(|node| !is_root_node(node.name().value()));
+        self.wanted_plugins = crate::parse::plugin::wanted(plugins, src);
 
         for node in doc.nodes() {
             match node.name().value() {
@@ -1119,7 +1138,6 @@ impl List {
                         self.parse_library(library, kind, src, issues);
                     }
                 }
-                "plugins" => self.wanted_plugins = crate::parse::plugin::wanted(node, src, issues),
                 "pipelines" => {
                     self.wanted_pipelines = crate::parse::pipeline::wanted(node, src, issues);
                 }
@@ -2241,9 +2259,9 @@ mod tests {
             "vm.gpu library=\"up\" version=\"1.0.0\"\n",
             "vm library=\"up\" version=\"1.0.0\" {\n    gpu\n}\n",
         ] {
-            let block: kdl::KdlNode = format!("plugins {{\n{text}}}").parse().unwrap();
+            let doc: kdl::KdlDocument = text.parse().unwrap();
             let src = Source::new("buildc.kdl", text);
-            let wanted = crate::parse::plugin::wanted(&block, &src, &mut Issues::default());
+            let wanted = crate::parse::plugin::wanted(doc.nodes().iter(), &src);
             let given = |one: &crate::plugin::Wanted| {
                 (one.name.clone(), one.library.clone(), one.version.clone())
             };
@@ -2407,7 +2425,6 @@ colour "blue"
                 "unknown node `colour` in a build",
                 "`on` is not a bare trigger",
                 "unknown node `pull` in a workflow",
-                "unknown node `colour` in buildc.kdl",
             ]
         );
     }

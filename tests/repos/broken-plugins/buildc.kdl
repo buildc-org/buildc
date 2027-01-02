@@ -13,18 +13,17 @@ libraries default="own" {
     }
 }
 
-plugins {
-    disk version="0.2.0" {
-        timeout "90"
-        bootc
-        image-builder
-        qemu {
-            speed "fast"
-        }
-        floppy
+disk version="0.2.0" {
+    timeout "90"
+    bootc
+    image-builder
+    qemu {
+        speed "fast"
     }
-    twin
-    other library="spare"
-    absent
-    wrong
+    floppy
 }
+twin
+other library="spare"
+absent
+registy "ghcr.io/example"
+wrong

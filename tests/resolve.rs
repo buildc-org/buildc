@@ -7065,6 +7065,80 @@ fn a_locked_component_keeps_its_commit_until_update_moves_it() {
     assert_eq!(held, Some(second));
 }
 
+/// The next command runs in another process, so it finds no run stamp of its own.
+fn end_run(root: &std::path::Path, url: &str, selector: &str) {
+    let cache =
+        buildc::collection::cache_path(root, url, selector).expect("the source key is computed");
+    std::fs::remove_file(cache.with_extension("run")).expect("the cache holds a run stamp");
+}
+
+#[test]
+fn a_component_outside_the_lock_reads_the_commit_of_a_pulled_lock() {
+    let root = remote_repo("lock-pulled", "    podman library=\"stable\"\n", &[]);
+    remote_at(&root, "v1", 'a');
+    assert!(lock(&root));
+    assert!(why_of(&root, "podman").contains("Podman a"));
+    let lock_file = root.join(buildc::provenance::repo_lock::FILE);
+    let old = std::fs::read_to_string(&lock_file).unwrap();
+    std::fs::remove_file(&lock_file).unwrap();
+    remote_at(&root, "v1", 'b');
+    assert!(lock(&root));
+    // The cache of this clone stays at commit a and last followed a lock at commit a.
+    remote_at(&root, "v1", 'a');
+    end_run(&root, REMOTE, "v1");
+    let image = root.join("components/checked.kdl");
+    let listed = std::fs::read_to_string(&image).unwrap().replace(
+        "    podman library=\"stable\"\n",
+        "    podman library=\"stable\"\n    kit.podman library=\"stable\"\n",
+    );
+    std::fs::write(&image, listed).unwrap();
+    let pulled = std::fs::read_to_string(&lock_file).unwrap();
+    std::fs::write(&lock_file, old).unwrap();
+    let before = why_of(&root, "kit/podman");
+    std::fs::write(&lock_file, pulled).unwrap();
+    let after = why_of(&root, "kit/podman");
+    let _ = std::fs::remove_dir_all(root);
+    assert!(before.contains("Podman a"), "{before}");
+    assert!(after.contains("Podman b"), "{after}");
+}
+
+#[test]
+fn a_pulled_lock_moves_the_separate_repository_of_a_library() {
+    const ITEMS: &str = "https://example.invalid/items";
+    let root = remote_repo("lock-pulled-items", "    podman library=\"stable\"\n", &[]);
+    let main = buildc::collection::seed(&root, REMOTE, "v1", &"c".repeat(40)).unwrap();
+    std::fs::write(
+        main.join("buildc.kdl"),
+        format!("schema-version 1\nlibrary {{ components \"{ITEMS}\" }}\n"),
+    )
+    .unwrap();
+    let items_at = |mark: char| {
+        let cache =
+            buildc::collection::seed(&root, ITEMS, "v1", &mark.to_string().repeat(40)).unwrap();
+        for path in ["podman", "kit/podman"] {
+            std::fs::create_dir_all(cache.join(path)).unwrap();
+            std::fs::write(
+                cache.join(path).join("component.kdl"),
+                format!("schema-version 1\ndescription \"Podman {mark}\"\ntargets \"fedora\"\n"),
+            )
+            .unwrap();
+        }
+    };
+    items_at('b');
+    assert!(lock(&root));
+    items_at('a');
+    end_run(&root, ITEMS, "v1");
+    let image = root.join("components/checked.kdl");
+    let listed = std::fs::read_to_string(&image).unwrap().replace(
+        "    podman library=\"stable\"\n",
+        "    podman library=\"stable\"\n    kit.podman library=\"stable\"\n",
+    );
+    std::fs::write(&image, listed).unwrap();
+    let found = why_of(&root, "kit/podman");
+    let _ = std::fs::remove_dir_all(root);
+    assert!(found.contains("Podman b"), "{found}");
+}
+
 #[test]
 fn update_component_moves_that_path_alone() {
     let root = remote_repo(

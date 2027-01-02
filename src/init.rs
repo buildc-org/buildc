@@ -494,7 +494,7 @@ mod tests {
             "libraries default=\"local-library\" {\n    local {\n        local-library { source \".\" }\n    }\n    remote {\n        buildc { source \"https://github.com/buildc-org/library\" }\n    }\n}"
         );
         let text = format!("schema-version 1\nname \"Example\"\n{block}\n");
-        let issues = crate::parse::schema::check_text(&text, &crate::parse::repo::REPO, false)
+        let issues = crate::parse::repo::check_without_plugins(&text)
             .unwrap_or_else(|err| panic!("{err}: {text}"));
         assert!(issues.is_empty(), "{}", issues.plain());
         assert_eq!(

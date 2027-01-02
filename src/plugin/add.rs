@@ -76,7 +76,7 @@ fn resolved(
     library: Option<&str>,
     prompt: &Prompt,
 ) -> Result<(Option<String>, PathBuf), Error> {
-    let (library, dir) = match list.resolver.plugin(name, library) {
+    let (library, dir) = match list.resolver.plugin_in_any(name, library) {
         Ok(found) => found,
         Err(Unresolved::Ambiguous(holders)) => {
             let options: Vec<Choice> = holders
@@ -100,11 +100,12 @@ fn resolved(
                         crate::said(&names)
                     )
                 })?;
+            let holder = holders[at]
+                .as_deref()
+                .unwrap_or(list.resolver.own_library());
             list.resolver
-                .plugins()
-                .into_iter()
-                .find(|(library, dir)| *library == holders[at] && dir.ends_with(name))
-                .ok_or_else(|| format!("plugin `{name}` is no longer readable"))?
+                .plugin_in_any(name, Some(holder))
+                .map_err(|_| format!("plugin `{name}` is no longer readable"))?
         }
         Err(why) => {
             let (problem, _, help) = why.said(
@@ -132,10 +133,19 @@ fn revised(
     Ok((library, dir))
 }
 
-fn load(list: &List, dir: &Path) -> Result<Plugin, Error> {
+fn load(list: &List, name: &str, dir: &Path) -> Result<Plugin, Error> {
     let mut issues = crate::diag::Issues::default();
-    let plugin = crate::parse::plugin::load(dir, list.schema_version, &list.repo_src, &mut issues);
+    let plugin = crate::parse::plugin::load_enabled(
+        dir,
+        name,
+        list.schema_version,
+        &list.repo_src,
+        &mut issues,
+    );
     match (plugin, issues.is_empty()) {
+        (Some(plugin), true) if plugin.private => Err(Error::Operation(format!(
+            "the parent of plugin `{name}` lists it as private and buildc.kdl cannot name it"
+        ))),
         (Some(plugin), true) => Ok(plugin),
         _ => Err(Error::Operation(format!(
             "{}buildc stops because the plugin has the problems above",
@@ -169,11 +179,14 @@ pub fn add(
     let taken = enabled_names(&list);
     if let Some(name) = request.name.as_deref().filter(|name| taken.contains(name)) {
         return Err(Error::Operation(format!(
-            "`plugins` in buildc.kdl already enables `{name}`"
+            "buildc.kdl already enables plugin `{name}`"
         )));
     }
-    let (library, dir) = match &request.name {
-        Some(name) => resolved(&list, name, request.library.as_deref(), prompt)?,
+    let (name, (library, dir)) = match &request.name {
+        Some(name) => (
+            name.clone(),
+            resolved(&list, name, request.library.as_deref(), prompt)?,
+        ),
         None => {
             let mut offered: Vec<Offer> = offers(&list)
                 .into_iter()
@@ -201,10 +214,11 @@ pub fn add(
                     "no plugin named; `buildc add plugin <name>` names one".to_string()
                 })?;
             let offer = offered.swap_remove(at);
-            revised(&list, offer.library, &offer.plugin.name, offer.plugin.dir)?
+            let found = revised(&list, offer.library, &offer.plugin.name, offer.plugin.dir)?;
+            (offer.plugin.name, found)
         }
     };
-    let mut plugin = load(&list, &dir)?;
+    let mut plugin = load(&list, &name, &dir)?;
     let unresolved = super::resolve(&mut plugin);
     if !unresolved.is_empty() {
         return Err(Error::Operation(unresolved.join("\n")));
@@ -305,11 +319,6 @@ fn add_backend(
     let parent_library = enabled.library.as_deref();
     let plain =
         crate::plugin::foreign_holder(&list.resolver, parent, parent_library, backend, None);
-    let default_reads = plain
-        .as_ref()
-        .ok()
-        .and_then(Option::as_ref)
-        .map(|(from, _)| from.clone());
     let (library, dir) = match (named, plain) {
         (Some(named), _) => {
             crate::plugin::foreign_holder(&list.resolver, parent, parent_library, backend, Some(named))
@@ -340,12 +349,10 @@ fn add_backend(
             holders.swap_remove(at)
         }
     };
-    let library_prop = (default_reads.as_ref() != Some(&library)).then(|| {
-        format!(
-            " library={:?}",
-            library.as_deref().unwrap_or(list.resolver.own_library())
-        )
-    });
+    let library_prop = format!(
+        " library={:?}",
+        library.as_deref().unwrap_or(list.resolver.own_library())
+    );
     let path = format!("{parent}/{backend}");
     let (dir, _) = list
         .resolver
@@ -424,7 +431,6 @@ fn add_backend(
     let before = std::fs::read_to_string(&file)
         .map_err(|err| Error::Operation(format!("{}: {err}", file.display())))?;
     let problems_before = List::load(root).1.len();
-    let library_prop = library_prop.unwrap_or_default();
     let existing = option
         .as_deref()
         .and_then(|option| want.settings.iter().find(|set| set.name == option));
@@ -972,7 +978,10 @@ fn members(plugin: &Plugin) -> String {
 }
 
 fn node(plugin: &Plugin, library: Option<&str>) -> String {
-    let mut out = plugin.name.clone();
+    let mut out = match crate::plugin::child_path(&plugin.name) {
+        Some(_) => format!("{:?}", plugin.name),
+        None => plugin.name.clone(),
+    };
     if let Some(library) = library {
         out.push_str(&format!(" library={library:?}"));
     }
@@ -988,7 +997,7 @@ fn enable(root: &Path, name: &str, node: &str) -> Result<Enabled, Error> {
         .map_err(|err| Error::Operation(format!("{}: {err}", file.display())))?;
     let (_, issues) = List::load(root);
     let had = issues.len();
-    declaration::append(&file, &["plugins"], node).map_err(Error::Operation)?;
+    declaration::append_root(&file, node).map_err(Error::Operation)?;
     let (mut after, issues) = List::load(root);
     let found = after
         .plugins
@@ -1048,7 +1057,7 @@ pub fn copy(
                 )))
             }
         };
-        let wrote = copied(
+        let mut wrote = copied(
             &list,
             root,
             &folder,
@@ -1058,6 +1067,7 @@ pub fn copy(
             say,
         )?;
         let images = load_backend(&list, &folder.join(parent).join(backend))?.images();
+        wrote.extend(repointed(&list, root, parent, backend, into.as_deref())?);
         return Ok(Done { wrote, images });
     }
     let mut offered: Vec<Offer> = offers(&list)
@@ -1139,9 +1149,77 @@ pub fn copy(
                 .map(|enabled| enabled.plugin.images())
                 .unwrap_or_default()
         }
-        None => load(&list, &folder.join(&name))?.images(),
+        None => load(&list, &name, &folder.join(&name))?.images(),
     };
     Ok(Done { wrote, images })
+}
+
+fn repointed(
+    list: &List,
+    root: &Path,
+    parent: &str,
+    backend: &str,
+    into: Option<&str>,
+) -> Result<Option<(PathBuf, Change)>, Error> {
+    let path = format!("{parent}/{backend}");
+    let library = into.or(list.root_library.as_deref());
+    let mut nodes: Vec<(crate::diag::Span, Option<&str>)> = Vec::new();
+    for want in &list.wanted_plugins {
+        if want.name == path {
+            nodes.push((want.span, library));
+        }
+        if want.name != parent {
+            continue;
+        }
+        let enabled = list
+            .plugins
+            .iter()
+            .find(|enabled| enabled.plugin.name == parent);
+        let foreign = enabled.is_some_and(|enabled| {
+            let mut held = enabled.foreign_backends.iter();
+            held.any(|held| held.name == backend)
+        });
+        if !foreign {
+            continue;
+        }
+        let of_parent = enabled.is_some_and(|enabled| enabled.library.as_deref() == into);
+        // A backend without `library=` reads the library of its parent.
+        let written = match of_parent {
+            true => None,
+            false => Some(into.unwrap_or(list.resolver.own_library())),
+        };
+        let settings = want
+            .settings
+            .iter()
+            .filter(|set| set.backend_library.is_some())
+            .filter(|set| {
+                let value = set.values.first();
+                value.and_then(crate::model::options::Value::as_string) == Some(backend)
+            })
+            .map(|set| set.span);
+        let children = want
+            .children
+            .iter()
+            .filter(|child| child.name == backend)
+            .map(|child| child.span);
+        nodes.extend(settings.chain(children).map(|span| (span, written)));
+    }
+    if nodes.is_empty() {
+        return Ok(None);
+    }
+    let file = root.join(layout::REPO_FILE);
+    let mut text = std::fs::read_to_string(&file)
+        .map_err(|err| Error::Operation(format!("{}: {err}", file.display())))?;
+    nodes.sort_by_key(|(span, _)| std::cmp::Reverse(span.offset));
+    for (span, library) in nodes {
+        text = declaration::relibrary(&text, span, library)
+            .map_err(|err| Error::Operation(format!("{} {err}", file.display())))?;
+    }
+    crate::init::put(&file, &text).map_err(Error::Operation)?;
+    Ok(Some((
+        PathBuf::from(layout::REPO_FILE),
+        Change::Updated(format!("plugin `{path}` reads the copy")),
+    )))
 }
 
 fn copied(
@@ -1534,11 +1612,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buildc-add-backends-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let digest = "0".repeat(64);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"Builds a disk image or an installer ISO from a build\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
@@ -1550,12 +1624,12 @@ mod tests {
         .unwrap();
         crate::init::put(
             &root.join("plugins/disk/bootc/plugin.kdl"),
-            &format!("schema-version 1\ndescription \"Installs a build to a disk image with bootc install\"\noption \"type\" type=\"string\" {{\n    choices \"qcow2\" \"raw\"\n}}\nrun {{\n    image \"example.invalid/bootc@sha256:{digest}\"\n}}\naccess {{\n    privileged\n    writes \"out/\"\n}}\n"),
+            &format!("schema-version 1\ndescription \"Installs a build to a disk image with bootc install\"\ncommands {{\n    default {{\n        args {{\n            type {{\n                choices \"qcow2\" \"raw\"\n            }}\n        }}\n    }}\n}}\nrun {{\n    image \"example.invalid/bootc@sha256:{digest}\"\n}}\naccess {{\n    privileged\n    writes \"out/\"\n}}\n"),
         )
         .unwrap();
         crate::init::put(
             &root.join("plugins/disk/image-builder/plugin.kdl"),
-            &format!("schema-version 1\ndescription \"Builds disk images and installer ISOs with image-builder.\"\noption \"type\" type=\"string\"\nrun {{\n    image \"example.invalid/image-builder@sha256:{digest}\"\n}}\naccess {{\n    root\n    image-store\n}}\n"),
+            &format!("schema-version 1\ndescription \"Builds disk images and installer ISOs with image-builder.\"\ncommands {{\n    default {{\n        args {{\n            type\n        }}\n    }}\n}}\nrun {{\n    image \"example.invalid/image-builder@sha256:{digest}\"\n}}\naccess {{\n    root\n    image-store\n}}\n"),
         )
         .unwrap();
         let (list, issues) = List::load(&root);

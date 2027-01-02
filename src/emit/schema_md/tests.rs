@@ -14,7 +14,7 @@ fn every_example_on_the_kdl_page_is_a_valid_repo_file() {
         .collect();
     assert!(!blocks.is_empty(), "docs/kdl.md holds no kdl example");
     for text in blocks {
-        let issues = check_text(text, &repo::REPO, false)
+        let issues = repo::check_without_plugins(text)
             .unwrap_or_else(|err| panic!("docs/kdl.md: {err}\n{text}"));
         assert!(
             issues.is_empty(),

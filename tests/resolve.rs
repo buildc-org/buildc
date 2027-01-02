@@ -7402,7 +7402,7 @@ fn enable_upstream_disk(root: &std::path::Path, upstream: &std::path::Path) {
     let manifest = std::fs::read_to_string(root.join("buildc.kdl")).expect("the manifest exists");
     std::fs::write(
         root.join("buildc.kdl"),
-        format!("{manifest}plugins {{\n    disk library=\"stable\"\n}}\n"),
+        format!("{manifest}disk library=\"stable\"\n"),
     )
     .expect("the test repository is writable");
 }
@@ -8686,7 +8686,7 @@ fn named_plugins_at(root: &std::path::Path, mark: char) -> String {
 fn plugin_repo(name: &str) -> PathBuf {
     with_libraries(
         name,
-        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\nplugins {{\n    disk library=\"stable\"\n}}\n"),
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\ndisk library=\"stable\"\n"),
         BASE,
         &[],
     )
@@ -8798,11 +8798,8 @@ fn update_holds_back_a_plugin_that_asks_for_more_access_until_the_user_agrees() 
 #[test]
 fn a_local_plugin_that_names_a_tag_is_locked_by_its_digest_and_update_moves_it() {
     let root = written("plugin-local-tag", "", &[]);
-    std::fs::write(
-        root.join("buildc.kdl"),
-        format!("{CHECKED_REPO}plugins {{\n    disk\n}}\n"),
-    )
-    .expect("the test repository is writable");
+    std::fs::write(root.join("buildc.kdl"), format!("{CHECKED_REPO}disk\n"))
+        .expect("the test repository is writable");
     std::fs::create_dir_all(root.join("plugins/disk")).expect("the test repository is writable");
     std::fs::write(
         root.join("plugins/disk/plugin.kdl"),
@@ -9025,11 +9022,8 @@ fn check_names_the_commit_of_a_remote_plugin_that_the_lock_does_not_record() {
 #[test]
 fn a_local_plugin_that_names_no_tag_gets_no_lock_entry() {
     let root = written("lock-local-untagged", "", &[]);
-    std::fs::write(
-        root.join("buildc.kdl"),
-        format!("{CHECKED_REPO}plugins {{\n    disk\n}}\n"),
-    )
-    .expect("the test repository is writable");
+    std::fs::write(root.join("buildc.kdl"), format!("{CHECKED_REPO}disk\n"))
+        .expect("the test repository is writable");
     std::fs::create_dir_all(root.join("plugins/disk")).expect("the test repository is writable");
     std::fs::write(
         root.join("plugins/disk/plugin.kdl"),
@@ -9045,11 +9039,8 @@ fn a_local_plugin_that_names_no_tag_gets_no_lock_entry() {
 #[test]
 fn update_plugin_refuses_a_local_plugin_that_names_no_tag() {
     let root = written("update-local-untagged", "", &[]);
-    std::fs::write(
-        root.join("buildc.kdl"),
-        format!("{CHECKED_REPO}plugins {{\n    disk\n}}\n"),
-    )
-    .expect("the test repository is writable");
+    std::fs::write(root.join("buildc.kdl"), format!("{CHECKED_REPO}disk\n"))
+        .expect("the test repository is writable");
     std::fs::create_dir_all(root.join("plugins/disk")).expect("the test repository is writable");
     std::fs::write(
         root.join("plugins/disk/plugin.kdl"),
@@ -9111,8 +9102,8 @@ const DISK_PARENT: &str = "schema-version 1\ndescription \"Disk\"\nversion \"0.1
 option \"qcow2\" type=\"string\" {\n    default \"bootc\"\n}\n\
 option \"iso\" type=\"string\" {\n    default \"image-builder\"\n}\n\
 commands {\n    command \"disk\" {\n        command \"build\" {\n            args {\n                type {\n                    choices \"qcow2\" \"iso\"\n                    default \"qcow2\"\n                }\n                target from=\"builds\"\n            }\n\
-            \"{qcow2}\" type=\"qcow2\" {\n                type \"{type}\"\n                target-image \"{target-image}\"\n            }\n\
-            \"{iso}\" type=\"iso\" {\n                type \"{type}\"\n                target-image \"{target-image}\"\n            }\n        }\n    }\n}\n";
+            \"{qcow2}\" type=\"qcow2\" {\n                type \"{type}\"\n                target \"{target}\"\n            }\n\
+            \"{iso}\" type=\"iso\" {\n                type \"{type}\"\n                target \"{target}\"\n            }\n        }\n    }\n}\n";
 
 fn disk_with_builder(first: bool) -> String {
     disk_with_command_option(first, "option \"builder\" type=\"string\" optional=#true\n")
@@ -9120,7 +9111,7 @@ fn disk_with_builder(first: bool) -> String {
 
 /// If `first` is true, then the `{builder}` node sits above the `{qcow2}` node. Otherwise it sits last in `build`.
 fn disk_with_command_option(first: bool, option: &str) -> String {
-    let node = "            \"{builder}\" {\n                type \"{type}\"\n                target-image \"{target-image}\"\n            }\n";
+    let node = "            \"{builder}\" {\n                type \"{type}\"\n                target \"{target}\"\n            }\n";
     let parent = DISK_PARENT.replacen(
         "command \"build\" {\n",
         &format!("command \"build\" {{\n{option}"),
@@ -9155,11 +9146,11 @@ fn disk_backends(plugins: &std::path::Path, parent: &str, bootc: &str) {
     write("disk/plugin.kdl", parent);
     write(
         "disk/bootc/plugin.kdl",
-        &format!("schema-version 1\ndescription \"The bootc child\"\noption \"type\" type=\"string\" {{\n    choices \"qcow2\" \"raw\"\n}}\noption \"target-image\" type=\"string\"\nrun {{\n    image \"{{target-image}}\"\n    args \"bootc\" \"install\" \"to-disk\"\n}}\naccess {{\n    privileged\n    writes \"out/\"\n}}\n{bootc}"),
+        &format!("schema-version 1\ndescription \"The bootc child\"\ncommands {{\n    default {{\n        args {{\n            target from=\"builds\"\n            type {{\n                choices \"qcow2\" \"raw\"\n            }}\n        }}\n    }}\n}}\nrun {{\n    image \"{{target-image}}\"\n    args \"bootc\" \"install\" \"to-disk\"\n}}\naccess {{\n    privileged\n    writes \"out/\"\n}}\n{bootc}"),
     );
     write(
         "disk/image-builder/plugin.kdl",
-        "schema-version 1\ndescription \"The image-builder child\"\noption \"type\" type=\"string\" {\n    choices \"qcow2\" \"raw\" \"iso\"\n}\noption \"target-image\" type=\"string\"\nrun {\n    image \"{target-image}\"\n    args \"--type\" \"{type}\" \"{target-image}\"\n}\naccess {\n    root\n}\n",
+        "schema-version 1\ndescription \"The image-builder child\"\ncommands {\n    default {\n        args {\n            target from=\"builds\"\n            type {\n                choices \"qcow2\" \"raw\" \"iso\"\n            }\n        }\n    }\n}\nrun {\n    image \"{target-image}\"\n    args \"--type\" \"{type}\" \"{target-image}\"\n}\naccess {\n    root\n}\n",
     );
 }
 
@@ -9181,12 +9172,7 @@ access {\n    secret \"BUILDC_PW\" optional=#true\n}\n\
 commands {",
         1,
     );
-    let (root, said) = local_disk(
-        "plugin-secret-parent",
-        "plugins {\n    disk\n}\n",
-        &parent,
-        "",
-    );
+    let (root, said) = local_disk("plugin-secret-parent", "disk\n", &parent, "");
     let _ = std::fs::remove_dir_all(&root);
     assert!(said.contains("as `BUILDC_PW`, and `bootc`"), "{said}");
     assert!(
@@ -9202,12 +9188,7 @@ fn check_refuses_a_command_secret_that_names_no_variable() {
         "        command \"build\" {\n            option \"token\" type=\"secret\" optional=#true\n",
         1,
     );
-    let (root, said) = local_disk(
-        "plugin-command-secret",
-        "plugins {\n    disk\n}\n",
-        &parent,
-        "",
-    );
+    let (root, said) = local_disk("plugin-command-secret", "disk\n", &parent, "");
     let _ = std::fs::remove_dir_all(&root);
     assert!(
         said.contains("secret option `token` names no variable"),
@@ -9223,12 +9204,7 @@ fn check_refuses_a_secret_that_a_backend_reads_under_another_name() {
 commands {",
         1,
     );
-    let (root, _) = local_disk(
-        "plugin-secret-other",
-        "plugins {\n    disk\n}\n",
-        &parent,
-        "",
-    );
+    let (root, _) = local_disk("plugin-secret-other", "disk\n", &parent, "");
     for backend in ["bootc", "image-builder"] {
         let file = root.join(format!("plugins/disk/{backend}/plugin.kdl"));
         let text = std::fs::read_to_string(&file).expect("the fixture wrote the backend");
@@ -9250,12 +9226,7 @@ commands {",
 
 #[test]
 fn check_refuses_a_privileged_plugin_that_starts_systemd() {
-    let (root, _) = local_disk(
-        "plugin-privileged-init",
-        "plugins {\n    disk\n}\n",
-        DISK_PARENT,
-        "",
-    );
+    let (root, _) = local_disk("plugin-privileged-init", "disk\n", DISK_PARENT, "");
     let bootc = root.join("plugins/disk/bootc/plugin.kdl");
     let text = std::fs::read_to_string(&bootc).expect("the fixture wrote the backend");
     std::fs::write(
@@ -9282,7 +9253,7 @@ group \"Disk\" {\n    option \"iso\" type=\"string\" {\n        default \"bootc\
 commands {",
         1,
     );
-    let (root, said) = local_disk("plugin-secret", "plugins {\n    disk\n}\n", &parent, "");
+    let (root, said) = local_disk("plugin-secret", "disk\n", &parent, "");
     let _ = std::fs::remove_dir_all(&root);
     for refusal in [
         "secret option `password` reaches the container as `BUILDC_PW`",
@@ -9298,7 +9269,7 @@ commands {",
 fn a_node_whose_option_defaults_to_null_may_sit_above_the_nodes_it_overrides() {
     let (root, said) = local_disk(
         "plugin-builder-first",
-        "plugins {\n    disk\n}\n",
+        "disk\n",
         &disk_with_builder(true),
         "",
     );
@@ -9320,7 +9291,7 @@ fn a_node_whose_option_defaults_to_null_may_sit_above_the_nodes_it_overrides() {
 fn an_empty_backend_name_names_no_child() {
     let (root, said) = local_disk(
         "plugin-builder-empty",
-        "plugins {\n    disk {\n        iso \"\"\n    }\n}\n",
+        "disk {\n    iso \"\"\n}\n",
         &disk_with_builder(true),
         "",
     );
@@ -9332,7 +9303,7 @@ fn an_empty_backend_name_names_no_child() {
 fn buildc_kdl_cannot_set_a_commands_option() {
     let (root, said) = local_disk(
         "plugin-command-option-set",
-        "plugins {\n    disk {\n        builder \"image-builder\"\n    }\n}\n",
+        "disk {\n    builder \"image-builder\"\n}\n",
         &disk_with_builder(true),
         "",
     );
@@ -9360,12 +9331,7 @@ fn a_commands_option_is_a_flag_of_the_commands_it_holds() {
         1,
     );
     assert!(parent.contains("option \"dir\""), "{parent}");
-    let (root, said) = local_disk(
-        "plugin-command-option-nested",
-        "plugins {\n    disk\n}\n",
-        &parent,
-        "",
-    );
+    let (root, said) = local_disk("plugin-command-option-nested", "disk\n", &parent, "");
     let list = buildc::model::image::List::load(&root).0;
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(said, "");
@@ -9408,7 +9374,7 @@ fn check_refuses_a_commands_option_that_clashes_or_has_no_default() {
             &format!("command \"build\" {{\n{option}"),
             1,
         );
-        let (root, said) = local_disk(&name, "plugins {\n    disk\n}\n", &parent, "");
+        let (root, said) = local_disk(&name, "disk\n", &parent, "");
         let _ = std::fs::remove_dir_all(root);
         assert!(said.contains(said_part), "{said_part}: {said}");
     }
@@ -9418,7 +9384,7 @@ fn check_refuses_a_commands_option_that_clashes_or_has_no_default() {
 fn a_node_below_one_that_always_serves_its_calls_is_refused() {
     let (root, said) = local_disk(
         "plugin-builder-last",
-        "plugins {\n    disk\n}\n",
+        "disk\n",
         &disk_with_builder(false),
         "",
     );
@@ -9433,7 +9399,7 @@ fn a_node_below_one_that_always_serves_its_calls_is_refused() {
 fn a_backend_plugin_loads_and_buildc_kdl_sets_the_option_that_picks_its_backend() {
     let (root, said) = local_disk(
         "plugin-backends",
-        "plugins {\n    disk {\n        qcow2 \"image-builder\"\n    }\n}\n",
+        "disk {\n    qcow2 \"image-builder\"\n}\n",
         DISK_PARENT,
         "",
     );
@@ -9461,13 +9427,13 @@ fn a_backend_plugin_loads_and_buildc_kdl_sets_the_option_that_picks_its_backend(
 fn check_refuses_a_private_backend_that_buildc_kdl_names_and_a_setting_that_its_node_passes() {
     let private = local_disk(
         "plugin-backend-private",
-        "plugins {\n    disk {\n        bootc\n    }\n}\n",
-        DISK_PARENT,
-        "private\n",
+        "disk {\n    bootc\n}\n",
+        &DISK_PARENT.replacen("commands {", "private \"bootc\"\ncommands {", 1),
+        "",
     );
     let passed = local_disk(
         "plugin-backend-passed",
-        "plugins {\n    disk {\n        bootc {\n            type \"raw\"\n        }\n    }\n}\n",
+        "disk {\n    bootc {\n        type \"raw\"\n    }\n}\n",
         DISK_PARENT,
         "",
     );
@@ -9481,10 +9447,23 @@ fn check_refuses_a_private_backend_that_buildc_kdl_names_and_a_setting_that_its_
         private.1
     );
     assert!(
-        passed.1.contains("passes `type` to its backend `bootc`"),
+        passed.1.contains("plugin `bootc` has no option `type`"),
         "{}",
         passed.1
     );
+}
+
+#[test]
+fn a_child_that_its_path_enables_is_refused_when_its_parent_does_not_parse() {
+    // The list of private children sits in the parent's manifest.
+    let broken = local_disk(
+        "plugin-path-broken-parent",
+        "\"disk/bootc\"\n",
+        &DISK_PARENT.replacen("commands {", "private \"bootc\"\ncommands {{", 1),
+        "",
+    );
+    let _ = std::fs::remove_dir_all(&broken.0);
+    assert!(broken.1.contains("plugins/disk/plugin.kdl"), "{}", broken.1);
 }
 
 #[test]
@@ -9492,33 +9471,32 @@ fn check_refuses_a_backend_that_cannot_serve_its_value() {
     // Each replacement and each line of the bootc manifest plants a refusal that the loop below asserts.
     let unfit = local_disk(
         "plugin-backend-unfit",
-        "plugins {\n    disk {\n        iso \"bootc\"\n    }\n}\n",
-        &DISK_PARENT.replace(
+        "disk {\n    iso \"bootc\"\n}\n",
+        &DISK_PARENT.replacen("commands {", "private \"bootc\"\ncommands {", 1).replace(
             "\"{iso}\" type=\"iso\" {",
-            "\"{qcow2}\" {\n                type \"qcow2\"\n                target-image \"{target-image}\"\n            }\n            \"{iso}\" type=\"iso\" {",
+            "\"{qcow2}\" {\n                type \"qcow2\"\n                target \"{target}\"\n            }\n            \"{iso}\" type=\"iso\" {",
         ),
-        "private\nhooks \"check\"\noption \"size\" type=\"string\"\n",
+        "hooks \"check\"\n",
     );
     let _ = std::fs::remove_dir_all(&unfit.0);
     for refusal in [
         "backend `bootc` of plugin `disk` does not accept `type` `iso`",
         "`{qcow2}` and `{qcow2}` in command `build` both serve one call",
         "private backend `bootc` of plugin `disk` declares `hooks`",
-        "backend `bootc` of plugin `disk` takes no value for `size`",
     ] {
         assert!(unfit.1.contains(refusal), "{refusal} in {}", unfit.1);
     }
 
     let missing = local_disk(
         "plugin-backend-missing",
-        "plugins {\n    disk {\n        iso \"live\"\n    }\n}\n",
+        "disk {\n    iso \"live\"\n}\n",
         DISK_PARENT,
         "",
     );
     let _ = std::fs::remove_dir_all(&missing.0);
     let flat = unwrapped(&missing.1);
     for said in [
-        "option `iso` of plugin `disk` names `live`, and no enabled library holds `plugins/disk/live`",
+        "option `iso` of plugin `disk` names `live`, and no declared library holds `plugins/disk/live`",
         "the backends that serve option `iso` are `image-builder`",
     ] {
         assert!(flat.contains(said), "{said} in {flat}");
@@ -9527,15 +9505,10 @@ fn check_refuses_a_backend_that_cannot_serve_its_value() {
 
 #[test]
 fn check_refuses_a_backend_that_reads_a_placeholder_it_does_not_declare() {
-    let (root, _) = local_disk(
-        "plugin-backend-placeholder",
-        "plugins {\n    disk\n}\n",
-        DISK_PARENT,
-        "",
-    );
+    let (root, _) = local_disk("plugin-backend-placeholder", "disk\n", DISK_PARENT, "");
     std::fs::write(
         root.join("plugins/disk/image-builder/plugin.kdl"),
-        "schema-version 1\ndescription \"The image-builder child\"\noption \"type\" type=\"string\" {\n    choices \"qcow2\" \"raw\" \"iso\"\n}\noption \"target-image\" type=\"string\"\nrun {\n    image \"{target-image}\"\n    args \"--type\" \"{type}\" \"{format}\"\n}\n",
+        "schema-version 1\ndescription \"The image-builder child\"\ncommands {\n    default {\n        args {\n            target from=\"builds\"\n            type {\n                choices \"qcow2\" \"raw\" \"iso\"\n            }\n        }\n    }\n}\nrun {\n    image \"{target-image}\"\n    args \"--type\" \"{type}\" \"{format}\"\n}\n",
     )
     .expect("the test repository is writable");
     let said = problems(&root);
@@ -9547,7 +9520,7 @@ fn check_refuses_a_backend_that_reads_a_placeholder_it_does_not_declare() {
 fn buildc_kdl_sets_an_option_of_a_child_that_no_selection_reaches() {
     let (root, _) = local_disk(
         "plugin-extension-option",
-        "plugins {\n    disk {\n        extra {\n            type \"raw\"\n        }\n    }\n}\n",
+        "disk {\n    extra {\n        type \"raw\"\n    }\n}\n",
         DISK_PARENT,
         "",
     );
@@ -9567,7 +9540,7 @@ fn buildc_kdl_sets_an_option_of_a_child_that_no_selection_reaches() {
 fn a_command_that_picks_a_backend_takes_a_flag_of_its_own() {
     let (root, said) = local_disk(
         "plugin-backend-own-flag",
-        "plugins {\n    disk\n}\n",
+        "disk\n",
         &DISK_PARENT.replace(
             "option \"iso\" type=\"string\" {\n    default \"image-builder\"\n}\n",
             "option \"iso\" type=\"string\" {\n    default \"image-builder\"\n}\noption \"force\" type=\"bool\" {\n    default #false\n}\n",
@@ -9597,7 +9570,7 @@ fn a_command_that_picks_a_backend_takes_a_flag_of_its_own() {
 fn a_terminal_command_whose_run_names_its_args_takes_a_flag_only_for_the_options_it_reads() {
     let (root, said) = local_disk(
         "plugin-read-flags",
-        "plugins {\n    disk\n}\n",
+        "disk\n",
         &DISK_PARENT.replace(
             "option \"iso\" type=\"string\" {\n    default \"image-builder\"\n}\n",
             "option \"iso\" type=\"string\" {\n    default \"image-builder\"\n}\n\
@@ -9634,7 +9607,7 @@ fn a_reference_serves_a_build_value_and_an_install_option_is_a_string_answer_wit
             .replacen("target from=\"builds\"\n", target, 1)
     };
     let checked = |name: &str, manifest: &str| {
-        let (root, said) = local_disk(name, "plugins {\n    disk\n}\n", manifest, "");
+        let (root, said) = local_disk(name, "disk\n", manifest, "");
         let list = buildc::model::image::List::load(&root).0;
         let _ = std::fs::remove_dir_all(root);
         (said, list)
@@ -9707,21 +9680,21 @@ fn a_file_argument_keeps_its_folder_inside_the_repository_and_in_needs_from_file
     };
     let (root, stray) = local_disk(
         "plugin-files-stray",
-        "plugins {\n    disk\n}\n",
+        "disk\n",
         &with("                image in=\"out/\"\n"),
         "",
     );
     let _ = std::fs::remove_dir_all(root);
     let (root, outside) = local_disk(
         "plugin-files-outside",
-        "plugins {\n    disk\n}\n",
+        "disk\n",
         &with("                image from=\"files\" in=\"../elsewhere/\" {\n                    match \"*.raw\"\n                }\n"),
         "",
     );
     let _ = std::fs::remove_dir_all(root);
     let (root, placeholder) = local_disk(
         "plugin-files-placeholder",
-        "plugins {\n    disk\n}\n",
+        "disk\n",
         &with("                image from=\"files\" in=\"{qcow2}/\" {\n                    match \"*.raw\"\n                }\n"),
         "",
     );
@@ -9741,7 +9714,7 @@ fn a_file_argument_keeps_its_folder_inside_the_repository_and_in_needs_from_file
 fn check_refuses_an_option_named_after_a_flag_buildc_adds() {
     let (root, said) = local_disk(
         "plugin-reserved-option-help",
-        "plugins {\n    disk\n}\n",
+        "disk\n",
         &DISK_PARENT.replace(
             "option \"qcow2\" type=\"string\" {\n    default \"bootc\"\n}\n",
             "option \"qcow2\" type=\"string\" {\n    default \"bootc\"\n}\noption \"help\" type=\"string\" {\n    default \"x\"\n}\n",
@@ -9759,7 +9732,7 @@ fn check_refuses_an_option_named_after_a_flag_buildc_adds() {
 fn check_refuses_an_option_that_shares_an_arguments_name() {
     let (root, said) = local_disk(
         "plugin-option-arg-clash",
-        "plugins {\n    disk\n}\n",
+        "disk\n",
         &DISK_PARENT.replace(
             "option \"qcow2\" type=\"string\" {\n    default \"bootc\"\n}\n",
             "option \"qcow2\" type=\"string\" {\n    default \"bootc\"\n}\noption \"type\" type=\"string\" {\n    default \"x\"\n}\n",
@@ -9777,7 +9750,7 @@ fn check_refuses_an_option_that_shares_an_arguments_name() {
 fn check_refuses_a_selection_node_in_a_child() {
     let (root, _) = local_disk(
         "plugin-child-selection",
-        "plugins {\n    disk {\n        extra\n    }\n}\n",
+        "disk {\n    extra\n}\n",
         DISK_PARENT,
         "",
     );
@@ -9832,7 +9805,7 @@ fn check_refuses_a_selection_node_that_its_command_cannot_serve() {
     ] {
         let (root, said) = local_disk(
             "plugin-selection-unserved",
-            "plugins {\n    disk\n}\n",
+            "disk\n",
             &DISK_PARENT.replace(written, rewritten),
             "",
         );
@@ -9881,7 +9854,7 @@ fn a_dotted_plugin_name_enables_what_its_block_enables() {
         let (root, said, list) = local_vm(
             &format!("plugin-vm-{case}"),
             &format!(
-                "libraries default=\"here\" {{\n    local {{\n        here {{ source \".\" }}\n    }}\n}}\nplugins {{\n    {plugins}\n}}\n"
+                "libraries default=\"here\" {{\n    local {{\n        here {{ source \".\" }}\n    }}\n}}\n{plugins}\n"
             ),
             "",
         );
@@ -9891,7 +9864,8 @@ fn a_dotted_plugin_name_enables_what_its_block_enables() {
             .into_iter()
             .map(|(shape, _)| shape)
             .collect();
-        assert_eq!(commands, ["machine", "gpu"], "{case}");
+        // The path alone joins a child's commands to buildc.
+        assert_eq!(commands, ["machine"], "{case}");
         let provided: Vec<&str> = list.plugins[0].provides().collect();
         assert_eq!(provided, ["plugin:vm", "plugin:gpu"], "{case}");
     }
@@ -9899,17 +9873,8 @@ fn a_dotted_plugin_name_enables_what_its_block_enables() {
 
 #[test]
 fn a_dotted_name_is_refused_unless_it_joins_two_plugin_names() {
-    for (written, refused) in [
-        ("vm.gpu", false),
-        ("vm.gpu.x", true),
-        ("v_m.gpu", true),
-        ("vm.g_pu", true),
-    ] {
-        let (root, said, _) = local_vm(
-            "plugin-vm-dotted-names",
-            &format!("plugins {{\n    {written}\n}}\n"),
-            "",
-        );
+    for (written, refused) in [("vm.gpu", false), ("vm.gpu.x", true), ("vm.g_pu", true)] {
+        let (root, said, _) = local_vm("plugin-vm-dotted-names", &format!("{written}\n"), "");
         let _ = std::fs::remove_dir_all(root);
         assert_eq!(
             said.contains("is not a plugin and one of its children"),
@@ -9923,7 +9888,7 @@ fn a_dotted_name_is_refused_unless_it_joins_two_plugin_names() {
 fn a_version_on_a_child_in_a_block_is_refused() {
     let (root, said, _) = local_vm(
         "plugin-vm-child-version",
-        "plugins {\n    vm {\n        gpu version=\"1\"\n    }\n}\n",
+        "vm {\n    gpu version=\"1\"\n}\n",
         "",
     );
     let _ = std::fs::remove_dir_all(root);
@@ -9959,7 +9924,8 @@ fn an_unmet_plugin_requirement_names_the_library_plugin_that_provides_it() {
 
 #[test]
 fn a_private_child_provides_nothing_that_the_hint_names() {
-    let (root, _, _) = local_vm("plugin-vm-private-hint", "", "private\n");
+    let (root, _, _) = local_vm("plugin-vm-private-hint", "", "");
+    lists_private(&root, "gpu");
     std::fs::create_dir_all(root.join("components/needs-gpu"))
         .expect("the test repository is writable");
     std::fs::write(
@@ -9980,23 +9946,36 @@ fn a_private_child_provides_nothing_that_the_hint_names() {
     );
 }
 
+fn lists_private(root: &std::path::Path, children: &str) {
+    let file = root.join("plugins/vm/plugin.kdl");
+    let text = std::fs::read_to_string(&file).expect("the fixture holds the plugin");
+    std::fs::write(&file, format!("{text}private \"{children}\"\n"))
+        .expect("the test repository is writable");
+}
+
 #[test]
-fn check_refuses_a_private_child_that_nothing_reaches_and_a_private_top_plugin() {
-    let (root, said, _) = local_vm("plugin-vm-private", "plugins {\n    vm\n}\n", "private\n");
-    std::fs::write(
-        root.join("plugins/vm/plugin.kdl"),
-        "schema-version 1\ndescription \"VM\"\nversion \"0.1.0\"\nlicence \"MIT\"\nprivate\nprovides \"plugin:vm\"\n",
-    )
-    .expect("the test repository is writable");
-    let top = problems(&root);
-    let _ = std::fs::remove_dir_all(root);
+fn a_parent_lists_its_private_children_and_each_must_exist_and_be_reached() {
+    let (root, _, _) = local_vm("plugin-vm-private", "vm\n", "");
+    lists_private(&root, "gpu");
+    let unreached = problems(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    let (root, _, _) = local_vm("plugin-vm-private-absent", "vm\n", "");
+    lists_private(&root, "sound");
+    let absent = problems(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    let (root, child, _) = local_vm("plugin-vm-private-child", "vm\n", "private \"gpu\"\n");
+    let _ = std::fs::remove_dir_all(&root);
     assert!(
-        said.contains("child `gpu` of plugin `vm` is private and no selection node picks it"),
-        "{said}"
+        unreached.contains("child `gpu` of plugin `vm` is private and no selection node picks it"),
+        "{unreached}"
     );
     assert!(
-        top.contains("plugin `vm` is at the top of its directory and declares `private`"),
-        "{top}"
+        absent.contains("plugin `vm` lists `sound` as private and holds no such child"),
+        "{absent}"
+    );
+    assert!(
+        child.contains("child plugin `gpu` declares `private`"),
+        "{child}"
     );
 }
 
@@ -10004,7 +9983,7 @@ fn check_refuses_a_private_child_that_nothing_reaches_and_a_private_top_plugin()
 fn a_top_plugin_and_a_backend_each_declare_targets() {
     let (root, said, _) = local_vm(
         "plugin-vm-targets",
-        "plugins {\n    vm\n}\n",
+        "vm\n",
         "targets \"lineage/fedora\" \"distro/centos\"\n",
     );
     std::fs::write(
@@ -10024,7 +10003,7 @@ fn a_top_plugin_and_a_backend_each_declare_targets() {
 
 #[test]
 fn a_plugin_that_uses_images_needs_the_image_store_and_a_name_for_each() {
-    let (root, _, _) = local_vm("plugin-vm-uses", "plugins {\n    vm\n}\n", "");
+    let (root, _, _) = local_vm("plugin-vm-uses", "vm\n", "");
     std::fs::write(
         root.join("plugins/vm/plugin.kdl"),
         "schema-version 1\ndescription \"VM\"\nversion \"0.1.0\"\nlicence \"MIT\"\nprovides \"plugin:vm\"\n\nrun {\n    image \"ghcr.io/example/vm:1\"\n    uses \"ghcr.io/example/live:1\"\n    uses \"quay.io/other/live:2\"\n}\n",
@@ -10044,7 +10023,7 @@ fn a_plugin_that_uses_images_needs_the_image_store_and_a_name_for_each() {
 
 #[test]
 fn a_used_image_names_a_registry_and_each_uses_placeholder_names_a_used_image() {
-    let (root, _, _) = local_vm("plugin-vm-uses-refs", "plugins {\n    vm\n}\n", "");
+    let (root, _, _) = local_vm("plugin-vm-uses-refs", "vm\n", "");
     std::fs::write(
         root.join("plugins/vm/plugin.kdl"),
         "schema-version 1\ndescription \"VM\"\nversion \"0.1.0\"\nlicence \"MIT\"\nprovides \"plugin:vm\"\n\nrun {\n    image \"ghcr.io/example/vm:1\"\n    uses \"live:1\"\n    uses \"{target-image}\"\n    args \"{uses:lvie}\"\n}\n\naccess {\n    image-store\n}\n",
@@ -10079,7 +10058,7 @@ fn add_plugin_enables_a_parent_with_backends_by_its_name_alone() {
     let found = problems(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        repo.ends_with("plugins {\n    disk library=\"stable\" version=\"0.1.0\"\n}\n"),
+        repo.ends_with("disk library=\"stable\" version=\"0.1.0\"\n"),
         "{repo}"
     );
     assert_eq!(found, "");
@@ -10126,7 +10105,7 @@ fn add_plugin_writes_the_library_and_the_version_and_locks_the_plugin() {
     let held = locked_plugin(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        repo.ends_with("plugins {\n    disk library=\"stable\" version=\"0.1.0\"\n}\n"),
+        repo.ends_with("disk library=\"stable\" version=\"0.1.0\"\n"),
         "{repo}"
     );
     assert_eq!(found, "");
@@ -10136,7 +10115,7 @@ fn add_plugin_writes_the_library_and_the_version_and_locks_the_plugin() {
         Some(commit)
     );
     let again = again.expect("a second add is refused");
-    assert!(again.contains("already enables `disk`"), "{again}");
+    assert!(again.contains("already enables plugin `disk`"), "{again}");
 }
 
 #[test]
@@ -10278,7 +10257,7 @@ fn copy_plugin_copies_into_the_own_library_and_the_node_reads_the_copy() {
     let _ = std::fs::remove_dir_all(root);
     assert!(copied);
     assert!(
-        repo.ends_with("plugins {\n    disk library=\"local-library\" version=\"0.1.0\"\n}\n"),
+        repo.ends_with("disk library=\"local-library\" version=\"0.1.0\"\n"),
         "{repo}"
     );
     assert!(
@@ -10378,7 +10357,7 @@ fn add_plugin_enables_the_library_that_the_user_chose_for_a_shared_name() {
     let repo = repo_text(&root);
     let _ = std::fs::remove_dir_all(root);
     assert!(
-        repo.ends_with("plugins {\n    disk library=\"stable\" version=\"0.1.0\"\n}\n"),
+        repo.ends_with("disk library=\"stable\" version=\"0.1.0\"\n"),
         "{repo}"
     );
 }
@@ -10416,7 +10395,7 @@ fn add_plugin_without_a_name_offers_only_the_plugins_of_the_named_library_that_b
     let _ = std::fs::remove_dir_all(root);
     assert_eq!(unnamed, None);
     assert!(
-        repo.ends_with("    vm library=\"stable\" version=\"0.1.0\"\n}\n"),
+        repo.ends_with("vm library=\"stable\" version=\"0.1.0\"\n"),
         "{repo}"
     );
 }
@@ -10469,7 +10448,7 @@ fn copy_plugin_of_an_enabled_plugin_pulls_the_image_of_that_plugin() {
     let root = with_libraries(
         "copy-plugin-images",
         &format!(
-            "{}plugins {{\n    vm library=\"tools\"\n    disk library=\"tools\"\n}}\n",
+            "{}vm library=\"tools\"\ndisk library=\"tools\"\n",
             two_libraries("")
         ),
         BASE,
@@ -10517,10 +10496,7 @@ fn copy_plugin_with_no_local_library_to_take_the_copy_names_set_library() {
 fn a_plugin_that_a_declared_library_lacks_is_named_with_that_library() {
     let root = with_libraries(
         "plugin-absent-from-library",
-        &format!(
-            "{}plugins {{\n    ghost library=\"stable\"\n}}\n",
-            two_libraries("")
-        ),
+        &format!("{}ghost library=\"stable\"\n", two_libraries("")),
         BASE,
         &[],
     );
@@ -10647,7 +10623,7 @@ fn a_plugin_builds_its_own_image_beside_its_manifest() {
     let _ = std::fs::remove_dir_all(&root);
     let base = "schema-version 1\nbase \"example\"\nprovides \"rpm\" \"fedora\"\n";
     let files = [
-        ("buildc.kdl", "schema-version 1\nname \"Host\"\nregistry \"ghcr.io/example\"\nbuilds { host }\nplugins {\n    vm\n}\n"),
+        ("buildc.kdl", "schema-version 1\nname \"Host\"\nregistry \"ghcr.io/example\"\nbuilds { host }\nvm\n"),
         ("components/host.kdl", "schema-version 1\n\nbase-image {\n    example\n}\n"),
         ("components/base-image/example/component.kdl", base),
         (
@@ -10694,7 +10670,7 @@ fn a_plugin_builds_its_own_image_beside_its_manifest() {
     }
     std::fs::write(
         root.join("buildc.kdl"),
-        "schema-version 1\nname \"Host\"\nbuilds { host }\nplugins {\n    vm\n}\n",
+        "schema-version 1\nname \"Host\"\nbuilds { host }\nvm\n",
     )
     .unwrap();
     let unpublished = checked(&root);
@@ -10713,7 +10689,7 @@ fn contrib_disk(name: &str, contrib: bool, settings: &str) -> (String, String) {
     };
     std::fs::write(
         root.join("buildc.kdl"),
-        format!("{CHECKED_REPO}libraries default=\"checked-library\" {{\n    local {{\n        checked-library {{ source \".\" }}\n{library}    }}\n}}\nplugins {{\n    disk{settings}\n}}\n"),
+        format!("{CHECKED_REPO}libraries default=\"checked-library\" {{\n    local {{\n        checked-library {{ source \".\" }}\n{library}    }}\n}}\ndisk{settings}\n"),
     )
     .expect("the test repository is writable");
     disk_backends(&root.join("plugins"), DISK_PARENT, "");
@@ -10722,7 +10698,7 @@ fn contrib_disk(name: &str, contrib: bool, settings: &str) -> (String, String) {
         .expect("the test repository is writable");
     std::fs::write(
         &child,
-        "schema-version 1\ndescription \"The bootc-anywhere child\"\nprivate\noption \"type\" type=\"string\" {\n    choices \"iso\"\n}\noption \"target-image\" type=\"string\"\nrun {\n    image \"{target-image}\"\n}\n",
+        "schema-version 1\ndescription \"The bootc-anywhere child\"\ncommands {\n    default {\n        args {\n            target from=\"builds\"\n            type {\n                choices \"iso\"\n            }\n        }\n    }\n}\nrun {\n    image \"{target-image}\"\n}\n",
     )
     .expect("the test repository is writable");
     let said = unwrapped(&problems(&root));
@@ -10738,7 +10714,7 @@ fn a_backend_from_another_library_serves_the_option_that_names_it() {
     let (clean, why) = contrib_disk(
         "plugin-contrib",
         true,
-        " {\n        iso \"bootc-anywhere\"\n    }",
+        " {\n    iso \"bootc-anywhere\" library=\"contrib\"\n}",
     );
     assert_eq!(clean, "");
     assert!(
@@ -10755,10 +10731,10 @@ fn a_backend_from_another_library_serves_the_option_that_names_it() {
     let (missing, _) = contrib_disk(
         "plugin-contrib-missing",
         true,
-        " {\n        iso \"bootc-anywere\"\n    }",
+        " {\n    iso \"bootc-anywere\"\n}",
     );
     for said in [
-        "option `iso` of plugin `disk` names `bootc-anywere`, and no enabled library holds `plugins/disk/bootc-anywere`",
+        "option `iso` of plugin `disk` names `bootc-anywere`, and no declared library holds `plugins/disk/bootc-anywere`",
         "the backends that serve option `iso` are `image-builder` and `bootc-anywhere` (contrib)",
     ] {
         assert!(missing.contains(said), "{said} in {missing}");
@@ -10767,7 +10743,7 @@ fn a_backend_from_another_library_serves_the_option_that_names_it() {
     let (unfit, _) = contrib_disk(
         "plugin-contrib-unfit",
         true,
-        " {\n        qcow2 \"bootc-anywhere\"\n    }",
+        " {\n    qcow2 \"bootc-anywhere\" library=\"contrib\"\n}",
     );
     for said in [
         "backend `bootc-anywhere` of plugin `disk` does not accept `type` `qcow2`",
@@ -10776,13 +10752,25 @@ fn a_backend_from_another_library_serves_the_option_that_names_it() {
         assert!(unfit.contains(said), "{said} in {unfit}");
     }
 
+    let (unnamed, _) = contrib_disk(
+        "plugin-contrib-unnamed",
+        true,
+        " {\n    iso \"bootc-anywhere\"\n}",
+    );
+    for said in [
+        "backend `bootc-anywhere` of plugin `disk` is in library `contrib` and not in the library of its plugin",
+        "add `library=\"contrib\"`",
+    ] {
+        assert!(unnamed.contains(said), "{said} in {unnamed}");
+    }
+
     let (alone, _) = contrib_disk(
         "plugin-contrib-absent",
         false,
-        " {\n        iso \"bootc-anywhere\"\n    }",
+        " {\n    iso \"bootc-anywhere\"\n}",
     );
     assert!(
-        alone.contains("no enabled library holds `plugins/disk/bootc-anywhere`"),
+        alone.contains("no declared library holds `plugins/disk/bootc-anywhere`"),
         "{alone}"
     );
     assert!(
@@ -10819,7 +10807,7 @@ fn backend_library_at(
         .expect("the test repository is writable");
     std::fs::write(
         plugins.join("disk/bootc-anywhere/plugin.kdl"),
-        format!("schema-version 1\ndescription \"Bootc-anywhere {mark}\"\nprivate\noption \"type\" type=\"string\" {{\n    choices {types}\n}}\noption \"target-image\" type=\"string\"\nrun {{\n    image \"{{target-image}}\"\n}}\naccess {{\n{access}}}\n"),
+        format!("schema-version 1\ndescription \"Bootc-anywhere {mark}\"\ncommands {{\n    default {{\n        args {{\n            target from=\"builds\"\n            type {{\n                choices {types}\n            }}\n        }}\n    }}\n}}\nrun {{\n    image \"{{target-image}}\"\n}}\naccess {{\n{access}}}\n"),
     )
     .expect("the test repository is writable");
 }
@@ -10828,7 +10816,7 @@ fn backend_library_at(
 fn a_backend_from_another_library_holds_its_own_lock_entry_and_agreement() {
     let root = with_libraries(
         "plugin-foreign-lock",
-        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\nplugins {{\n    disk library=\"stable\" {{\n        qcow2 \"bootc-anywhere\"\n        iso \"bootc-anywhere\"\n    }}\n}}\n"),
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\ndisk library=\"stable\" {{\n    qcow2 \"bootc-anywhere\" library=\"contrib\"\n    iso \"bootc-anywhere\" library=\"contrib\"\n}}\n"),
         BASE,
         &[],
     );
@@ -10885,7 +10873,7 @@ fn a_backend_from_another_library_holds_its_own_lock_entry_and_agreement() {
 fn an_update_moves_a_foreign_backend_only_as_far_as_its_own_entry_agrees() {
     let root = with_libraries(
         "plugin-foreign-move",
-        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\nplugins {{\n    disk library=\"stable\" {{\n        qcow2 \"bootc-anywhere\"\n        iso \"bootc-anywhere\"\n    }}\n}}\n"),
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\ndisk library=\"stable\" {{\n    qcow2 \"bootc-anywhere\" library=\"contrib\"\n    iso \"bootc-anywhere\" library=\"contrib\"\n}}\n"),
         BASE,
         &[],
     );
@@ -10928,7 +10916,7 @@ fn an_update_moves_a_foreign_backend_only_as_far_as_its_own_entry_agrees() {
 fn an_update_of_a_local_parent_never_agrees_to_its_foreign_backend_unseen() {
     let root = with_libraries(
         "plugin-foreign-local-parent",
-        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\nplugins {{\n    disk\n}}\n"),
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\ndisk\n"),
         BASE,
         &[],
     );
@@ -10965,7 +10953,7 @@ fn an_update_of_a_local_parent_never_agrees_to_its_foreign_backend_unseen() {
 fn add_refuses_a_backend_of_the_parent_library_and_an_unagreed_backend_without_a_terminal() {
     let root = with_libraries(
         "plugin-foreign-refusals",
-        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\nplugins {{\n    disk library=\"stable\"\n}}\n"),
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\ndisk library=\"stable\"\n"),
         BASE,
         &[],
     );
@@ -11010,7 +10998,7 @@ fn two_holders(name: &str, default: &str) -> PathBuf {
     const OTHER_PLUGINS: &str = "https://example.invalid/other-plugins";
     let root = with_libraries(
         name,
-        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries{default} {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n        other {{ source \"{OTHER}\"; version \"v1\" }}\n    }}\n}}\nplugins {{\n    disk library=\"stable\"\n}}\n"),
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries{default} {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n        other {{ source \"{OTHER}\"; version \"v1\" }}\n    }}\n}}\ndisk library=\"stable\"\n"),
         BASE,
         &[],
     );
@@ -11072,7 +11060,7 @@ fn a_backend_that_two_libraries_hold_reads_the_library_that_add_names() {
 }
 
 #[test]
-fn the_default_library_serves_a_backend_that_two_libraries_hold() {
+fn add_writes_the_default_library_for_a_backend_that_two_libraries_hold() {
     let root = two_holders("plugin-foreign-default", " default=\"other\"");
     let silent = common::prompt::Prompt::silent();
     let added = add_plugin(&root, "disk.bootc-anywhere", agreed(), &silent)
@@ -11087,7 +11075,10 @@ fn the_default_library_serves_a_backend_that_two_libraries_hold() {
     let _ = std::fs::remove_dir_all(root);
 
     assert_eq!(added, Ok(()));
-    assert!(repo.contains("iso \"bootc-anywhere\"\n"), "{repo}");
+    assert!(
+        repo.contains("iso \"bootc-anywhere\" library=\"other\"\n"),
+        "{repo}"
+    );
     assert_eq!(foreign, [Some("other".to_string())]);
 }
 
@@ -11104,13 +11095,10 @@ fn a_backend_joins_an_optional_option_and_a_child_node_makes_one_available_alone
     assert_ne!(parent, DISK_PARENT);
     disk_backends(&stable, &parent, "");
     let repo = |plugins: &str| {
-        format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\nplugins {{\n{plugins}}}\n")
+        format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\n{plugins}")
     };
-    std::fs::write(
-        root.join("buildc.kdl"),
-        repo("    disk library=\"stable\"\n"),
-    )
-    .expect("the test repository is writable");
+    std::fs::write(root.join("buildc.kdl"), repo("disk library=\"stable\"\n"))
+        .expect("the test repository is writable");
     contrib_backend_at(&root, 'c', "    network\n", "\"iso\"");
     let silent = common::prompt::Prompt::silent();
     let added = add_plugin(&root, "disk.bootc-anywhere", agreed(), &silent)
@@ -11119,7 +11107,7 @@ fn a_backend_joins_an_optional_option_and_a_child_node_makes_one_available_alone
     let written = repo_text(&root);
     std::fs::write(
         root.join("buildc.kdl"),
-        repo("    disk library=\"stable\" {\n        bootc-anywhere library=\"contrib\"\n    }\n"),
+        repo("disk library=\"stable\" {\n    bootc-anywhere library=\"contrib\"\n}\n"),
     )
     .expect("the test repository is writable");
     let (list, issues) = buildc::model::image::List::load(&root);
@@ -11137,7 +11125,9 @@ fn a_backend_joins_an_optional_option_and_a_child_node_makes_one_available_alone
 
     assert_eq!(added, Ok(()));
     assert!(
-        written.contains("disk library=\"stable\" {\n        iso \"bootc-anywhere\"\n    }"),
+        written.contains(
+            "disk library=\"stable\" {\n    iso \"bootc-anywhere\" library=\"contrib\"\n}"
+        ),
         "{written}"
     );
     assert!(issues.is_empty(), "{}", issues.plain());
@@ -11155,7 +11145,7 @@ fn adding_a_backend_replaces_the_setting_of_its_option() {
     contrib_backend_at(&root, 'c', "    network\n", "\"iso\"");
     std::fs::write(
         root.join("buildc.kdl"),
-        format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\nplugins {{\n    disk library=\"stable\" {{\n        qcow2 \"bootc\"\n        iso \"image-builder\"\n    }}\n}}\n"),
+        format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\ndisk library=\"stable\" {{\n    qcow2 \"bootc\"\n    iso \"image-builder\"\n}}\n"),
     )
     .expect("the test repository is writable");
     let silent = common::prompt::Prompt::silent();
@@ -11181,7 +11171,7 @@ fn a_setting_that_names_an_own_child_refuses_library() {
     contrib_backend_at(&root, 'c', "    network\n", "\"iso\"");
     std::fs::write(
         root.join("buildc.kdl"),
-        format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\nplugins {{\n    disk library=\"stable\" {{\n        qcow2 \"bootc\" library=\"contrib\"\n    }}\n}}\n"),
+        format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\ndisk library=\"stable\" {{\n    qcow2 \"bootc\" library=\"contrib\"\n}}\n"),
     )
     .expect("the test repository is writable");
     let (_, issues) = buildc::model::image::List::load(&root);
@@ -11200,7 +11190,7 @@ fn copy_takes_a_dotted_backend_from_the_library_that_from_names() {
     const OTHER_PLUGINS: &str = "https://example.invalid/other-plugins";
     let root = with_libraries(
         "plugin-foreign-copy-from",
-        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n        other {{ source \"{OTHER}\"; version \"v1\" }}\n    }}\n}}\nplugins {{\n    disk library=\"stable\"\n}}\n"),
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n        other {{ source \"{OTHER}\"; version \"v1\" }}\n    }}\n}}\ndisk library=\"stable\"\n"),
         BASE,
         &[],
     );
@@ -11252,7 +11242,7 @@ fn copy_takes_a_dotted_backend_from_the_library_that_from_names() {
 fn add_and_copy_take_a_backend_from_another_library_by_its_dotted_name() {
     let root = with_libraries(
         "plugin-foreign-add",
-        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\nplugins {{\n    disk library=\"stable\"\n}}\n"),
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\ndisk library=\"stable\"\n"),
         BASE,
         &[],
     );
@@ -11292,7 +11282,9 @@ fn add_and_copy_take_a_backend_from_another_library_by_its_dotted_name() {
     let _ = std::fs::remove_dir_all(root);
 
     assert!(
-        repo.contains("disk library=\"stable\" {\n        iso \"bootc-anywhere\"\n    }"),
+        repo.contains(
+            "disk library=\"stable\" {\n    iso \"bootc-anywhere\" library=\"contrib\"\n}"
+        ),
         "{repo}"
     );
     assert_eq!(
@@ -11302,6 +11294,698 @@ fn add_and_copy_take_a_backend_from_another_library_by_its_dotted_name() {
     assert_eq!(added, "");
     assert!(copied);
     assert!(origins.contains("disk/bootc-anywhere"), "{origins}");
-    // The copy in the repository's own library wins over the contrib library.
     assert_eq!(foreign, [("bootc-anywhere".to_string(), None)]);
+}
+
+const ALONE_PARENT: &str = "schema-version 1\ndescription \"Disk\"\nversion \"0.3.0\"\nlicence \"MIT\"\n\
+option \"qcow2\" type=\"string\" {\n    default \"builder\"\n}\n\
+commands {\n    command \"disk\" {\n        command \"build\" {\n            args {\n                target from=\"builds\"\n                type {\n                    default \"qcow2\"\n                }\n            }\n\
+            \"{qcow2}\" {\n                target \"{target}\"\n                type \"{type}\"\n            }\n        }\n    }\n}\n";
+
+const ALONE_CHILD: &str = "schema-version 1\ndescription \"Builds a disk\"\n\
+commands {\n    default {\n        args {\n            target from=\"builds\"\n            type {\n                choices \"qcow2\" \"raw\"\n                default \"qcow2\"\n            }\n        }\n        option \"size\" type=\"string\" {\n            default \"20G\"\n        }\n    }\n    command \"disk\" {\n        description \"Writes a disk\"\n        default\n    }\n}\n";
+
+/// The parent `disk` and its child `builder` sit in the repository's own library.
+fn alone(
+    name: &str,
+    repo: &str,
+    parent: &str,
+    child: &str,
+) -> (String, buildc::model::image::List) {
+    let root = written(name, "", &[]);
+    for (path, text) in [
+        ("buildc.kdl", format!("{CHECKED_REPO}{repo}").as_str()),
+        ("plugins/disk/plugin.kdl", parent),
+        ("plugins/disk/builder/plugin.kdl", child),
+    ] {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().expect("a file has a folder"))
+            .expect("the test repository is writable");
+        std::fs::write(file, text).expect("the test repository is writable");
+    }
+    let said = unwrapped(&problems(&root));
+    let list = buildc::model::image::List::load(&root).0;
+    let _ = std::fs::remove_dir_all(root);
+    (said, list)
+}
+
+fn commands_of(list: &buildc::model::image::List) -> Vec<String> {
+    buildc::plugin::command::listed(&list.plugins)
+        .into_iter()
+        .map(|(shape, about)| format!("{shape}: {about}"))
+        .collect()
+}
+
+#[test]
+fn one_entry_serves_the_parent_and_a_child_that_its_path_enables_alone() {
+    let (said, list) = alone("plugin-entry-parent", "disk\n", ALONE_PARENT, ALONE_CHILD);
+    assert_eq!(said, "");
+    assert_eq!(list.plugins[0].plugin.backends(), ["builder"]);
+    assert_eq!(
+        commands_of(&list),
+        ["disk build [target] [type] [--qcow2 <qcow2>]: "]
+    );
+
+    let (said, list) = alone(
+        "plugin-entry-alone",
+        "\"disk/builder\" version=\"0.3.0\"\n",
+        ALONE_PARENT,
+        ALONE_CHILD,
+    );
+    assert_eq!(said, "");
+    assert_eq!(
+        commands_of(&list),
+        [
+            "builder [target] [type] [--size <size>]: Builds a disk",
+            "disk [target] [type] [--size <size>]: Writes a disk",
+        ]
+    );
+    let plugin = &list.plugins[0].plugin;
+    assert_eq!(plugin.name, "disk/builder");
+    assert_eq!(
+        (plugin.version.as_deref(), plugin.licence.as_deref()),
+        (Some("0.3.0"), Some("MIT"))
+    );
+}
+
+#[test]
+fn a_command_that_runs_the_entry_keeps_its_own_executable() {
+    let child = ALONE_CHILD.replace(
+        "    command \"disk\" {",
+        "    command \"disk\" exec=\"/usr/bin/second\" {",
+    );
+    assert_ne!(child, ALONE_CHILD);
+    let (said, list) = alone(
+        "plugin-entry-exec",
+        "\"disk/builder\"\n",
+        ALONE_PARENT,
+        &child,
+    );
+    assert_eq!(said, "");
+    let held: Vec<(&str, Option<&str>)> = list.plugins[0]
+        .plugin
+        .commands
+        .iter()
+        .map(|command| (command.name.as_str(), command.exec.as_deref()))
+        .collect();
+    assert_eq!(held, [("builder", None), ("disk", Some("/usr/bin/second"))]);
+}
+
+#[test]
+fn a_nested_command_runs_the_entry() {
+    let child = ALONE_CHILD.replace(
+        "        description \"Writes a disk\"\n        default\n",
+        "        command \"write\" {\n            description \"Writes a disk\"\n            default\n        }\n",
+    );
+    assert_ne!(child, ALONE_CHILD);
+    let (said, list) = alone(
+        "plugin-entry-nested",
+        "\"disk/builder\"\n",
+        ALONE_PARENT,
+        &child,
+    );
+    assert_eq!(said, "");
+    assert_eq!(
+        commands_of(&list),
+        [
+            "builder [target] [type] [--size <size>]: Builds a disk",
+            "disk write [target] [type] [--size <size>]: Writes a disk",
+        ]
+    );
+}
+
+#[test]
+fn check_refuses_a_path_that_takes_a_command_of_another_plugin_or_names_a_private_child() {
+    let (clash, _) = alone(
+        "plugin-entry-clash",
+        "disk\n\"disk/builder\"\n",
+        ALONE_PARENT,
+        ALONE_CHILD,
+    );
+    assert!(
+        clash.contains("plugins `disk` and `disk/builder` both add the command `disk`"),
+        "{clash}"
+    );
+    let parent = format!("{ALONE_PARENT}private \"builder\"\n");
+    let (path, _) = alone(
+        "plugin-entry-private-path",
+        "\"disk/builder\"\n",
+        &parent,
+        ALONE_CHILD,
+    );
+    assert!(
+        path.contains("the parent of plugin `disk/builder` lists it as private"),
+        "{path}"
+    );
+    let (named, _) = alone(
+        "plugin-entry-private-named",
+        "disk {\n    builder\n}\n",
+        &parent,
+        ALONE_CHILD,
+    );
+    assert!(
+        named.contains("child `builder` of plugin `disk` is private and buildc.kdl cannot name it"),
+        "{named}"
+    );
+}
+
+#[test]
+fn a_child_without_commands_is_refused_when_its_parent_and_its_path_both_enable_it() {
+    let child = "schema-version 1\ndescription \"An extension\"\n";
+    let parent = "schema-version 1\ndescription \"Disk\"\nversion \"0.3.0\"\nlicence \"MIT\"\n";
+    let (said, _) = alone(
+        "plugin-entry-twice",
+        "disk\n\"disk/builder\"\n",
+        parent,
+        child,
+    );
+    assert!(
+        said.contains("plugin `disk/builder` is enabled by its path and under `disk`"),
+        "{said}"
+    );
+}
+
+const PLAIN_PLUGIN: &str =
+    "schema-version 1\ndescription \"Plain\"\nversion \"0.1.0\"\nlicence \"MIT\"\n";
+const PLAIN_CHILD: &str = "schema-version 1\ndescription \"Plain\"\n";
+
+/// `plugins` lists each plugin file by its path in the repository.
+fn plain(name: &str, repo: &str, plugins: &[(&str, &str)]) -> PathBuf {
+    let root = written(name, "", &[]);
+    for (path, text) in plugins {
+        let file = root.join(path).join("plugin.kdl");
+        std::fs::create_dir_all(file.parent().expect("a file has a folder"))
+            .expect("the test repository is writable");
+        std::fs::write(file, text).expect("the test repository is writable");
+    }
+    std::fs::write(root.join("buildc.kdl"), format!("{CHECKED_REPO}{repo}"))
+        .expect("the test repository is writable");
+    root
+}
+
+#[test]
+fn a_path_may_enable_a_child_that_the_block_of_its_parent_leaves_out() {
+    for (path, refused) in [("disk/beta", false), ("disk/alpha", true)] {
+        let root = plain(
+            "plugin-path-beside-parent",
+            &format!("disk {{\n    alpha\n}}\n\"{path}\"\n"),
+            &[
+                ("plugins/disk", PLAIN_PLUGIN),
+                ("plugins/disk/alpha", PLAIN_CHILD),
+                ("plugins/disk/beta", PLAIN_CHILD),
+            ],
+        );
+        let said = unwrapped(&problems(&root));
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(
+            said.contains(&format!(
+                "plugin `{path}` is enabled by its path and under `disk`"
+            )),
+            refused,
+            "{said}"
+        );
+        assert!(refused || said.is_empty(), "{said}");
+    }
+}
+
+const TWO_LOCAL_LIBRARIES: &str = "libraries default=\"own\" {\n    local {\n        own { source \".\"; }\n        contrib { source \"libs/contrib\"; }\n    }\n}\n";
+
+#[test]
+fn a_block_names_a_child_of_another_library_and_a_copy_drops_the_library() {
+    let root = with_libraries(
+        "plugin-foreign-block",
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\ndisk library=\"stable\" {{\n    bootc-anywhere library=\"contrib\"\n}}\n"),
+        BASE,
+        &[],
+    );
+    let commit = named_plugins_at(&root, 'a');
+    let stable = buildc::collection::seed(&root, PLUGINS, "v1", &commit)
+        .expect("the source key is computed");
+    disk_backends(&stable, &disk_with_builder(true), "");
+    contrib_backend_at(&root, 'c', "    network\n", "\"iso\"");
+    let said = unwrapped(&problems(&root));
+    let active = buildc::model::image::List::load(&root).0.plugins[0]
+        .active
+        .clone();
+    let copied = buildc::dispatch::dispatch(
+        buildc::command::Verb::CopyPlugin,
+        "plugin",
+        &["disk.bootc-anywhere"],
+        buildc::dispatch::Flags::default(),
+        &common::prompt::Prompt::silent(),
+        &buildc::command::Context::Repo(root.clone()),
+    )
+    .map(|_| ())
+    .map_err(|err| err.message().to_string());
+    let repo = repo_text(&root);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(!said.contains("has no child plugin"), "{said}");
+    // `active` holds the children that run beside the parent, and a backend runs in place of it.
+    assert_eq!(active, Vec::<String>::new());
+    assert_eq!(copied, Ok(()));
+    assert!(
+        repo.contains("    bootc-anywhere library=\"local-library\"\n"),
+        "{repo}"
+    );
+}
+
+#[test]
+fn a_plugin_path_holds_one_parent_and_one_child() {
+    for name in ["disk/alpha/more", "disk/al pha"] {
+        let root = plain(
+            "plugin-path-names",
+            &format!("\"{name}\"\n"),
+            &[
+                ("plugins/disk", PLAIN_PLUGIN),
+                (&format!("plugins/{name}"), PLAIN_CHILD),
+            ],
+        );
+        let said = unwrapped(&problems(&root));
+        let _ = std::fs::remove_dir_all(root);
+        assert!(
+            said.contains(&format!(
+                "`{name}` is not a valid node of buildc or available plugins"
+            )),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn a_plugin_that_names_its_library_is_refused_for_that_library() {
+    let root = plain(
+        "plugin-library-written",
+        &format!("{TWO_LOCAL_LIBRARIES}scan library=\"own\"\n"),
+        &[("libs/contrib/plugins/scan", PLAIN_PLUGIN)],
+    );
+    let said = unwrapped(&problems(&root));
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        said.contains("library `own` holds no plugin `scan`"),
+        "{said}"
+    );
+}
+
+#[test]
+fn an_unknown_node_names_the_libraries_that_buildc_cannot_read() {
+    let root = plain(
+        "plugin-unknown-unread",
+        &format!("libraries {{\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\"; }}\n    }}\n}}\nscan\n"),
+        &[],
+    );
+    let said = unwrapped(&problems(&root));
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        said.contains("`scan` is not a valid node of buildc or available plugins"),
+        "{said}"
+    );
+    assert!(said.contains("buildc cannot read `stable`"), "{said}");
+}
+
+#[test]
+fn a_root_node_that_names_no_plugin_is_refused_in_one_sentence() {
+    let (said, _) = alone(
+        "plugin-unknown-node",
+        "registy \"ghcr.io/example\" lock=#true {\n    Bad { x }\n}\nregisty \"b\"\n",
+        ALONE_PARENT,
+        ALONE_CHILD,
+    );
+    assert!(
+        said.contains("`registy` is not a valid node of buildc or available plugins"),
+        "{said}"
+    );
+    assert_eq!(said.matches(",-[").count(), 1, "{said}");
+    assert!(!said.contains("help:"), "{said}");
+
+    let (held, _) = alone(
+        "plugin-value-on-line",
+        "disk \"qcow2\" size=\"4G\"\n",
+        ALONE_PARENT,
+        ALONE_CHILD,
+    );
+    for refusal in [
+        "plugin `disk` takes no value on its line",
+        "unknown plugin property `size`",
+    ] {
+        assert!(held.contains(refusal), "{refusal} in {held}");
+    }
+}
+
+#[test]
+fn a_plugin_of_another_library_names_that_library() {
+    let repo = |plugin: &str| {
+        format!("libraries default=\"checked-library\" {{\n    local {{\n        checked-library {{ source \".\" }}\n        contrib {{ source \"libs/contrib\" }}\n    }}\n}}\n{plugin}\n")
+    };
+    let read = |name: &str, plugin: &str| {
+        let root = written(name, "", &[]);
+        let file = root.join("libs/contrib/plugins/scan/plugin.kdl");
+        std::fs::create_dir_all(file.parent().expect("a file has a folder"))
+            .expect("the test repository is writable");
+        std::fs::write(
+            &file,
+            "schema-version 1\ndescription \"Scan\"\nversion \"0.1.0\"\nlicence \"MIT\"\n",
+        )
+        .expect("the test repository is writable");
+        std::fs::write(
+            root.join("buildc.kdl"),
+            format!("{CHECKED_REPO}{}", repo(plugin)),
+        )
+        .expect("the test repository is writable");
+        let said = unwrapped(&problems(&root));
+        let _ = std::fs::remove_dir_all(root);
+        said
+    };
+    let bare = read("plugin-library-bare", "scan");
+    assert!(
+        bare.contains("plugin `scan` is in library `contrib` and not in the default library"),
+        "{bare}"
+    );
+    assert!(bare.contains("add `library=\"contrib\"`"), "{bare}");
+    assert_eq!(read("plugin-library-named", "scan library=\"contrib\""), "");
+}
+
+#[test]
+fn check_refuses_an_entry_that_it_cannot_place() {
+    let parent = |commands: &str| {
+        format!("schema-version 1\ndescription \"Disk\"\nversion \"0.3.0\"\nlicence \"MIT\"\ncommands {{\n{commands}}}\n")
+    };
+    for (commands, refusal) in [
+        (
+            "command \"make\" {\n    default\n}\n",
+            "command `make` runs `default` and the plugin declares no `default` entry",
+        ),
+        (
+            "default {\n}\ncommand \"make\" {\n    default\n    args { type }\n}\n",
+            "command `make` holds `default` and nodes of its own",
+        ),
+        (
+            "default {\n}\ncommand \"make\" {\n    default\n    option \"size\" type=\"bool\" { default #false; }\n}\n",
+            "command `make` holds `default` and nodes of its own",
+        ),
+        (
+            "default {\n}\ncommand \"make\" {\n    default\n    \"{make}\" { type \"x\"; }\n}\n",
+            "command `make` holds `default` and nodes of its own",
+        ),
+        (
+            "default {\n}\ncommand \"make\" {\n    default\n    command \"more\" { default; }\n}\n",
+            "command `make` holds `default` and nodes of its own",
+        ),
+        (
+            "default {\n}\ncommand \"disk\" {\n    args { type }\n}\n",
+            "plugin `disk` declares a `default` entry and a command `disk`",
+        ),
+        (
+            "default {\n    option \"size\" type=\"string\"\n}\ncommand \"make\" { default; }\n",
+            "option `size` of command `disk` declares no `default`",
+        ),
+    ] {
+        let (said, _) = alone(
+            "plugin-entry-unplaced",
+            "disk\n",
+            &parent(commands),
+            "schema-version 1\ndescription \"An extension\"\n",
+        );
+        assert!(said.contains(refusal), "{refusal} in {said}");
+        assert_eq!(said.matches(refusal).count(), 1, "{said}");
+    }
+    let (said, _) = alone(
+        "plugin-entry-disk-disk",
+        "disk\n",
+        &parent("default {\n    args { type; }\n}\ncommand \"disk\" { default; }\n"),
+        "schema-version 1\ndescription \"An extension\"\n",
+    );
+    assert_eq!(said, "");
+}
+
+#[test]
+fn a_backend_reads_a_build_only_from_an_argument_that_takes_a_build() {
+    let parent = ALONE_PARENT.replace("target \"{target}\"", "target \"{type}\"");
+    let (said, _) = alone("plugin-entry-build", "disk\n", &parent, ALONE_CHILD);
+    assert!(
+        said.contains(
+            "backend `builder` of plugin `disk` takes no value for `target` that this call can pass"
+        ),
+        "{said}"
+    );
+    let parent = ALONE_PARENT.replace("target \"{target}\"\n", "\n");
+    let (said, _) = alone("plugin-entry-unpassed", "disk\n", &parent, ALONE_CHILD);
+    assert!(
+        said.contains("backend `builder` of plugin `disk` takes no value for `target`"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_backend_reads_a_file_only_from_an_argument_that_takes_a_file() {
+    let files = "image from=\"files\" in=\"out/\" {\n match \"*.raw\"\n}\n";
+    let parent = |passes: &str| {
+        ALONE_PARENT
+            .replace("target from=\"builds\"\n", &format!("name\n{files}"))
+            .replace("target \"{target}\"", &format!("image \"{passes}\""))
+    };
+    let child = ALONE_CHILD.replace("target from=\"builds\"\n", files);
+    for (passes, refused) in [("{image}", false), ("{name}", true)] {
+        let (said, _) = alone("plugin-entry-file", "disk\n", &parent(passes), &child);
+        assert_eq!(
+            said.contains("backend `builder` of plugin `disk` takes no value for `image` that this call can pass"),
+            refused,
+            "{passes}: {said}"
+        );
+        assert!(refused || said.is_empty(), "{said}");
+    }
+}
+
+#[test]
+fn a_library_plugin_cannot_take_the_name_of_a_buildc_node_and_no_child_is_named_default() {
+    let root = written("plugin-reserved-name", "", &[]);
+    for path in ["registry", "disk", "disk/default"] {
+        let top = match path.contains('/') {
+            true => "",
+            false => "version \"0.1.0\"\nlicence \"MIT\"\n",
+        };
+        let file = root.join("plugins").join(path).join("plugin.kdl");
+        std::fs::create_dir_all(file.parent().expect("a file has a folder"))
+            .expect("the test repository is writable");
+        std::fs::write(
+            file,
+            format!("schema-version 1\ndescription \"A plugin\"\n{top}"),
+        )
+        .expect("the test repository is writable");
+    }
+    std::fs::write(root.join("buildc.kdl"), format!("{CHECKED_REPO}disk\n"))
+        .expect("the test repository is writable");
+    let said = unwrapped(&problems(&root));
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        said.contains("plugin `registry` has the name of a node of buildc.kdl"),
+        "{said}"
+    );
+    assert!(
+        said.contains("plugin `disk` holds a child named `default`"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_library_checks_the_plugin_names_of_its_own_folder_alone() {
+    for (folder, refused) in [("plugins", true), ("libs/contrib/plugins", false)] {
+        let root = written("plugin-reserved-own", "", &[]);
+        let file = root.join(folder).join("registry/plugin.kdl");
+        std::fs::create_dir_all(file.parent().expect("a file has a folder"))
+            .expect("the test repository is writable");
+        std::fs::write(
+            file,
+            "schema-version 1\ndescription \"A plugin\"\nversion \"0.1.0\"\nlicence \"MIT\"\n",
+        )
+        .expect("the test repository is writable");
+        std::fs::write(
+            root.join("buildc.kdl"),
+            format!("{CHECKED_REPO}{TWO_LOCAL_LIBRARIES}"),
+        )
+        .expect("the test repository is writable");
+        let said = unwrapped(&problems(&root));
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(
+            said.contains("plugin `registry` has the name of a node of buildc.kdl"),
+            refused,
+            "{folder}: {said}"
+        );
+    }
+}
+
+#[test]
+fn add_plugin_enables_a_child_alone_by_its_path() {
+    let root = written("plugin-add-path", "", &[]);
+    for (path, text) in [
+        ("buildc.kdl", CHECKED_REPO),
+        ("plugins/disk/plugin.kdl", ALONE_PARENT),
+        ("plugins/disk/builder/plugin.kdl", ALONE_CHILD),
+    ] {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().expect("a file has a folder"))
+            .expect("the test repository is writable");
+        std::fs::write(file, text).expect("the test repository is writable");
+    }
+    let silent = common::prompt::Prompt::silent();
+    let missing = add_plugin(&root, "disk/absent", agreed(), &silent)
+        .map_err(|err| err.message().to_string());
+    let added = add_plugin(&root, "disk/builder", agreed(), &silent)
+        .map_err(|err| err.message().to_string());
+    let repo = repo_text(&root);
+    let said = problems(&root);
+    let again = add_plugin(&root, "disk/builder", agreed(), &silent)
+        .map_err(|err| err.message().to_string());
+    let _ = std::fs::remove_dir_all(root);
+
+    assert!(missing.is_err());
+    assert!(added.is_ok(), "{added:?}");
+    assert!(
+        repo.ends_with("\n\"disk/builder\" version=\"0.3.0\"\n"),
+        "{repo}"
+    );
+    assert_eq!(said, "");
+    let again = again.expect_err("the second call changes nothing");
+    assert!(
+        again.contains("already enables plugin `disk/builder`"),
+        "{again}"
+    );
+}
+
+#[test]
+fn add_plugin_refuses_a_private_child_before_it_asks_for_access() {
+    let root = written("plugin-add-private", "", &[]);
+    let parent = format!("{ALONE_PARENT}private \"builder\"\n");
+    for (path, text) in [
+        ("buildc.kdl", CHECKED_REPO),
+        ("plugins/disk/plugin.kdl", parent.as_str()),
+        ("plugins/disk/builder/plugin.kdl", ALONE_CHILD),
+    ] {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().expect("a file has a folder"))
+            .expect("the test repository is writable");
+        std::fs::write(file, text).expect("the test repository is writable");
+    }
+    let silent = common::prompt::Prompt::silent();
+    let refused = add_plugin(&root, "disk/builder", agreed(), &silent)
+        .map_err(|err| err.message().to_string());
+    let repo = repo_text(&root);
+    let _ = std::fs::remove_dir_all(root);
+    let refused = refused.expect_err("a private child has no node of its own");
+    // The refusal comes before any question about the access of the plugin.
+    assert_eq!(
+        refused,
+        "the parent of plugin `disk/builder` lists it as private and buildc.kdl cannot name it"
+    );
+    assert_eq!(repo, CHECKED_REPO);
+}
+
+#[test]
+fn a_copy_of_a_child_of_the_parents_own_library_leaves_the_node_of_the_parent_alone() {
+    for node in [
+        "disk library=\"stable\" {\n    bootc\n}\n",
+        "disk.bootc library=\"stable\"\n",
+    ] {
+        let root = with_libraries(
+            "plugin-copy-own-child",
+            &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        stable {{ source \"{REMOTE}\"; version \"v1\" }}\n    }}\n}}\n{node}"),
+            BASE,
+            &[],
+        );
+        let commit = named_plugins_at(&root, 'a');
+        let stable = buildc::collection::seed(&root, PLUGINS, "v1", &commit)
+            .expect("the source key is computed");
+        disk_backends(&stable, &disk_with_builder(true), "");
+        let before = problems(&root);
+        let copied = buildc::dispatch::dispatch(
+            buildc::command::Verb::CopyPlugin,
+            "plugin",
+            &["disk.bootc"],
+            buildc::dispatch::Flags::default(),
+            &common::prompt::Prompt::silent(),
+            &buildc::command::Context::Repo(root.clone()),
+        )
+        .map(|_| ())
+        .map_err(|err| err.message().to_string());
+        let repo = repo_text(&root);
+        let after = problems(&root);
+        let _ = std::fs::remove_dir_all(root);
+
+        assert!(copied.is_ok(), "{copied:?}");
+        assert!(repo.ends_with(node), "{repo}");
+        assert_eq!(after, before, "{node}");
+    }
+}
+
+#[test]
+fn a_child_that_its_path_enables_from_a_remote_library_asks_for_its_own_access() {
+    let root = with_libraries(
+        "plugin-path-remote",
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\n\"disk/bootc-anywhere\" library=\"contrib\"\n"),
+        BASE,
+        &[],
+    );
+    contrib_backend_at(&root, 'c', "    network\n", "\"iso\"");
+    let unagreed = || {
+        buildc::model::image::List::load(&root).0.plugins[0]
+            .unagreed
+            .clone()
+    };
+    let locked = || {
+        buildc::provenance::repo_lock::Lock::read(&root)
+            .plugin(Some("contrib"), "disk/bootc-anywhere")
+            .cloned()
+            .map(|held| (held.remote.map(|remote| remote.commit), held.access))
+    };
+    let before = unagreed();
+    let refused = update(
+        &root,
+        buildc::command::Verb::UpdatePlugin,
+        &["disk/bootc-anywhere"],
+        false,
+    );
+    let unlocked = locked();
+    update(
+        &root,
+        buildc::command::Verb::UpdatePlugin,
+        &["disk/bootc-anywhere"],
+        true,
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    let after = unagreed();
+    let first = locked();
+    contrib_backend_at(&root, 'e', "    network\n    privileged\n", "\"iso\"");
+    let _ = update(&root, buildc::command::Verb::Update, &[], false);
+    let held = locked();
+    let _ = std::fs::remove_dir_all(root);
+
+    assert_eq!(before, ["network"]);
+    assert!(refused.is_err());
+    assert!(
+        unlocked.is_none_or(|(_, access)| access.is_empty()),
+        "the lock records access that the user refused"
+    );
+    assert_eq!(after, Vec::<String>::new());
+    assert_eq!(
+        first,
+        Some((Some("c".repeat(40)), vec!["network".to_string()]))
+    );
+    assert_eq!(held, first);
+}
+
+#[test]
+fn a_foreign_backend_is_refused_when_its_path_enables_it_as_well() {
+    let root = with_libraries(
+        "plugin-path-and-backend",
+        &format!("schema-version 1\nname \"Checked\"\nbuilds {{ checked }}\nlibraries {{\n    local {{\n        local-library {{ source \".\" }}\n    }}\n    remote {{\n        contrib {{ source \"{CONTRIB}\"; version \"v1\" }}\n    }}\n}}\ndisk {{\n    bootc-anywhere library=\"contrib\"\n}}\n\"disk/bootc-anywhere\" library=\"contrib\"\n"),
+        BASE,
+        &[],
+    );
+    disk_backends(&root.join("plugins"), &disk_with_builder(true), "");
+    contrib_backend_at(&root, 'c', "    network\n", "\"iso\"");
+    let said = unwrapped(&problems(&root));
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        said.contains("plugin `disk/bootc-anywhere` is enabled by its path and under `disk`"),
+        "{said}"
+    );
 }

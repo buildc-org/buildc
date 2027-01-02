@@ -164,7 +164,7 @@ fn plugin_command_with_pin(name: &str, pin: &str) -> (i32, String) {
     for (path, text) in [
         (
             "buildc.kdl".to_string(),
-            format!("schema-version 1\nname \"Root\"\nbuilds {{\n    one \"./one\"\n}}\nplugins {{\n    disk version=\"{pin}\"\n}}\n"),
+            format!("schema-version 1\nname \"Root\"\nbuilds {{\n    one \"./one\"\n}}\ndisk version=\"{pin}\"\n"),
         ),
         (
             "one.kdl".to_string(),

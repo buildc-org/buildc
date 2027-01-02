@@ -5,6 +5,8 @@ licence "Apache-2.0"
 
 provides "plugin:disk"
 
+private "bootc"
+
 option "qcow2" type="string" {
     description "The backend that builds a qcow2 image"
     default "bootc"
@@ -31,7 +33,7 @@ commands {
             }
             "{qcow2}" type="qcow2" {
                 type "{type}"
-                target-image "{target-image}"
+                target "{target}"
             }
         }
         command "run" {

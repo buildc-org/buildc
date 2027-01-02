@@ -433,6 +433,10 @@ fn snippet(path: &[&Node], node: &Node, from: Area) -> String {
 }
 
 fn anchor(path: &[&Node], node: &Node) -> String {
+    // The plugin node has no name and the anchor `name` already belongs to the buildc `name` node.
+    if path.is_empty() && node.desc == crate::parse::plugin::ENABLED.desc {
+        return "plugin-name".to_string();
+    }
     path.iter()
         .copied()
         .chain(std::iter::once(node))

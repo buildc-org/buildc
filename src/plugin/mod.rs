@@ -28,6 +28,7 @@ pub struct Plugin {
     pub hooks: Vec<Hook>,
     pub options: Vec<Opt>,
     pub env_names: Vec<(String, String)>,
+    pub entry: Option<Command>,
     pub commands: Vec<Command>,
     pub children: Vec<Plugin>,
 }
@@ -38,6 +39,39 @@ impl Plugin {
             .iter()
             .find(|option| option.name == name)
             .map(|option| option.ty)
+    }
+
+    /// The entry's params also carry a flag for each plugin option.
+    /// buildc.kdl sets a plugin option and a selection node does not.
+    pub(crate) fn inputs(&self) -> impl Iterator<Item = &Param> {
+        self.entry
+            .iter()
+            .flat_map(|entry| &entry.params)
+            .filter(move |param| self.option_type(&param.name).is_none())
+    }
+
+    pub(crate) fn input(&self, name: &str) -> Option<&Param> {
+        self.inputs().find(|param| param.name == name)
+    }
+
+    fn default_of<'a>(&'a self, input: &'a Param) -> Option<&'a [Value]> {
+        let entry = self.entry.as_ref()?;
+        match input.flag {
+            true => entry
+                .options
+                .iter()
+                .find(|option| option.name == input.name)
+                // An option that reads an install answer has no default of its own and the selection node must pass it.
+                .filter(|option| !entry.from_install.contains(&option.name))
+                .map(|option| &option.default[..]),
+            false => (!input.default.is_empty()).then_some(&input.default[..]),
+        }
+    }
+
+    pub(crate) fn own_commands(&self) -> impl Iterator<Item = &Command> {
+        self.entry
+            .iter()
+            .chain(self.commands.iter().filter(|command| !command.is_entry))
     }
 
     fn runs(&self) -> impl Iterator<Item = &Run> {
@@ -192,16 +226,6 @@ impl Plugin {
         out
     }
 
-    fn passed(&self, child: &str) -> Vec<&str> {
-        let mut out: Vec<&str> = Vec::new();
-        for selection in self.selections() {
-            if self.choices_of(selection).contains(&child) {
-                out.extend(selection.settings.iter().map(|set| set.name.as_str()));
-            }
-        }
-        out
-    }
-
     pub fn tagged(&self) -> bool {
         self.held().any(|(image, _)| !digested(image))
     }
@@ -351,8 +375,11 @@ pub(crate) fn allows(entry: &str, root: bool) -> String {
     .to_string()
 }
 
+#[derive(Clone, Default)]
 pub struct Command {
     pub name: String,
+    pub is_entry: bool,
+    pub runs_default: Option<Span>,
     pub description: String,
     pub exec: Option<String>,
     pub params: Vec<Param>,
@@ -373,14 +400,24 @@ pub(crate) fn fits_call(
     given: &[(String, String)],
 ) -> Result<(), (String, String)> {
     for set in &selection.settings {
-        let Some(held) = child.options.iter().find(|held| held.name == set.name) else {
+        let Some(held) = child.input(&set.name) else {
             return Err((set.name.clone(), String::new()));
         };
-        let Some(raw) = set
+        let raw = set
             .values
             .first()
-            .and_then(crate::model::options::Value::as_string)
-        else {
+            .and_then(crate::model::options::Value::as_string);
+        let reads_one_of = |names: &[String]| {
+            raw.is_some_and(|raw| names.iter().any(|name| raw == format!("{{{name}}}")))
+        };
+        // The target image resolves from the argument that takes the build.
+        // A backend argument that takes a build or a file reads one argument of the same kind whole.
+        if (held.from_builds && !reads_one_of(&selection.build_args))
+            || (held.files.is_some() && !reads_one_of(&selection.file_args))
+        {
+            return Err((set.name.clone(), String::new()));
+        }
+        let Some(raw) = raw else {
             continue;
         };
         let passed = match raw
@@ -407,18 +444,21 @@ pub(crate) fn fits_call(
 
 pub(crate) fn unpassed<'a>(selection: &Selection, child: &'a Plugin) -> Option<&'a str> {
     child
-        .options
-        .iter()
+        .inputs()
         .find(|held| {
-            held.default.is_empty() && !selection.settings.iter().any(|set| set.name == held.name)
+            child.default_of(held).is_none()
+                && !selection.settings.iter().any(|set| set.name == held.name)
         })
         .map(|held| held.name.as_str())
 }
 
+#[derive(Clone, Default)]
 pub struct Selection {
     pub option: String,
     pub when: Vec<(String, String)>,
     pub settings: Vec<Setting>,
+    pub build_args: Vec<String>,
+    pub file_args: Vec<String>,
     pub span: Span,
 }
 
@@ -442,6 +482,7 @@ impl Selection {
     }
 }
 
+#[derive(Clone)]
 pub struct Param {
     pub name: String,
     pub flag: bool,
@@ -455,6 +496,7 @@ pub struct Param {
     pub group: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct Files {
     pub within: String,
     pub patterns: Vec<String>,
@@ -635,6 +677,9 @@ pub struct Wanted {
     pub span: Span,
     pub children: Vec<Wanted>,
     pub settings: Vec<Setting>,
+    /// The parser cannot tell a plugin from a misspelt node.
+    /// These issues count only when a library holds the plugin.
+    pub issues: Issues,
 }
 
 pub struct Requirement {
@@ -727,28 +772,6 @@ impl Enabled {
             .map(String::as_str)
     }
 
-    pub(crate) fn owner_options(&self, owner: &Plugin) -> Vec<(String, String)> {
-        if std::ptr::eq(owner, &self.plugin) {
-            return self.options.clone();
-        }
-        owner
-            .options
-            .iter()
-            .filter_map(|option| {
-                let value = match self
-                    .child_options
-                    .iter()
-                    .find(|(name, held, _)| name == &owner.name && held == &option.name)
-                {
-                    Some((_, _, value)) => value.clone(),
-                    None if is_null(&option.default) => return None,
-                    None => env_value(option.ty, &option.default),
-                };
-                Some((option.name.clone(), value))
-            })
-            .collect()
-    }
-
     pub fn origin(&self) -> String {
         let at = |revision: &Revision| crate::provenance::repo_lock::short(&revision.commit);
         match (&self.pin, &self.revision) {
@@ -779,8 +802,13 @@ impl Enabled {
     }
 }
 
+pub(crate) fn child_path(name: &str) -> Option<(&str, &str)> {
+    name.split_once('/')
+}
+
 fn copied(plugin: &Plugin) -> Option<String> {
-    let file = plugin.dir.parent()?.join(crate::provenance::origins::FILE);
+    let folder = plugin.dir.ancestors().nth(plugin.name.split('/').count())?;
+    let file = folder.join(crate::provenance::origins::FILE);
     let entry = crate::provenance::origins::plugins_at(&file)
         .into_iter()
         .find(|entry| entry.name == plugin.name)?;
@@ -796,14 +824,14 @@ fn copied(plugin: &Plugin) -> Option<String> {
 }
 
 pub fn enable(
-    wanted: &[Wanted],
+    wanted: &mut [Wanted],
     libraries: &Libraries,
     schema_version: Option<u32>,
     src: &Source,
     issues: &mut Issues,
 ) -> Vec<Enabled> {
     let enabled: Vec<Enabled> = wanted
-        .iter()
+        .iter_mut()
         .filter_map(|want| {
             let (library, dir) = match libraries.plugin(&want.name, want.library.as_deref()) {
                 Ok(found) => found,
@@ -812,6 +840,8 @@ pub fn enable(
                     return None;
                 }
             };
+            issues.extend(std::mem::take(&mut want.issues));
+            let want = &*want;
             let (dir, revision) =
                 match libraries.revise_plugin(library.as_deref(), &want.name, dir) {
                     Ok(found) => found,
@@ -823,7 +853,19 @@ pub fn enable(
                         return None;
                     }
                 };
-            let mut plugin = crate::parse::plugin::load(&dir, schema_version, src, issues)?;
+            let mut plugin =
+                crate::parse::plugin::load_enabled(&dir, &want.name, schema_version, src, issues)?;
+            if plugin.private {
+                issues.push(
+                    Issue::new(
+                        format!("the parent of plugin `{}` lists it as private and buildc.kdl cannot name it", want.name),
+                        src,
+                    )
+                    .at(want.span, "a private child")
+                    .help("enable the parent, which runs its private children itself"),
+                );
+                return None;
+            }
             if let (Some(pin), Some(version)) = (&want.version, &plugin.version) {
                 if pin != version {
                     issues.push(
@@ -845,13 +887,12 @@ pub fn enable(
             if let Some(held) = locked {
                 plugin.pin(&held.images);
             }
-            let foreign = attach(&mut plugin, library.as_deref(), want, libraries, schema_version, src, issues);
-            let active = narrow(&mut plugin, want, &foreign, src, issues);
+            let (foreign, elsewhere) = attach(&mut plugin, library.as_deref(), want, libraries, schema_version, src, issues);
+            let active = narrow(&mut plugin, want, &foreign, &elsewhere, src, issues);
             settings(&plugin, &want.settings, src, issues);
             for child in &want.children {
                 if let Some(held) = plugin.children.iter().find(|held| held.name == child.name) {
                     settings(held, &child.settings, src, issues);
-                    passed_settings(&plugin, held, &child.settings, src, issues);
                 }
             }
             let mut env = variables(&plugin, None, &want.settings);
@@ -1033,7 +1074,7 @@ fn clashes(enabled: &[Enabled], wanted: &[Wanted], src: &Source, issues: &mut Is
     let mut held: Vec<(&str, &str)> = Vec::new();
     for one in enabled {
         let plugin = one.plugin.name.as_str();
-        for command in one.interfaces().flat_map(|held| &held.commands) {
+        for command in &one.plugin.commands {
             let name = command.name.as_str();
             if crate::command::is_word(name) {
                 issues.push(
@@ -1042,7 +1083,7 @@ fn clashes(enabled: &[Enabled], wanted: &[Wanted], src: &Source, issues: &mut Is
                         src,
                     )
                     .at(span(plugin), "takes a buildc command's name")
-                    .help("drop the plugin from `plugins` or copy it with `buildc copy plugin` and rename its command"),
+                    .help("drop the plugin from buildc.kdl, or copy it with `buildc copy plugin` and rename its command"),
                 );
             } else if let Some((first, _)) = held.iter().find(|(_, held)| *held == name) {
                 issues.push(
@@ -1058,6 +1099,24 @@ fn clashes(enabled: &[Enabled], wanted: &[Wanted], src: &Source, issues: &mut Is
                 held.push((plugin, name));
             }
         }
+        if let Some((parent, child)) = child_path(plugin) {
+            let twice = enabled.iter().any(|other| {
+                let foreign = other.foreign_backends.iter().map(|held| &held.name);
+                other.plugin.name == parent
+                    && other.active.iter().chain(foreign).any(|name| name == child)
+            });
+            if twice {
+                issues.push(
+                    Issue::new(
+                        format!("plugin `{plugin}` is enabled by its path and under `{parent}`"),
+                        src,
+                    )
+                    .at(span(parent), "enables it")
+                    .at(span(plugin), "and enables it again")
+                    .help(format!("drop `\"{plugin}\"`, or name the other children of `{parent}` in its block")),
+                );
+            }
+        }
     }
 }
 
@@ -1069,7 +1128,7 @@ fn attach(
     schema_version: Option<u32>,
     src: &Source,
     issues: &mut Issues,
-) -> Vec<ForeignBackend> {
+) -> (Vec<ForeignBackend>, Vec<String>) {
     let mut named: Vec<Named> = Vec::new();
     for selection in plugin.selections() {
         if named
@@ -1118,6 +1177,7 @@ fn attach(
         .map(|held| held.name.clone())
         .collect();
     let mut foreign = Vec::new();
+    let mut elsewhere = Vec::new();
     for Named {
         option,
         value,
@@ -1144,25 +1204,41 @@ fn attach(
         if plugin.children.iter().any(|held| held.name == *value) {
             continue;
         }
-        let held = match foreign_holder(
-            libraries,
-            &plugin.name,
-            library,
-            value,
-            named_library.as_deref(),
-        ) {
-            Ok(held) => held,
-            Err((why, label)) => {
-                issues.push(Issue::new(why, src).at(*span, label));
-                continue;
-            }
+        let held = match named_library {
+            Some(_) => match foreign_holder(
+                libraries,
+                &plugin.name,
+                library,
+                value,
+                named_library.as_deref(),
+            ) {
+                Ok(held) => held,
+                Err((why, label)) => {
+                    issues.push(Issue::new(why, src).at(*span, label));
+                    continue;
+                }
+            },
+            None => None,
         };
         let Some((from, dir)) = held else {
-            if let Some(option) = option {
+            let holders: Vec<String> = backend_holders(libraries, &plugin.name, library, value)
+                .into_iter()
+                .map(|(from, _)| from.unwrap_or_else(|| libraries.own_library().to_string()))
+                .collect();
+            if !holders.is_empty() {
+                elsewhere.push(value.clone());
+                issues.push(in_other_library(
+                    &format!("backend `{value}` of plugin `{}`", plugin.name),
+                    &holders,
+                    "the library of its plugin",
+                    *span,
+                    src,
+                ));
+            } else if let Some(option) = option {
                 issues.push(
                     Issue::new(
                         format!(
-                            "option `{option}` of plugin `{}` names `{value}`, and no enabled library holds `plugins/{}/{value}`",
+                            "option `{option}` of plugin `{}` names `{value}`, and no declared library holds `plugins/{}/{value}`",
                             plugin.name, plugin.name
                         ),
                         src,
@@ -1233,7 +1309,7 @@ fn attach(
             }
         }
     }
-    foreign
+    (foreign, elsewhere)
 }
 
 type Holder = (Option<String>, PathBuf);
@@ -1409,6 +1485,7 @@ fn narrow(
     plugin: &mut Plugin,
     want: &Wanted,
     foreign: &[ForeignBackend],
+    elsewhere: &[String],
     src: &Source,
     issues: &mut Issues,
 ) -> Vec<String> {
@@ -1423,7 +1500,9 @@ fn narrow(
     let extensions: Vec<&Wanted> = want
         .children
         .iter()
-        .filter(|child| !foreign.iter().any(|held| held.name == child.name))
+        .filter(|child| {
+            !foreign.iter().any(|held| held.name == child.name) && !elsewhere.contains(&child.name)
+        })
         .collect();
     for child in &extensions {
         match plugin.children.iter().find(|held| held.name == child.name) {
@@ -1474,32 +1553,6 @@ fn narrow(
         // A backend child stays loaded because its parent picks it on each call.
         .retain(|held| backends.contains(&held.name) || active.contains(&held.name));
     active
-}
-
-fn passed_settings(
-    plugin: &Plugin,
-    child: &Plugin,
-    settings: &[Setting],
-    src: &Source,
-    issues: &mut Issues,
-) {
-    let passed = plugin.passed(&child.name);
-    for set in settings
-        .iter()
-        .filter(|set| passed.contains(&set.name.as_str()))
-    {
-        issues.push(
-            Issue::new(
-                format!(
-                    "plugin `{}` passes `{}` to its backend `{}` on each call and buildc.kdl cannot set it",
-                    plugin.name, set.name, child.name
-                ),
-                src,
-            )
-            .at(set.span, "set by the parent")
-            .help(format!("drop `{}` from buildc.kdl", set.name)),
-        );
-    }
 }
 
 fn settings(plugin: &Plugin, settings: &[Setting], src: &Source, issues: &mut Issues) {
@@ -1562,6 +1615,7 @@ fn values(plugin: &Plugin, set: &[Setting]) -> Vec<(String, String)> {
 
 /// A child's option takes the child's name as a prefix so that it cannot collide with an option of the parent.
 pub(crate) fn variable(plugin: &Plugin, child: Option<&str>, option: &str) -> String {
+    let child = child.or_else(|| child_path(&plugin.name).map(|(_, child)| child));
     match plugin.env_names.iter().find(|(held, _)| held == option) {
         Some((_, variable)) => variable.clone(),
         None => match child {
@@ -1628,9 +1682,54 @@ fn variables(plugin: &Plugin, child: Option<&str>, set: &[Setting]) -> Vec<(Stri
 }
 
 fn unresolved(want: &Wanted, why: Unresolved, own: &str, src: &Source) -> Issue {
+    if let Unresolved::Absent { elsewhere, .. } = &why {
+        if !elsewhere.is_empty() {
+            let holders: Vec<String> = elsewhere
+                .iter()
+                .map(|library| library.as_deref().unwrap_or(own).to_string())
+                .collect();
+            let what = format!("plugin `{}`", want.name);
+            return in_other_library(&what, &holders, "the default library", want.span, src);
+        }
+    }
     let (problem, label, help) =
         why.said("plugin", crate::layout::PLUGIN_FILE, &want.name, Some(own));
-    Issue::new(problem, src).at(want.span, label).help(help)
+    let names_a_plugin = want.library.is_some() || want.version.is_some();
+    if names_a_plugin {
+        return Issue::new(problem, src).at(want.span, label).help(help);
+    }
+    let issue = Issue::new(
+        format!(
+            "`{}` is not a valid node of buildc or available plugins",
+            want.name.escape_debug()
+        ),
+        src,
+    )
+    .at(want.span, "unknown node");
+    match &why {
+        Unresolved::Absent { unread, .. } if !unread.is_empty() => issue.help(help),
+        _ => issue,
+    }
+}
+
+fn in_other_library(what: &str, holders: &[String], read: &str, span: Span, src: &Source) -> Issue {
+    let held: Vec<String> = holders.iter().map(|name| format!("`{name}`")).collect();
+    let fixes: Vec<String> = holders
+        .iter()
+        .map(|name| format!("`library={name:?}`"))
+        .collect();
+    Issue::new(
+        format!(
+            "{what} is in library {} and not in {read}",
+            crate::said(&held)
+        ),
+        src,
+    )
+    .at(span, "in another library")
+    .help(format!(
+        "add {}; a name with no `library=` reads {read}",
+        fixes.join(" or ")
+    ))
 }
 
 pub fn is_capability(name: &str) -> bool {
@@ -1669,9 +1768,39 @@ pub(crate) fn probe(access: Access, init: bool) -> Plugin {
         hooks: Vec::new(),
         options: Vec::new(),
         env_names: Vec::new(),
+        entry: None,
         commands: Vec::new(),
         children: Vec::new(),
     }
+}
+
+#[cfg(test)]
+pub(crate) fn takes(plugin: &mut Plugin, args: Vec<Opt>, options: Vec<Opt>) {
+    let mut entry = Command {
+        name: plugin.name.clone(),
+        is_entry: true,
+        ..Command::default()
+    };
+    let args = args.into_iter().map(|input| (input, false));
+    let options = options.into_iter().map(|input| (input, true));
+    for (input, flag) in args.chain(options) {
+        entry.params.push(Param {
+            name: input.name.clone(),
+            flag,
+            ty: input.ty,
+            description: String::new(),
+            default: Vec::new(),
+            choices: input.choices.clone(),
+            from_builds: false,
+            reference: false,
+            files: None,
+            group: None,
+        });
+        if flag {
+            entry.options.push(input);
+        }
+    }
+    plugin.entry = Some(entry);
 }
 
 #[cfg(test)]
@@ -1763,72 +1892,11 @@ mod tests {
     }
 
     #[test]
-    fn a_child_plugin_reads_its_own_settings_then_its_defaults_and_leaves_null_unset() {
-        use crate::model::options::{Opt, OptType, Value};
-        let opt = |name: &str, default: Value| Opt {
-            name: name.into(),
-            ty: OptType::String,
-            description: String::new(),
-            default: vec![default],
-            choices: Vec::new(),
-            span: crate::diag::Span::default(),
-            renovate: None,
-            needs: None,
-            group: None,
-        };
-        let mut parent = super::probe(super::Access::default(), false);
-        parent.name = "disk".into();
-        let mut extra = super::probe(super::Access::default(), false);
-        extra.name = "extra".into();
-        extra.options = vec![
-            opt("level", Value::String("1".into())),
-            opt("mode", Value::String("fast".into())),
-            opt("gone", Value::Null),
-        ];
-        let mut other = super::probe(super::Access::default(), false);
-        other.name = "other".into();
-        other.options = vec![opt("level", Value::String("9".into()))];
-        parent.children = vec![extra, other];
-        let enabled = super::Enabled {
-            plugin: parent,
-            library: None,
-            pin: None,
-            revision: None,
-            env: Vec::new(),
-            options: vec![("top".into(), "x".into())],
-            active: Vec::new(),
-            child_options: vec![
-                ("extra".into(), "level".into(), "3".into()),
-                // The setting of mode belongs to the backend other. It must not reach extra.
-                ("other".into(), "mode".into(), "slow".into()),
-            ],
-            unagreed: Vec::new(),
-            foreign_backends: Vec::new(),
-        };
-        let extra = &enabled.plugin.children[0];
-        assert_eq!(
-            enabled.owner_options(extra),
-            [
-                ("level".to_string(), "3".to_string()),
-                ("mode".to_string(), "fast".to_string())
-            ]
-        );
-        assert_eq!(
-            enabled.owner_options(&enabled.plugin),
-            [("top".to_string(), "x".to_string())]
-        );
-    }
-
-    #[test]
     fn a_local_plugin_is_named_with_its_version_library_licence_and_pin() {
         let root =
             std::env::temp_dir().join(format!("buildc-plugin-summary-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"Disks\"\nversion \"0.1.0\"\nlicence \"Apache-2.0\"\n",
@@ -1854,7 +1922,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
             &root.join("buildc.kdl"),
-            "schema-version 1\nlibraries default=\"mine\" {\n    local {\n        mine { source \".\" }\n    }\n}\nplugins {\n    disk\n}\n",
+            "schema-version 1\nlibraries default=\"mine\" {\n    local {\n        mine { source \".\" }\n    }\n}\ndisk\n",
         )
         .unwrap();
         crate::init::put(
@@ -1877,7 +1945,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
             &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk {\n        timeout \"90\"\n        qemu {\n            memory \"4G\"\n        }\n    }\n}\n",
+            "schema-version 1\ndisk {\n    timeout \"90\"\n    qemu {\n        memory \"4G\"\n    }\n}\n",
         )
         .unwrap();
         crate::init::put(
@@ -1919,11 +1987,7 @@ mod tests {
                 args.len()
             ));
             let _ = std::fs::remove_dir_all(&root);
-            crate::init::put(
-                &root.join("buildc.kdl"),
-                "schema-version 1\nplugins {\n    vm\n}\n",
-            )
-            .unwrap();
+            crate::init::put(&root.join("buildc.kdl"), "schema-version 1\nvm\n").unwrap();
             crate::init::put(
                 &root.join("plugins/vm/plugin.kdl"),
                 &format!(
@@ -1970,11 +2034,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("buildc-plugin-optional-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    vm\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\nvm\n").unwrap();
         crate::init::put(
             &root.join("plugins/vm/plugin.kdl"),
             "schema-version 1\ndescription \"Boots\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
@@ -2007,11 +2067,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("buildc-plugin-access-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"Disks\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
@@ -2048,7 +2104,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
             &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    one\n    two\n    three\n}\n",
+            "schema-version 1\none\ntwo\nthree\n",
         )
         .unwrap();
         for (name, command) in [("one", "boot"), ("two", "boot"), ("three", "build")] {
@@ -2064,7 +2120,7 @@ mod tests {
         let (_, issues) = crate::model::image::List::load(&root);
         std::fs::remove_dir_all(&root).unwrap();
         let said = issues.plain();
-        assert!(said.contains("buildc.kdl:5:5]"), "{said}");
+        assert!(said.contains("buildc.kdl:4:1]"), "{said}");
         assert!(
             said.contains("plugins `one` and `two` both add the command `boot`"),
             "{said}"
@@ -2080,11 +2136,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("buildc-plugin-unpinned-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
@@ -2117,11 +2169,7 @@ mod tests {
     fn a_used_image_takes_its_digest_from_the_lock_and_its_plugin_entry_records_it() {
         let root = std::env::temp_dir().join(format!("buildc-plugin-uses-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
@@ -2270,7 +2318,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         crate::init::put(
             &root.join("buildc.kdl"),
-            &format!("schema-version 1\nname \"Root\"\nbuilds {{\n    one \"./one\"\n}}\nplugins {{\n    disk version=\"{pin}\"\n}}\n"),
+            &format!("schema-version 1\nname \"Root\"\nbuilds {{\n    one \"./one\"\n}}\ndisk version=\"{pin}\"\n"),
         )
         .unwrap();
         crate::init::put(
@@ -2321,15 +2369,21 @@ mod tests {
     }
 
     #[test]
+    fn an_option_of_a_child_keeps_its_variable_when_its_path_enables_the_child() {
+        let mut child = super::probe(super::Access::default(), false);
+        child.name = "qemu".into();
+        let under_parent = super::variable(&child, Some("qemu"), "memory");
+        child.name = "vm/qemu".into();
+        assert_eq!(super::variable(&child, None, "memory"), under_parent);
+        assert_eq!(under_parent, "OPT_QEMU_MEMORY");
+    }
+
+    #[test]
     fn a_manifest_reads_its_hooks_its_values_and_a_variable_that_starts_with_an_underscore() {
         let root =
             std::env::temp_dir().join(format!("buildc-plugin-manifest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
@@ -2391,6 +2445,7 @@ mod tests {
                 .collect(),
             settings: Vec::new(),
             span: crate::diag::Span::default(),
+            ..super::Selection::default()
         };
         let every = serving(&[]);
         let iso = serving(&[("type", "iso")]);
@@ -2407,11 +2462,7 @@ mod tests {
     fn a_command_nests_to_any_depth_and_each_depth_is_checked() {
         let root = std::env::temp_dir().join(format!("buildc-plugin-depth-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
@@ -2437,11 +2488,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("buildc-plugin-values-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
@@ -2470,11 +2517,7 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\n",
@@ -2500,11 +2543,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("buildc-plugin-flag-image-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         let digest = "0".repeat(64);
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
@@ -2529,11 +2568,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("buildc-plugin-command-text-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"A\"\nversion \"0.1.0\"\nlicence \"MIT\"\n\
@@ -2559,11 +2594,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("buildc-plugin-escape-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"Disks\"\nversion \"0.1.0\"\nlicence \"MIT\\u{1b}[2J\"\n",
@@ -2589,11 +2620,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("buildc-plugin-child-name-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        crate::init::put(
-            &root.join("buildc.kdl"),
-            "schema-version 1\nplugins {\n    disk\n}\n",
-        )
-        .unwrap();
+        crate::init::put(&root.join("buildc.kdl"), "schema-version 1\ndisk\n").unwrap();
         crate::init::put(
             &root.join("plugins/disk/plugin.kdl"),
             "schema-version 1\ndescription \"Disks\"\nversion \"0.1.0\"\nlicence \"MIT\"\naccess {\n    writes \"out/\\u{1b}[2J\"\n}\n",

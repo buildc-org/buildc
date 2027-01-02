@@ -449,7 +449,7 @@ fn why_report(command: Command, list: &List, given: Option<&str>, issues: &mut I
                     &list.repo_src,
                 )
                 .help(match enabled.is_empty() {
-                    true => "`plugins` in buildc.kdl enables no plugin yet".to_string(),
+                    true => "buildc.kdl enables no plugin yet".to_string(),
                     false => format!("plugins: {}", enabled.join(", ")),
                 }),
             );

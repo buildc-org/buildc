@@ -244,6 +244,13 @@ pub(crate) fn load_following(root: &Path, follow: resolve::library::Follow) -> L
         &libraries.plugin_manifests(list.schema_version, &list.repo_src),
         list.root_library.as_deref(),
     );
+    let own: Vec<PathBuf> = libraries
+        .plugins()
+        .into_iter()
+        .filter(|(library, _)| library.is_none() || *library == list.root_library)
+        .map(|(_, dir)| dir)
+        .collect();
+    parse::plugin::reserved_names(&own, &mut issues);
     plugin::requirements(&list.plugins, &index, &mut issues);
     plugin::defined_images(&list, &mut issues);
     provenance::origins::check(root, &list.libraries, &mut issues);

@@ -57,6 +57,7 @@ impl OptType {
     }
 }
 
+#[derive(Clone)]
 pub struct Opt {
     pub name: String,
     pub ty: OptType,
@@ -70,6 +71,7 @@ pub struct Opt {
     pub group: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct VersionTracker {
     pub datasource: String,
     pub dep_name: String,

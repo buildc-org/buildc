@@ -328,8 +328,9 @@ pub(super) const ADD_COMPONENT_NOTES: &str = r#"> [!NOTE]
 > component that would satisfy it."#;
 
 pub(super) const ADD_PLUGIN: &str = r#"Enables a plugin from a declared library. The command writes the plugin's node
-in `plugins` in `buildc.kdl` with the library and version that apply, records the plugin in
-`buildc.lock.kdl`, and pulls the plugin's images by their digests.
+at the end of `buildc.kdl` with the library and version that apply, records the plugin in
+`buildc.lock.kdl`, and pulls the plugin's images by their digests. A path such as
+`disk/image-builder` enables a child plugin without its parent.
 
 It asks for:
 
@@ -352,9 +353,9 @@ pub(super) const ADD_PLUGIN_NOTES: &str = r#"> [!NOTE]
 > problem, then `buildc.kdl` goes back as it was. If the pull fails, then the
 > plugin stays enabled. Its first run pulls the image."#;
 
-pub(super) const COPY_PLUGIN: &str = r#"Copies a plugin from a library into a `local` library. If `plugins` in
-`buildc.kdl` enables the plugin, then its node reads the copy. The copy is the
-repository's own, and the user may edit it. No fetch changes it.
+pub(super) const COPY_PLUGIN: &str = r#"Copies a plugin from a library into a `local` library. If `buildc.kdl` enables
+the plugin, then its node reads the copy. The copy is the repository's own and
+the user may edit it. No fetch changes it.
 
 The command copies the plugin at the commit that `buildc.lock.kdl` records, or at
 the cached commit of its library if the lock records none. It refuses a plugin

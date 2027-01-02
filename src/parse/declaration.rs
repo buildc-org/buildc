@@ -29,6 +29,18 @@ pub(crate) fn append(file: &Path, chain: &[&str], leaf: &str) -> Result<(), Stri
     std::fs::write(file, out).map_err(|err| format!("{}: {err}", file.display()))
 }
 
+pub(crate) fn append_root(file: &Path, leaf: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(file).map_err(|err| format!("{}: {err}", file.display()))?;
+    let mut doc = document(&text).map_err(|err| format!("{} {err}", file.display()))?;
+    let leading = match doc.nodes().is_empty() {
+        true => "",
+        false => "\n",
+    };
+    push(&mut doc, 0, leaf, leading)?;
+    let out = written(&doc).map_err(|err| format!("{} {err}", file.display()))?;
+    std::fs::write(file, out).map_err(|err| format!("{}: {err}", file.display()))
+}
+
 fn grown(doc: &mut KdlDocument, depth: usize, chain: &[&str], leaf: &str) -> Result<(), String> {
     let (path, links) = longest_held_prefix(doc.nodes(), chain);
     let depth = depth + path.len();

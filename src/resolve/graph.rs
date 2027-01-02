@@ -621,9 +621,7 @@ pub(crate) fn plugin_satisfied_by(index: &Index, required: &str) -> String {
         )
     };
     match found.as_slice() {
-        [] => format!(
-            "no declared library holds a plugin that provides `{required}`; enable one under `plugins` in buildc.kdl"
-        ),
+        [] => format!("no declared library holds a plugin that provides `{required}`"),
         [one] => format!(
             "plugin {} provides it; `buildc add plugin {}` enables it",
             named(one),

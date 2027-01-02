@@ -12,15 +12,26 @@ A plugin is a directory in a library's `plugins/` folder. A library is a collect
 
 Develop your plugin in the repository's own `plugins/` folder and test it there first.
 
-A repository turns a plugin on with a node of the plugin's name in the `plugins` block of `buildc.kdl`. `buildc add plugin` writes that node once the user agrees to the plugin's access. The node's `version=` must equal the manifest's `version`.
+A repository turns a plugin on with a node of the plugin's name at the root of `buildc.kdl`. `buildc add plugin` writes that node once the user agrees to the plugin's access. The node's `version=` must equal the manifest's `version`.
+
+A plugin from a library other than the default one also needs `library=`:
+
+```kdl
+disk version="0.3.0"
+scan library="contrib" version="0.1.0"
+```
+
+Do not name your plugin after a node of [`buildc.kdl`](schema/buildc.md), such as `registry` or `builds`. buildc reads that name as its own node and `buildc check` refuses the plugin.
 
 ## Child plugins
 
-A subdirectory of a plugin with its own `plugin.kdl` is a child plugin. Most children extend the parent with their own commands, options and hooks. A backend is the exception: a parent command picks it through an option, covered in [Backends](#backends).
+A subdirectory of a plugin with its own `plugin.kdl` is a child plugin. Most children extend the parent with their own options, hooks and capabilities. A backend is the exception. A parent command picks it through an option, as [Backends](#backends) describes.
 
-A child may declare `private`. `buildc.kdl` can never name a private child; only a selection node reaches it. Any other child, including a non-private backend, can be named in `buildc.kdl`.
+List a child in the parent's `private` node, as `private "helper"`, to keep it out of `buildc.kdl`. Only a selection node of the parent then reaches it. A repository can name every other child.
 
 Naming follows a build's component tree. `vm` enables the plugin and every child that extends it. `vm { gpu }` enables the plugin and, of its children, only `gpu`. `vm.gpu` is the short form of that block.
+
+A quoted path, such as `"disk/image-builder"`, enables the child without its parent. The child then adds its own commands to buildc and takes its version from the parent's manifest. It takes the parent's licence too unless it declares its own. A child that the parent's node enables adds no commands.
 
 Offer a capability with `provides "plugin:<name>"`, for example `provides "plugin:vm"`. A plugin's name provides nothing by itself and `provides` takes only `plugin:` names. An enabled plugin provides to every image of the repository.
 
@@ -100,7 +111,7 @@ A build's login access names its public SSH key paths, the file names of its pri
 
 A plugin that speaks the plugin protocol reads its options from buildc's first line, in `options`. Each value has the type that the manifest declares: a string, a bool or a list of strings. An option without a value is left out. An option with `env=` also arrives as that environment variable, for a tool that reads its own variable. buildc sets no other option variable because every tool that the plugin starts inherits the plugin's environment.
 
-A plugin with `terminal` access reads each option as an environment variable `OPT_<NAME>`. `<NAME>` is the option name in capitals with `-` as `_`. A child's option is `OPT_<CHILD>_<NAME>`. An option with `env=` arrives under that name instead. An optional option without a value arrives as no variable. The absence lets the script tell an unset option from an empty string.
+A plugin with `terminal` access reads each option as an environment variable `OPT_<NAME>`. `<NAME>` is the option name in capitals with `-` as `_`. The options at the top of a child's manifest arrive as `OPT_<CHILD>_<NAME>`, whether its parent or its path enables it. The options of a `default` entry arrive as `OPT_<NAME>`. An option with `env=` arrives under that name instead. An optional option without a value arrives as no variable. The absence lets the script tell an unset option from an empty string.
 
 An option the user never set arrives with its default. A `bool` arrives as `1` or `0`. A `list` arrives as its values joined by spaces.
 
@@ -328,6 +339,28 @@ Write a value's description as what the value is, such as "The size of the disk"
 
 buildc checks every value the user gives against its type and `choices`. A value not given takes its default. A value with no default is asked for in the terminal UI. With `--no-tui` the command fails instead and names the missing argument. A `bool` option is never asked for.
 
+### The `default` entry
+
+Declare a `default` entry in `commands` for a plugin that does one job. The entry takes `args` and `option` nodes like a command and becomes the command `buildc <plugin>`:
+
+```kdl
+commands {
+    default {
+        description "Scans the image of a build"
+        args {
+            target from="builds"
+        }
+    }
+    command "audit" {
+        default
+    }
+}
+```
+
+The plugin `scan` with this manifest adds `buildc scan` and `buildc audit`. Write `default` inside a `command` to run the entry under a second name.
+
+A backend declares its inputs in its `default` entry, as [Backends](#backends) shows.
+
 ### The command form
 
 In a terminal, a call opens a form of the command's arguments and options before the command runs. Each value that the call gives fills its row. Every other row starts at its default or reads `not set`. A call that gives every row runs at once. `--no-tui` and a call without a terminal never open the form. A script therefore never stops at it. The form adds no manifest node.
@@ -386,7 +419,7 @@ A file inside the repository is relabelled for SELinux and the container keeps s
 
 A command talks to buildc through the plugin protocol. A command of a plugin that declares `terminal` runs with the user's own terminal instead. Its mounts are writable exactly as `access` declares. Its exit status becomes buildc's. If `generated/plan.json` exists, it is mounted at `/plan/plan.json`.
 
-If `run` names no `args`, the executable receives the command's words, then each positional argument in `args` order, then each flag as `--<name>=<value>`. A `bool` flag is `--<name>` when true and `--no-<name>` when false.
+If `run` names no `args`, then the executable receives the command's words, then each positional argument in `args` order, then each flag as `--<name>=<value>`. A `bool` flag is `--<name>` when true and `--no-<name>` when false. A `default` entry passes no command words. The program then runs the same way under each name.
 
 If `run` names `args`, buildc fills placeholders before the container starts. `{<name>}` is the value of the argument or flag that `<name>` names. `{target-image}` is the image that `buildc build` made for the build that a `from="builds"` argument names. `{filesystem}`, `{bootloader}` and `{composefs}` are the install answers that the image's build record holds. buildc reads the record at `/usr/share/buildc/build.json` from the image without running it. `{composefs}` is `true` or `false`. An unknown placeholder is refused. `{{` and `}}` write a literal brace. Every local user can read a filled value in the host's process list. A secret therefore never belongs in `args`. A plugin that speaks the plugin protocol reads every value from `options` in buildc's first line instead.
 
@@ -420,16 +453,16 @@ commands {
             target from="builds"
         }
         "{qcow2}" type="qcow2" {
+            target "{target}"
             type "{type}"
-            target-image "{target-image}"
         }
     }
 }
 ```
 
-An option that a selection node reads lists no `choices`. Its value names a child. buildc looks for that child in the plugin's own folder, then in the other libraries the repository enables under the same path. Another library can offer a backend this way, as `plugins/disk/bootc-anywhere` in a community library does for `disk`.
+An option that a selection node reads lists no `choices`. Its value names a child. buildc looks for that child in the library that holds the plugin.
 
-If one library holds a backend, that library serves it. If several do, the default library serves it. `library="<name>"` on the setting names another library, as `iso "bootc-anywhere" library="contrib"`.
+Another library can offer a backend at the same path, as `plugins/disk/bootc-anywhere` in a community library does for `disk`. The repository names that library on the setting, as `iso "bootc-anywhere" library="contrib"`.
 
 Declare `targets` with the capabilities a target image must provide when the plugin serves only some images, as `targets "lineage/fedora"`. A backend declares `targets` the same way.
 
@@ -446,12 +479,12 @@ commands {
             description "The backend that builds the disk image in place of the one its type names"
         }
         "{builder}" {
+            target "{target}"
             type "{type}"
-            target-image "{target-image}"
         }
         "{qcow2}" type="qcow2" {
+            target "{target}"
             type "{type}"
-            target-image "{target-image}"
         }
     }
 }
@@ -461,23 +494,39 @@ commands {
 
 A value in a node's block reads an argument or option of the command, or one of `{target-image}`, `{published-image}`, `{filesystem}`, `{bootloader}` and `{composefs}`.
 
-The backend declares the options it reads and those decide which calls it serves. It serves a node when it declares each option the node passes and accepts each value passed. The `bootc` backend below serves `qcow2` and `raw` and never `iso`:
+An argument of the backend that takes a build or a file accepts one value. That value is the parent's argument of the same kind, as `target "{target}"`. buildc gives the backend `{target-image}` and `{published-image}` by itself and the node never passes them.
+
+The backend declares what it reads in the `default` entry of its manifest. The backend serves a node when the entry declares each value that the node passes and accepts that value. The `bootc` backend below serves `qcow2` and `raw` and never `iso`:
 
 ```kdl
 // bootc/plugin.kdl
-option "type" type="string" {
-    choices "qcow2" "raw"
+commands {
+    default {
+        args {
+            target from="builds"
+            type {
+                choices "qcow2" "raw"
+                default "qcow2"
+            }
+        }
+    }
+    command "disk" {
+        default
+    }
 }
-option "target-image" type="string"
 run {
     image "{target-image}"
     args "bootc" "install" "to-disk"
 }
 ```
 
+One entry serves both ways to enable the backend. `disk` in `buildc.kdl` runs it through `buildc disk build`. `"disk/bootc"` runs it alone, as `buildc bootc` and `buildc disk`.
+
+`buildc check` refuses two enabled plugins that add the same command. `disk` and `"disk/bootc"` both add `buildc disk`. A repository enables one of them.
+
 buildc lists the backends that serve each option in `buildc why plugin:<name>`, in the command's `--help` and in its errors. The manifest therefore repeats no list.
 
-A backend's option may leave out `default` because the selection node supplies the value. `buildc.kdl` cannot set an option that a node already passes. A backend option the node does not pass takes the `buildc.kdl` setting for that child, then its default. An optional option without a value stays unset.
+Every option of the entry declares a `default`, `from="install"` or `optional=#true`. An option the node does not pass takes its default. An optional option without a value stays unset. `buildc.kdl` cannot set an option of the entry. Declare an option at the top of the backend's manifest when the repository may set it in the backend's node.
 
 Add a backend from another library with `buildc add plugin <plugin>.<backend>`. If several libraries hold it, the command asks which one; without a terminal, `--library <name>` names it. It then asks whether the backend becomes the default of an option it serves. A yes writes that option's setting. A no writes a child node instead, as `bootc-anywhere library="contrib"` inside the plugin's node. The backend then runs only when a call names it, as `--iso=bootc-anywhere`. The lock records the backend with its own commit and its own agreed access.
 
@@ -492,7 +541,9 @@ Copy a backend into the repository with `buildc copy plugin <plugin>.<backend>`.
 - a selection node naming an undeclared option
 - `choices` on an option a selection node reads
 - an option named `help`
-- an option value that names no child in any enabled library
+- an option value that names no child in any declared library
+- a plugin in another library that `buildc.kdl` names without `library=`
+- two enabled plugins that add the same command
 - two selection nodes the same call could satisfy, unless the earlier node's option is optional
 - a backend that does not accept a value its node passes
 - a private backend that declares hooks
